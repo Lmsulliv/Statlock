@@ -11,10 +11,12 @@ import type {
   SyncStatus,
 } from '../api/types'
 import { AccountProgressCard } from '../components/AccountProgressCard'
+import { STATE_HELP, STATE_LABEL, UnavailableFix } from '../components/analysisState'
 import { CurrentRankBadge } from '../components/CurrentRankBadge'
 import { DemoProfileLink } from '../components/DemoProfileLink'
 import { EmptyState } from '../components/EmptyState'
 import { HeroIcon } from '../components/HeroIcon'
+import { InfoTip } from '../components/InfoTip'
 import { ProvisionalBadge } from '../components/ProvisionalBadge'
 import { QueryBoundary } from '../components/QueryBoundary'
 import { gameModeLabel } from '../format'
@@ -424,58 +426,74 @@ function RecentMatches({ matches }: { matches: RecentMatch[] }) {
   // Each row opens the match detail view, carrying `search` so the detail view
   // sees the same scope (and thus the same "you" account) as this Overview.
   const open = (matchId: number) => navigate({ pathname: href(`/matches/${matchId}`), search })
+  const anyUnavailable = matches.some((m) => m.analysis_state === 'unavailable')
   return (
-    <table className="data-table">
-      <thead>
-        <tr>
-          <th className="col-hero">Hero</th>
-          <th>Mode</th>
-          <th>Result</th>
-          <th>KDA</th>
-          <th>Souls</th>
-          <th>Played</th>
-        </tr>
-      </thead>
-      <tbody>
-        {matches.map((m) => (
-          <tr
-            key={m.match_id}
-            className="clickable-row"
-            role="button"
-            tabIndex={0}
-            onClick={() => open(m.match_id)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                open(m.match_id)
-              }
-            }}
-          >
-            <td className="col-hero">
-              <span className="enemy-cell">
-                <HeroIcon name={m.hero_name} url={m.image_url} />
-                {m.hero_name}
-              </span>
-            </td>
-            <td>
-              <span className="mode-tag">{gameModeLabel(m.game_mode)}</span>
-            </td>
-            <td>
-              {/* Color here marks a literal game result (won/lost), not a
-                  statistical verdict — so it doesn't break presentation rule 2. */}
-              <span className={`result ${m.won ? 'result-win' : 'result-loss'}`}>
-                {m.won ? 'Win' : 'Loss'}
-              </span>
-            </td>
-            <td className="col-delta">
-              {m.kills}/{m.deaths}/{m.assists}
-            </td>
-            <td className="col-delta">{m.net_worth.toLocaleString()}</td>
-            <td className="muted">{fmtDate(m.start_time)}</td>
+    <>
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th className="col-hero">Hero</th>
+            <th>Mode</th>
+            <th>Result</th>
+            <th>KDA</th>
+            <th>Souls</th>
+            <th>Played</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {matches.map((m) => (
+            <tr
+              key={m.match_id}
+              className="clickable-row"
+              role="button"
+              tabIndex={0}
+              onClick={() => open(m.match_id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  open(m.match_id)
+                }
+              }}
+            >
+              <td className="col-hero">
+                <span className="enemy-cell">
+                  <HeroIcon name={m.hero_name} url={m.image_url} />
+                  {m.hero_name}
+                  {m.analysis_state !== 'analyzed' && (
+                    // Known but not analyzed yet: name the server's state in plain
+                    // words, with the one-line why on hover/tap. InfoTip swallows
+                    // the click, so tapping the tag doesn't open the row.
+                    <InfoTip tip={STATE_HELP[m.analysis_state]}>
+                      <span className="analysis-tag">{STATE_LABEL[m.analysis_state]}</span>
+                    </InfoTip>
+                  )}
+                </span>
+              </td>
+              <td>
+                <span className="mode-tag">{gameModeLabel(m.game_mode)}</span>
+              </td>
+              <td>
+                {/* Color here marks a literal game result (won/lost), not a
+                    statistical verdict — so it doesn't break presentation rule 2. */}
+                <span className={`result ${m.won ? 'result-win' : 'result-loss'}`}>
+                  {m.won ? 'Win' : 'Loss'}
+                </span>
+              </td>
+              <td className="col-delta">
+                {m.kills}/{m.deaths}/{m.assists}
+              </td>
+              <td className="col-delta">{m.net_worth.toLocaleString()}</td>
+              <td className="muted">{fmtDate(m.start_time)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {anyUnavailable && (
+        <p className="muted recent-unavailable-note">
+          Unavailable: {STATE_HELP.unavailable} <UnavailableFix />
+        </p>
+      )}
+    </>
   )
 }
 

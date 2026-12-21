@@ -57,7 +57,12 @@ A flat 30-minute poll costs one API call per tracked account forever, and accoun
 
 ### The `discovery_requests` mailbox (web → daemon)
 
-An idle account's owner reopening the app should still feel current, but **the web process must never call the external API** — the rate limit is enforced only in the daemon, and a request-triggered fetch from the web process could blow past it. Instead, hitting `/api/overview` or `/api/accounts/{id}/progress` for an account whose last discovery is over 30 minutes old writes a row into **`discovery_requests`** (a small mailbox table, `INSERT OR IGNORE` keyed by `account_id`). The daemon treats a requested account as immediately due, discovers it on its next iteration, and deletes the row. A freshly-synced account (within the 30-min floor) or a never-synced one (owned by the immediate first-import path) files nothing.
+An idle account's owner reopening the app should still feel current, but **the web process must never call the external API** — the rate limit is enforced only in the daemon, and a request-triggered fetch from the web process could blow past it. Instead, hitting `/api/overview` or `/api/accounts/{id}/progress` for an account whose last discovery is over 30 minutes old writes a row into **`discovery_requests`** (a small mailbox table, `INSERT OR IGNORE` keyed by `account_id`), unless Overview is called with `nudge=false`, which the public `/player` route always sends (an anonymous visitor's read must not write). The daemon treats a requested account as immediately due, discovers it on its next iteration, and deletes the row. A freshly-synced account (within the 30-min floor) or a never-synced one (owned by the immediate first-import path) files nothing.
+
+**Manual Refresh (schema v23).** A signed-in owner of an account can press Refresh, which calls `POST /api/accounts/{id}/refresh` and files the same mailbox row. The press skips the 30-min floor: right after a match, the floor would almost always block it, because an active account was checked under 30 min ago. Instead it has its own **10-minute cooldown per account**, measured from both the last press (`sync_state.refresh_requested_at`, written by the web process) and the last completed sync (`last_synced_at`). The press is refused while either one is under 10 minutes old.
+
+- Why 10 minutes: each press costs exactly one match-history call. Even a user pressing all ten of their accounts non-stop adds about 60 calls an hour, roughly 8% of the 720-calls-per-hour budget. The window is also longer than the daemon's worst-case pickup (one baseline span, about 3 min), so presses can't stack up. And no second match can finish inside it.
+- A never-synced account is refused, because its first import is already immediate. The daemon's cadence and rate limiting are untouched: the daemon just sees a mailbox row, as before.
 
 ## Loop 2: Drain (the rate-limited heart)
 
@@ -150,6 +155,14 @@ Two rules follow:
 - **A missing or empty series yields NULLs, never zeros.** A zero is a
   claim ("this player did no damage"); a NULL is an admission ("we don't
   know"). Averages and baselines must not be polluted by fake zeros.
+- **A stat the match's mode does not report is NULL, never the API's 0.**
+  Street Brawl (`game_mode 4`) sends `denies` as a literal 0 everywhere: the
+  flat field, every `stats[]` snapshot, and match-history rows (see
+  docs/api-findings.md, "Street Brawl"). The parser stores it NULL in
+  `match_players`, `laning_stats` and `account_match_summaries`. The
+  mode → unreported-stat table is `tracker/modes.py`, the one place both
+  ingest and the API read it from. `reprocess-archive` re-applies the rule to
+  rows stored before it existed, with no API calls.
 - **The full series stays in raw_json untouched.** This finding confirms
   the per-minute data exists, which means future features (soul curves,
   death timing) backfill from already-ingested matches with no
@@ -266,3 +279,7 @@ Worth writing down now, because these become your test suite and the acceptance 
 12. Two simultaneous bulk imports interleave: consecutive fetches alternate accounts (round-robin on `sync_state.last_drained_at`), each account newest first.
 13. `backfill` rows drain only when no `pending` or due-`failed` row is eligible anywhere; `deferred` rows still drain last of all.
 14. A queue holding any eligible drain work never triggers a baseline span; on a fresh database with one imported account, all 50 prioritized matches complete before the first span. An idle daemon refreshes at most one due span per pass (continuing the loop, not sleeping) and sleeps only when nothing is due.
+15. Ingesting a Street Brawl match stores `denies` NULL for every player. Its reported stats (K/D/A, net worth, last hits, player/obj damage, healing, damage taken) and its purchases are stored as sent.
+16. A Street Brawl match's `laning_stats` rows carry `denies` NULL.
+17. Discovery stores a Street Brawl match-history row's summary `denies` as NULL, while a Normal row whose `denies` is 0 keeps 0.
+18. `reprocess-archive` on a database holding Street Brawl rows with a stored `denies` of 0 sets them NULL (in `match_players` and `account_match_summaries`), leaves Normal rows untouched, and changes nothing on a second run.

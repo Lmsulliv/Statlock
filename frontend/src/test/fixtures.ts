@@ -17,6 +17,7 @@ export const anonMe = {
   user_id: null,
   account_id: null,
   display_name: null,
+  profile_private: null,
   demo_account_id: null,
 }
 

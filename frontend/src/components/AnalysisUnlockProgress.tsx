@@ -1,4 +1,5 @@
 import { useAccountProgress, useEffectiveAccountId } from '../api/queries'
+import { usePlayerPin } from '../player/PlayerContext'
 import { useScope } from '../scope/useScope'
 import { progressCounts } from './progress'
 import { ProgressBar } from './ProgressBar'
@@ -9,12 +10,17 @@ import { ProgressBar } from './ProgressBar'
 // account resolved or nothing discovered yet (known === 0) — the caller's static
 // sync-count fallback covers that case. Statistics-free: it renders counts the
 // API provides.
+//
+// Skipped on a public /player profile: the progress endpoint files a discovery
+// request, and an anonymous visitor's read must not write. Passing null disables
+// the query, so no request is made at all.
 export function AnalysisUnlockProgress({ feature }: { feature: string }) {
   const { scope } = useScope()
+  const pin = usePlayerPin()
   const accountId = useEffectiveAccountId(scope)
-  const progress = useAccountProgress(accountId)
+  const progress = useAccountProgress(pin ? null : accountId)
   const data = progress.data
-  if (!data || data.known === 0) return null
+  if (pin || !data || data.known === 0) return null
 
   const { done, total } = progressCounts(data)
   return (

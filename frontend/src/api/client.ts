@@ -38,6 +38,18 @@ export function serverDetail(error: unknown): string | null {
   return error instanceof ApiError ? error.detail : null
 }
 
+// The one body the API answers every read scoped to a private profile with (a
+// 404 detail; api/privacy.py NOT_AVAILABLE -- keep the two in step). Matching
+// the exact detail, not just the 404, keeps "no such match" and an unknown
+// path from reading as "private".
+export const PROFILE_UNAVAILABLE = "This profile isn't available."
+
+export function isProfileUnavailable(error: unknown): boolean {
+  return (
+    error instanceof ApiError && error.status === 404 && error.detail === PROFILE_UNAVAILABLE
+  )
+}
+
 // Translate the frontend Scope into the API's query params. Badge range, min
 // games and game mode are sent explicitly so each request is self-describing;
 // era_ids is omitted when empty, which the server defines as all-time

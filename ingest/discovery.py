@@ -19,6 +19,7 @@ from datetime import timedelta
 from ingest.client import BASE_URL, archive_response
 from ingest.ranks import upsert_ranks_from_history
 from ingest.util import unix_to_iso, utcnow
+from tracker.modes import reports
 
 log = logging.getLogger(__name__)
 
@@ -111,7 +112,8 @@ def _summary_row(account_id: int, row: dict, fetched_at: str):
 
     Every field is read with .get(): a missing stat stays NULL, never 0 -- a NULL
     admits "we don't know", a 0 claims "measured as zero", and averages must not be
-    polluted by fabricated zeros. A row is skipped (returns None) only when it can't
+    polluted by fabricated zeros. For the same reason a stat the row's mode does
+    not report (Street Brawl's placeholder denies 0; tracker.modes) is NULL. A row is skipped (returns None) only when it can't
     key or order the table:
       - no match_id: it can't be the primary key (same rule the queue loop uses).
       - no / non-numeric start_time: the column is NOT NULL and it's the index's
@@ -133,6 +135,7 @@ def _summary_row(account_id: int, row: dict, fetched_at: str):
 
     game_mode = row.get("game_mode")
     game_mode = str(game_mode) if game_mode is not None else None
+    denies = row.get("denies") if reports(game_mode, "denies") else None
 
     # won = (player_team == match_result) per api-findings: match_result is the
     # WINNING team's number, not a won-flag. Only decidable when both are present.
@@ -144,7 +147,7 @@ def _summary_row(account_id: int, row: dict, fetched_at: str):
     return (
         account_id, match_id, row.get("hero_id"), start_iso, game_mode, won,
         row.get("player_kills"), row.get("player_deaths"), row.get("player_assists"),
-        row.get("net_worth"), row.get("last_hits"), row.get("denies"),
+        row.get("net_worth"), row.get("last_hits"), denies,
         row.get("match_duration_s"), fetched_at,
     )
 

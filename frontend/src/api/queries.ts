@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { usePlayerPin } from '../player/PlayerContext'
 import type { Scope } from '../scope/useScope'
 import { deleteJson, fetchJson, postJson, putJson, scopeParams } from './client'
 import type {
+  AccountCoverage,
   AccountName,
   AccountProgress,
   DeathPatternsResponse,
@@ -18,8 +20,10 @@ import type {
   PerformanceResponse,
   PlayedHero,
   PlayerProfile,
+  ProfilePrivacy,
   Rank,
   RecurringPlayersResponse,
+  RefreshResult,
   SyncStatus,
   TiltResponse,
   TrackedAccount,
@@ -117,8 +121,11 @@ export function useDeathPatterns(scope: Scope) {
   })
 }
 
+// Under a /player pin the request carries nudge=false, so the server skips its
+// discovery-request write: an anonymous visitor's read never writes.
 export function useOverview(scope: Scope) {
-  const params = scopeParams(scope)
+  const pin = usePlayerPin()
+  const params = pin ? { ...scopeParams(scope), nudge: 'false' } : scopeParams(scope)
   return useQuery({
     queryKey: ['overview', params],
     queryFn: () => fetchJson<Overview>('/api/overview', params),
@@ -195,6 +202,43 @@ export function useAccountProgress(accountId: number | null) {
       const d = query.state.data
       if (!d) return 5000 // keep polling until the first response lands
       return d.prioritized_pending + d.backfill_pending > 0 ? 5000 : false
+    },
+  })
+}
+
+// How complete an account's data is, for the coverage line under the printed
+// scope (and the last-synced line beside it). Side-effect-free server-side, so
+// it is safe on the public /player route. It re-polls every 15s while matches are
+// still queued (the drain is working through them) or while a discovery request
+// waits for the worker (so the new sync time shows up once it lands);
+// waiting/unavailable rows can sit for days, so they don't keep the poll alive.
+// `enabled` waits until the account is resolved.
+export function useAccountCoverage(accountId: number | null) {
+  return useQuery({
+    queryKey: ['account-coverage', accountId],
+    queryFn: () => fetchJson<AccountCoverage>(`/api/players/${accountId}/coverage`),
+    enabled: accountId !== null && Number.isFinite(accountId),
+    refetchInterval: (query) => {
+      const d = query.state.data
+      return (d?.queued ?? 0) > 0 || d?.discovery_requested ? 15000 : false
+    },
+  })
+}
+
+// The owner's Refresh (POST, owner-gated server-side): files a discovery request
+// for the worker. A 202 means a request now waits in the mailbox, so we mark the
+// cached coverage as requested (that's the server's answer, not a guess: the
+// queued note shows at once and the 15s poll starts), then refetch to confirm.
+export function useRequestRefresh(accountId: number) {
+  const qc = useQueryClient()
+  const key = ['account-coverage', accountId]
+  return useMutation({
+    mutationFn: () => postJson<RefreshResult>(`/api/accounts/${accountId}/refresh`),
+    onSuccess: () => {
+      qc.setQueryData<AccountCoverage>(key, (old) =>
+        old ? { ...old, discovery_requested: true } : old,
+      )
+      qc.invalidateQueries({ queryKey: key })
     },
   })
 }
@@ -342,6 +386,18 @@ export function useClearName() {
     mutationFn: (accountId: number) =>
       deleteJson<AccountName>(`/api/accounts/${accountId}/name`),
     onSuccess: () => invalidateNames(qc),
+  })
+}
+
+// Make the viewer's own profile private, or public again. The API allows only
+// the account's verified Steam owner (403 otherwise). Refetches /me so the menu
+// shows the stored state.
+export function useSetProfilePrivacy() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ accountId, isPrivate }: { accountId: number; isPrivate: boolean }) =>
+      putJson<ProfilePrivacy>(`/api/accounts/${accountId}/privacy`, { private: isPrivate }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['me'] }),
   })
 }
 

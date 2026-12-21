@@ -108,6 +108,64 @@ describe('App routes', () => {
     expect(await screen.findByText('3 queued')).toBeInTheDocument()
   })
 
+  // Scenarios 11 and 12 in the owner app: the coverage line sits beside the
+  // printed scope on every tab, warning-styled only when there is a gap.
+  const selfAccounts = [{ account_id: 1, display_name: 'me', is_self: true }]
+  const ownerRoutes = (coverage: Record<string, unknown>) => ({
+    ...baseRoutes,
+    '/api/accounts': selfAccounts,
+    '/api/accounts/1/progress': {
+      account_id: 1, known: 0, analyzed: 0,
+      prioritized_pending: 0, backfill_pending: 0, deferred: 0, unavailable: 0,
+    },
+    '/api/players/1/coverage': {
+      account_id: 1, tracked: true, known: 120, analyzed: 120, queued: 0,
+      waiting_upstream: 0, unavailable: 0, not_queued: 0, complete: true,
+      ...coverage,
+    },
+  })
+
+  it.each(['/', '/heroes', '/performance', '/insights', '/improvement'])(
+    'shows the coverage line with the unavailable count on %s',
+    async (route) => {
+      mockFetch(ownerRoutes({ analyzed: 110, unavailable: 10, complete: false }))
+      renderWithProviders(<App />, { route })
+      const line = (await screen.findByText(/^Coverage:/)).closest('.scope-coverage')
+      expect(line).toHaveTextContent('Coverage: analyzed 110 of 120 known matches · 10 unavailable')
+      expect(line).toHaveClass('coverage-warn')
+    },
+  )
+
+  it.each(['/', '/heroes', '/performance', '/insights', '/improvement'])(
+    'reads as complete with no warning styling on %s',
+    async (route) => {
+      mockFetch(ownerRoutes({}))
+      renderWithProviders(<App />, { route })
+      const line = (await screen.findByText(/^Coverage:/)).closest('.scope-coverage')
+      expect(line).toHaveTextContent('Coverage: all 120 known matches analyzed')
+      expect(line).not.toHaveClass('coverage-warn')
+    },
+  )
+
+  // Scenarios 17 and 18 in the owner app: the last sync time sits beside the
+  // coverage line on every tab, with Refresh for the account's owner.
+  const ownerMe = {
+    auth_enabled: true, authenticated: true, user_id: 1,
+    account_id: 1, display_name: 'me', demo_account_id: null,
+  }
+  it.each(['/', '/heroes', '/performance', '/insights', '/improvement'])(
+    'shows the last sync time and the owner Refresh on %s',
+    async (route) => {
+      mockFetch({
+        ...ownerRoutes({ last_synced_at: new Date(Date.now() - 12 * 60 * 1000).toISOString() }),
+        '/api/auth/me': ownerMe,
+      })
+      renderWithProviders(<App />, { route })
+      expect(await screen.findByText('Last synced 12 minutes ago')).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: 'Refresh' })).toBeInTheDocument()
+    },
+  )
+
   it('redirects /matchups to the all-heroes grid, scope intact', async () => {
     const fn = mockFetch({ ...baseRoutes, '/api/matchups': [] })
     renderWithProviders(<App />, { route: '/matchups?hero_id=5&badge_min=30' })

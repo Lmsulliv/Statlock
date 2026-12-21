@@ -139,6 +139,57 @@ describe('Overview', () => {
   })
 })
 
+// ── Recent matches: each unanalyzed row names its real state (scenario 15) ──
+
+const recent = (match_id: number, analysis_state: string) => ({
+  match_id, hero_id: 7, hero_name: 'Wraith', image_url: null, won: true,
+  kills: 5, deaths: 3, assists: 7, net_worth: 3000,
+  start_time: '2026-11-20T12:00:00+00:00', game_mode: '1',
+  source: analysis_state === 'analyzed' ? 'full' : 'summary',
+  analysis_state,
+})
+
+async function renderRecent(rows: ReturnType<typeof recent>[]) {
+  mockFetch({
+    '/api/overview': overviewData({ last_matches: rows }),
+    '/api/accounts/1/progress': noProgress,
+  })
+  const view = renderWithProviders(<Overview />, { route: '/?game_mode=4' })
+  await screen.findByText(/Last \d+ matches/)
+  return view
+}
+
+describe('Overview recent matches', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('labels each unanalyzed row with its state in plain words', async () => {
+    const { container } = await renderRecent([
+      recent(1, 'analyzed'),
+      recent(2, 'queued'),
+      recent(3, 'waiting_upstream'),
+      recent(4, 'unavailable'),
+      recent(5, 'not_queued'),
+    ])
+    const tags = [...container.querySelectorAll('.analysis-tag')].map((t) => t.textContent)
+    // The analyzed row carries no label; the other four each name their state.
+    expect(tags).toEqual(['Queued', 'Waiting on deadlock-api', 'Unavailable', 'Not queued'])
+  })
+
+  it('explains an unavailable row with its likely cause and the fix', async () => {
+    await renderRecent([recent(1, 'analyzed'), recent(4, 'unavailable')])
+    const note = screen.getByText(/usually because nobody in the match submitted it/)
+    expect(note.closest('.recent-unavailable-note')).toHaveTextContent('deadlock-api-ingest')
+    expect(screen.getByRole('link', { name: 'deadlock-api-ingest' })).toHaveAttribute(
+      'href', 'https://github.com/deadlock-api/deadlock-api-ingest',
+    )
+  })
+
+  it('shows no cause line when no shown row is unavailable', async () => {
+    const { container } = await renderRecent([recent(1, 'analyzed'), recent(2, 'queued')])
+    expect(container.querySelector('.recent-unavailable-note')).toBeNull()
+  })
+})
+
 // ── Rank over time: season-aware views ──────────────────────────────────────
 
 // A rank point as api/service.rank_timeline returns it: resolved in its own

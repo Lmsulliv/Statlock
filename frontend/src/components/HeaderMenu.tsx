@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import { serverDetail } from '../api/client'
+import { useMe, useSetProfilePrivacy } from '../api/queries'
 import { useCanManage } from '../api/useCanManage'
 
 // The management surfaces (Accounts importer, Era manager) live behind this
@@ -45,10 +47,49 @@ export function HeaderMenu() {
             >
               Era manager
             </Link>
+            <PrivacyToggle />
           </div>
         </>
       )}
     </div>
+  )
+}
+
+// The verified owner's "Private profile" switch. /me reports profile_private as
+// null unless the viewer is signed in with a Steam account they own, so it
+// renders only where the API would accept the change (and never with auth off).
+function PrivacyToggle() {
+  const me = useMe()
+  const setPrivacy = useSetProfilePrivacy()
+  const isPrivate = me.data?.profile_private
+  const accountId = me.data?.account_id
+  if (isPrivate === null || isPrivate === undefined || accountId == null) return null
+
+  return (
+    <>
+      <button
+        type="button"
+        className="menu-item menu-toggle"
+        role="menuitemcheckbox"
+        aria-checked={isPrivate}
+        disabled={setPrivacy.isPending}
+        onClick={() => setPrivacy.mutate({ accountId, isPrivate: !isPrivate })}
+      >
+        <span className="menu-toggle-label">
+          Private profile <span className="menu-toggle-state">{isPrivate ? 'On' : 'Off'}</span>
+        </span>
+        <span className="menu-toggle-hint">
+          {isPrivate
+            ? 'Only you can see your stats, and only while signed in.'
+            : 'Anyone with your profile link can see your stats.'}
+        </span>
+      </button>
+      {setPrivacy.isError && (
+        <p className="menu-error" role="alert">
+          {serverDetail(setPrivacy.error) ?? 'Couldn’t change your privacy setting.'}
+        </p>
+      )}
+    </>
   )
 }
 

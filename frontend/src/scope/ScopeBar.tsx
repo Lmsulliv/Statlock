@@ -1,5 +1,7 @@
 import { useAccounts, useEras, usePlayedHeroes, usePlayerProfile, useRanks } from '../api/queries'
 import type { Era, PlayedHero, Rank, TrackedAccount } from '../api/types'
+import { CoverageLine } from '../components/CoverageLine'
+import { SyncedLine } from '../components/SyncedLine'
 import { HeroIcon } from '../components/HeroIcon'
 import { RankRange } from '../components/RankRange'
 import { usePlayerPin } from '../player/PlayerContext'
@@ -196,6 +198,10 @@ export function ScopeBar() {
       <div className="scope-active" title="The exact scope these numbers describe">
         {scopeLabel(scope, eraList, heroList, rankList, accountList)}
       </div>
+      {/* How complete the account's data is, beside the scope it qualifies. */}
+      <CoverageLine />
+      {/* When the account was last checked, plus the owner's Refresh. */}
+      <SyncedLine />
       <div className="scope-note">
         In-lane keeps only the enemies in your lane pairing and compares against
         the same-lane baseline; overall counts all five opponents.

@@ -159,6 +159,9 @@ export interface TrendMetric {
   key: string
   label: string
   higher_is_better: boolean
+  // False when the scope's game mode never measures this stat (Street Brawl's
+  // denies): the card says "not tracked" instead of showing a number or a dash.
+  tracked: boolean
   baseline: number | null
   points: TrendPoint[]
 }
@@ -276,9 +279,19 @@ export interface Me {
   user_id: number | null
   account_id: number | null
   display_name: string | null
+  // The viewer's own profile-privacy flag. null when they have no verified Steam
+  // account (anonymous, or auth off) -- the privacy control then never renders.
+  profile_private: boolean | null
   // The account id the logged-out landing highlights as a live demo, or null
-  // when DEMO_ACCOUNT_ID isn't configured (the demo button then never renders).
+  // when DEMO_ACCOUNT_ID isn't configured or that account is private (the demo
+  // button then never renders).
   demo_account_id: number | null
+}
+
+// PUT /api/accounts/{id}/privacy: the flag as stored.
+export interface ProfilePrivacy {
+  account_id: number
+  private: boolean
 }
 
 // A public, label-free profile header (GET /api/players/{id}/profile) for the
@@ -499,6 +512,46 @@ export interface RecentMatch {
   // "summary" while only the discovery summary is held, "full" once metadata
   // lands — so a single recent-match row can be badged as still-deepening.
   source: 'full' | 'summary'
+  // The row's real analysis state, named server-side from its own queue row:
+  // 'analyzed' for a full row, else why it isn't analyzed yet.
+  analysis_state: AnalysisState
+}
+
+export type AnalysisState =
+  | 'analyzed'
+  | 'queued'
+  | 'waiting_upstream'
+  | 'unavailable'
+  | 'not_queued'
+
+// How complete an account's data is (GET /api/players/{id}/coverage), for the
+// coverage line under the printed scope. Account-wide (all modes and eras), not
+// narrowed by the scope. The four unanalyzed states sum to known − analyzed;
+// `complete` and `tracked` are decided server-side, so the line only renders.
+export interface AccountCoverage {
+  account_id: number
+  tracked: boolean
+  known: number
+  analyzed: number
+  queued: number
+  waiting_upstream: number
+  unavailable: number
+  not_queued: number
+  complete: boolean
+  // When discovery last completed for this account (sync_state.last_synced_at).
+  // null = never synced or untracked: never render it as a time.
+  last_synced_at: string | null
+  // A discovery request is waiting for the worker (a Refresh press or the
+  // automatic nudge). The coverage query polls while it is true.
+  discovery_requested: boolean
+}
+
+// POST /api/accounts/{id}/refresh (202). 'already_queued' = a request was
+// already waiting, so nothing new was filed (requested_at is then null).
+export interface RefreshResult {
+  account_id: number
+  status: 'queued' | 'already_queued'
+  requested_at: string | null
 }
 
 export interface Overview {

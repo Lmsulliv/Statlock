@@ -46,6 +46,7 @@ from stats.trends import (
 from ingest import accounts as ingest_accounts
 from ingest.util import DEFAULT_USER_ID, utcnow
 from tracker import rawstore
+from tracker.modes import reports
 
 from api import cache
 from api import match_detail as detail
@@ -611,8 +612,12 @@ def trends(conn: sqlite3.Connection, scope: Scope, *, mode: str = "rolling",
     total_wins = sum(r["won"] for r in series)
     overall_rate = total_wins / len(series)
 
+    # `tracked` is False for a stat this scope's mode never measures (tracker.modes).
+    # Its values are already NULL in storage; the flag lets the UI say "not tracked
+    # in this mode" instead of a bare dash that would read as "no data yet".
     metrics = [{
         "key": "win_rate", "label": "Win rate", "higher_is_better": True,
+        "tracked": True,
         "baseline": _round(overall_rate),
         "points": [_winrate_point(b["label"], b["items"]) for b in buckets],
     }]
@@ -622,6 +627,7 @@ def trends(conn: sqlite3.Connection, scope: Scope, *, mode: str = "rolling",
         metrics.append({
             "key": k, "label": mdef["label"],
             "higher_is_better": mdef["higher_is_better"],
+            "tracked": reports(scope.game_mode, k),
             "baseline": _round(bmean, _METRIC_DP) if bmean is not None else None,
             "points": [_metric_point(b["label"], b["items"], k) for b in buckets],
         })
@@ -988,6 +994,62 @@ def account_progress(conn: sqlite3.Connection, account_id: int, *, now=utcnow) -
     return {"account_id": account_id, **queries.account_progress_counts(conn, account_id)}
 
 
+# ── Data coverage (the permanent line under the printed scope) ───────────────
+
+# A known-but-unanalyzed match's fetch_queue status -> the state the UI names in
+# plain words. 'failed' is a retry in progress (a transient error or a not-yet-
+# given-up 404), so it reads as queued. Any status not listed (no queue row at
+# all, or a 'fetched' row whose metadata never produced this account's player
+# row) is 'not_queued': nothing is going to analyze it for this account.
+_QUEUE_STATE = {
+    "pending": "queued",
+    "backfill": "queued",
+    "failed": "queued",
+    "deferred": "waiting_upstream",
+    "unavailable": "unavailable",
+}
+UNANALYZED_STATES = ("queued", "waiting_upstream", "unavailable", "not_queued")
+
+
+def _analysis_state(source: str, queue_status: str | None) -> str:
+    """One match's analysis state for this account: 'analyzed' once full
+    metadata holds its player row, else its queue state. The ONE mapping both
+    the coverage counts and Overview's recent-match rows use."""
+    if source == "full":
+        return "analyzed"
+    return _QUEUE_STATE.get(queue_status, "not_queued")
+
+
+def account_coverage(conn: sqlite3.Connection, account_id: int) -> dict:
+    """How complete one account's data is, for the coverage line on every tab
+    and on the public /player route.
+
+    Side-effect-free on purpose (unlike account_progress): it never files a
+    discovery request, so an anonymous /player visitor's read stays a read.
+    Account-wide, all modes and eras -- not narrowed by the scope it sits next
+    to. `known` = analyzed + every summary still waiting for metadata, so the
+    four unanalyzed states always sum to known - analyzed."""
+    counts = queries.account_coverage_counts(conn, account_id)
+    states = dict.fromkeys(UNANALYZED_STATES, 0)
+    for status, n in counts["unanalyzed_by_status"].items():
+        states[_analysis_state("summary", status)] += n
+    analyzed = counts["analyzed"]
+    known = analyzed + sum(states.values())
+    sync = queries.sync_info(conn, account_id)
+    return {
+        "account_id": account_id,
+        "tracked": counts["tracked"],
+        "known": known,
+        "analyzed": analyzed,
+        **states,
+        "complete": known > 0 and analyzed == known,
+        # Slice 0.3 (additive): the last-synced line. None = never synced or
+        # untracked -- the UI must never render it as a time.
+        "last_synced_at": sync["last_synced_at"],
+        "discovery_requested": sync["requested"],
+    }
+
+
 # ── Rank tiers, rank systems and ranked seasons ──────────────────────────────
 
 _RANK_ART_BASE = "https://assets-bucket.deadlock-api.com/assets-api-res/images/ranks"
@@ -1132,7 +1194,26 @@ def me(conn: sqlite3.Connection, user_id: int) -> dict:
     self_id = queries.resolve_self_account_id(conn, user_id)
     name = (queries.resolve_names(conn, [self_id], user_id)[self_id]
             if self_id is not None else None)
-    return {"user_id": user_id, "account_id": self_id, "display_name": name}
+    # profile_private: None when the user has no verified Steam account (nothing
+    # they could hide), so the frontend shows the privacy control only when it works.
+    return {"user_id": user_id, "account_id": self_id, "display_name": name,
+            "profile_private": queries.profile_private_for_user(conn, user_id)}
+
+
+class NotVerifiedOwnerError(Exception):
+    """Someone other than the account's verified Steam owner tried to change its
+    privacy (a linked-but-not-owned account, or the auth-off local user). API: 403."""
+
+
+def set_profile_privacy(conn: sqlite3.Connection, account_id: int, private: bool,
+                        *, user_id: int) -> dict:
+    """Make account_id's profile private or public again. Only its verified
+    owner -- the user whose Steam login is that account -- may; a user_accounts
+    link is not proof of ownership. Raises NotVerifiedOwnerError otherwise."""
+    if not queries.set_profile_private(conn, user_id, account_id, private):
+        raise NotVerifiedOwnerError(
+            "Only the Steam account's owner can change its privacy.")
+    return {"account_id": account_id, "private": private}
 
 
 def player_profile(conn: sqlite3.Connection, account_id: int, *, now=utcnow) -> dict:
@@ -1305,12 +1386,141 @@ def _maybe_request_discovery(conn: sqlite3.Connection, account_id: int,
     conn.commit()
 
 
-def overview(conn: sqlite3.Connection, scope: Scope, *, now=utcnow) -> dict:
+# ── Manual Refresh (the owner's button; a mailbox write, never an API call) ───
+
+# How long after an owner's Refresh press, or after a completed sync, another
+# press is refused. Each press costs the daemon exactly one match-history call,
+# so this caps manual cost at 6 calls/hour/account -- a user pressing all
+# MAX_ACCOUNTS_PER_USER accounts non-stop adds ~60/hour, ~8% of the 720/hour
+# budget (1 request per 5 s). It also outlasts the daemon's worst-case pickup
+# (~3 min, one baseline span), so presses can't stack, and no Deadlock match is
+# short enough to finish twice inside it. Unlike STALE_DISCOVERY_S (30 min, the
+# automatic nudge), it is short enough to be useful right after a match.
+REFRESH_COOLDOWN_S = 10 * 60
+
+
+class NotOwnedError(Exception):
+    """The user tried to refresh an account they haven't linked. API: 403."""
+
+
+class NotSyncedError(Exception):
+    """The account has never been synced; its first import is already immediate,
+    and a mailbox row would be ignored until then. API: 409."""
+
+
+class RefreshCooldownError(Exception):
+    """A press inside REFRESH_COOLDOWN_S. API: 429 with Retry-After. `detail` is
+    the plain-words reason the UI shows as-is."""
+
+    def __init__(self, retry_after_s: int, detail: str):
+        super().__init__(detail)
+        self.retry_after_s = retry_after_s
+        self.detail = detail
+
+
+def _minutes(seconds: float) -> str:
+    """'1 minute' / 'N minutes', rounded UP so 'again in N minutes' is never
+    early (and never says 0)."""
+    n = max(1, math.ceil(seconds / 60))
+    return f"{n} minute" if n == 1 else f"{n} minutes"
+
+
+def _minutes_ago(seconds: float) -> str:
+    """'just now' / '1 minute ago' / 'N minutes ago', rounded DOWN (how long it
+    has been, not how long to wait)."""
+    n = int(seconds // 60)
+    if n < 1:
+        return "just now"
+    return "1 minute ago" if n == 1 else f"{n} minutes ago"
+
+
+def request_refresh(conn: sqlite3.Connection, account_id: int, *, user_id: int,
+                    now=utcnow) -> dict:
+    """The owner's Refresh: ask the daemon to re-check this account soon.
+
+    Like _maybe_request_discovery this is a MAILBOX write (a discovery_requests
+    row the daemon's next discover_due pass serves), never an external API call.
+    Unlike it, it skips the 30-min STALE_DISCOVERY_S floor -- that floor would
+    block almost every press right after a match -- and has its own, shorter
+    per-account cooldown instead, measured from BOTH the last press
+    (sync_state.refresh_requested_at) and the last completed sync.
+
+    Checks, in order: owned (else NotOwnedError), synced at least once (else
+    NotSyncedError), outside the cooldown (else RefreshCooldownError). Then:
+    a request already waiting (e.g. from the automatic nudge) -> 'already_queued',
+    filing nothing; otherwise stamp the press and file the row -> 'queued'.
+
+    The stamp is a conditional UPDATE checked by rowcount, so two concurrent
+    presses can't both pass the cooldown: the second UPDATE matches no row."""
+    if not queries.owns_account(conn, user_id, account_id):
+        raise NotOwnedError("You can only refresh accounts linked to your login.")
+    sync = queries.sync_info(conn, account_id)
+    if sync["last_synced_at"] is None:
+        raise NotSyncedError("This account hasn't been synced yet. Its first import "
+                             "starts automatically; there's nothing to refresh yet.")
+
+    at = now()
+    _check_refresh_cooldown(sync, at)
+    if sync["requested"]:
+        return {"account_id": account_id, "status": "already_queued",
+                "requested_at": None}
+
+    stamp = at.isoformat()
+    cutoff = (at - timedelta(seconds=REFRESH_COOLDOWN_S)).isoformat()
+    # ISO UTC timestamps compare lexicographically (same trick as maintenance_due).
+    cur = conn.execute(
+        "UPDATE sync_state SET refresh_requested_at = ?"
+        " WHERE account_id = ?"
+        "   AND (refresh_requested_at IS NULL OR refresh_requested_at < ?)",
+        (stamp, account_id, cutoff),
+    )
+    if cur.rowcount == 0:
+        # Another press won the race between our read and this write.
+        conn.rollback()
+        _check_refresh_cooldown(queries.sync_info(conn, account_id), at)
+        raise RefreshCooldownError(REFRESH_COOLDOWN_S, "Refresh already requested "
+                                   "just now. You can refresh again in "
+                                   f"{_minutes(REFRESH_COOLDOWN_S)}.")
+    conn.execute(
+        "INSERT OR IGNORE INTO discovery_requests(account_id, requested_at) VALUES (?, ?)",
+        (account_id, stamp),
+    )
+    conn.commit()
+    return {"account_id": account_id, "status": "queued", "requested_at": stamp}
+
+
+def _check_refresh_cooldown(sync: dict, at: datetime) -> None:
+    """Raise RefreshCooldownError when the last press or the last completed sync
+    is under REFRESH_COOLDOWN_S old. The more recent of the two names the reason."""
+    candidates = [("pressed", sync["refresh_requested_at"]),
+                  ("synced", sync["last_synced_at"])]
+    recent = [(kind, _instant(iso)) for kind, iso in candidates if iso is not None]
+    if not recent:
+        return
+    kind, latest = max(recent, key=lambda kv: kv[1])
+    elapsed = (at - latest).total_seconds()
+    remaining = REFRESH_COOLDOWN_S - elapsed
+    if remaining <= 0:
+        return
+    if kind == "pressed":
+        reason = f"Refresh already requested {_minutes_ago(elapsed)}."
+    else:
+        reason = f"This account was checked {_minutes_ago(elapsed)}."
+    raise RefreshCooldownError(
+        math.ceil(remaining),
+        f"{reason} You can refresh again in {_minutes(remaining)}.",
+    )
+
+
+def overview(conn: sqlite3.Connection, scope: Scope, *, nudge: bool = True,
+             now=utcnow) -> dict:
     sync = sync_status(conn)
     resolved = _resolved(conn, scope)
-    if resolved is not None:
+    if resolved is not None and nudge:
         # Returning to an idle account should feel current: nudge the daemon to
         # re-check it (a mailbox write, never a direct API call from the web).
+        # The public /player route passes nudge=False: a visitor's read must
+        # not write.
         _maybe_request_discovery(conn, resolved.account_id, now=now)
     if resolved is None:
         return {
@@ -1327,6 +1537,9 @@ def overview(conn: sqlite3.Connection, scope: Scope, *, now=utcnow) -> dict:
         m["hero_name"] = names.get(m["hero_id"], str(m["hero_id"]))
         m["image_url"] = images.get(m["hero_id"])
         m["won"] = bool(m["won"])
+        # Name a summary row's real state (queued, waiting, unavailable, not
+        # queued); the raw queue status stays internal.
+        m["analysis_state"] = _analysis_state(m["source"], m.pop("queue_status"))
     # mmr_series + seasons + current_rank (the series' last point, which equals
     # the live rank -- api-findings spike 12/15), each named in its own season's
     # rank system.

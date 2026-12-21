@@ -168,7 +168,8 @@ def test_me_anonymous_when_logged_out(api_db, monkeypatch):
     monkeypatch.setenv("DEADLOCK_BASE_URL", BASE)
     body = _client().get("/api/auth/me").json()
     assert body == {"auth_enabled": True, "authenticated": False, "user_id": None,
-                    "account_id": None, "display_name": None, "demo_account_id": None}
+                    "account_id": None, "display_name": None, "profile_private": None,
+                    "demo_account_id": None}
 
 
 def test_me_after_login(api_db, monkeypatch):

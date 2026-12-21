@@ -14,6 +14,7 @@ was already filtered to real shop items at ingest.
 Every field is read with .get() so a sparse or empty ('{}') payload yields empty
 lists instead of raising -- a missing match is the service's 404, not a crash.
 """
+from tracker.modes import reports
 
 
 def _players(meta: dict) -> list[dict]:
@@ -25,9 +26,11 @@ def parse_players(meta: dict) -> list[dict]:
     """The 12-player roster. `won` is derived against the match's winning_team
     (there is no per-player won flag in the payload); `lane` is the raw
     assigned_lane integer -- the API exposes no lane names, so we don't invent
-    any (hard rule 6)."""
+    any (hard rule 6). `denies` is None when the match's mode doesn't report it
+    (Street Brawl's placeholder 0; tracker.modes) -- raw_json still holds the 0."""
     info = meta.get("match_info") or {}
     winning_team = info.get("winning_team")
+    denies_reported = reports(info.get("game_mode"), "denies")
     out = []
     for p in _players(meta):
         team = p.get("team")
@@ -42,7 +45,7 @@ def parse_players(meta: dict) -> list[dict]:
             "assists": p.get("assists"),
             "net_worth": p.get("net_worth"),
             "last_hits": p.get("last_hits"),
-            "denies": p.get("denies"),
+            "denies": p.get("denies") if denies_reported else None,
             "won": team == winning_team if team is not None else None,
         })
     return out

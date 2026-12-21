@@ -40,6 +40,8 @@ _STEPS = [
     _DB_DIR / "migrations" / "020_discovery_cadence.sql",  # 19 -> 20: next_discovery_at + discovery_requests
     _DB_DIR / "migrations" / "021_ability_events.sql",  # 20 -> 21: abilities ref + ability_events derived table
     _DB_DIR / "migrations" / "022_ranked_seasons.sql",  # 21 -> 22: ranked_seasons + ranks keyed by rank system
+    _DB_DIR / "migrations" / "023_manual_refresh.sql",  # 22 -> 23: sync_state.refresh_requested_at (Refresh cooldown)
+    _DB_DIR / "migrations" / "024_profile_privacy.sql",  # 23 -> 24: users.profile_private (owner's privacy flag)
 ]
 
 

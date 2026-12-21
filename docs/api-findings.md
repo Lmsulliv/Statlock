@@ -1026,3 +1026,43 @@ reference table; the played `hero_id` is stored per event from the player row,
 never inferred from the ability's `heroes` list. Fixture cross-check: the trimmed
 fixture carries 24 ability entries across its 12 players (2 each) over 16 distinct
 abilities, every one resolving to a named assets `type == "ability"` row.
+
+## Street Brawl (`game_mode 4`): reported vs unreported fields (verified 2026-11-28)
+
+Prompted by a Brawl-heavy user who read the site as "broken". Answered entirely
+from already-archived data, with **no live call and zero rate-limit budget**: the
+local store held 225 Brawl matches (1,800 player rows, all `game_mode_version 1`,
+2026-01-23 → 2026-11-13) and 467 Brawl match-history summary rows. One body
+(match 136494270) was decoded field by field through `tracker/rawstore` and
+compared with a Normal match. The trimmed copy is the committed fixture
+`tests/fixtures/match_metadata_brawl_136494270.json`.
+
+Shape: the payload has the **same keys as Normal** at match level, player level
+and per `stats[]` snapshot. There are **8 players** per match, not 12.
+`assigned_lane` takes the values {0, 1, 4, 6}. The `stats[]` cadence is the
+standard 180 s one, and a match is short (~15 min, ~5 snapshots).
+
+**Reported (real values, safe to store and average):** `kills` / `deaths` /
+`assists`, `net_worth`, `last_hits`; the `stats[]` finals `player_damage`,
+`boss_damage` (obj damage), `player_healing`, `player_damage_taken`; `items[]`
+shop purchases (225/225 matches; only 2/1800 players have an empty array) **and**
+ability level-up entries (1797/1800 players); `death_details[]`;
+`damage_matrix`. Zeros in these fields occur at Normal-like rates, so a 0 there
+is a genuine 0.
+
+**Not reported — present, non-null, and always `0`:**
+
+- **`denies`.** It is 0 on 1800/1800 Brawl players, on the flat player field
+  **and** on every `stats[]` snapshot, and on 467/467 Brawl **match-history**
+  rows. For comparison, Normal has 18,297/22,068 nonzero. A presence or null
+  check cannot catch this. The value is a placeholder, not a measurement.
+- The `stats[]` **gold breakdown** (`gold_*`, already recorded under "`stats[]`
+  gold breakdown fields"), plus `neutral_damage` / `neutral_kills`, are all 0.
+  `power_up_buffs[]` is empty. None of these are ingested.
+
+**Consequence (ingestion-spec "Parsing notes"):** a stat the match's mode does
+not report is stored **NULL**, never the API's 0. That covers
+`match_players.denies`, `laning_stats.denies` and
+`account_match_summaries.denies` under `game_mode 4`. The mode → unreported-stat
+table lives in `tracker/modes.py`. Already-stored rows are corrected by
+`reprocess-archive` with no API calls.

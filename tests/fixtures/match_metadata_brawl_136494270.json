@@ -1,0 +1,481 @@
+{
+ "match_info": {
+  "match_id": 136494270,
+  "start_time": 1794546440,
+  "duration_s": 873,
+  "game_mode": 4,
+  "match_mode": 1,
+  "winning_team": 0,
+  "match_outcome": 0,
+  "average_badge_team0": 0,
+  "average_badge_team1": 0,
+  "players": [
+   {
+    "account_id": 1173724114,
+    "player_slot": 4,
+    "team": 0,
+    "hero_id": 15,
+    "assigned_lane": 4,
+    "kills": 5,
+    "deaths": 3,
+    "assists": 9,
+    "net_worth": 22400,
+    "last_hits": 100,
+    "denies": 0,
+    "level": 26,
+    "stats": [
+     {
+      "time_stamp_s": 540,
+      "player_damage": 10781,
+      "player_healing": 1949,
+      "boss_damage": 726,
+      "self_healing": 1949,
+      "player_damage_taken": 13086,
+      "net_worth": 22400,
+      "creep_kills": 9,
+      "denies": 0
+     },
+     {
+      "time_stamp_s": 873,
+      "player_damage": 21949,
+      "player_healing": 8103,
+      "boss_damage": 961,
+      "self_healing": 8103,
+      "player_damage_taken": 28126,
+      "net_worth": 22400,
+      "creep_kills": 26,
+      "denies": 0
+     }
+    ],
+    "items": [
+     {
+      "game_time_s": 17,
+      "item_id": 1548066885,
+      "upgrade_id": 1,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 0,
+      "upgrade_info": 65536
+     },
+     {
+      "game_time_s": 20,
+      "item_id": 2566692615,
+      "upgrade_id": 3,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 0,
+      "upgrade_info": 196608
+     }
+    ]
+   },
+   {
+    "account_id": 311834991,
+    "player_slot": 3,
+    "team": 0,
+    "hero_id": 8,
+    "assigned_lane": 6,
+    "kills": 2,
+    "deaths": 1,
+    "assists": 16,
+    "net_worth": 22400,
+    "last_hits": 43,
+    "denies": 0,
+    "level": 26,
+    "stats": [
+     {
+      "time_stamp_s": 540,
+      "player_damage": 14803,
+      "player_healing": 3913,
+      "boss_damage": 1520,
+      "self_healing": 2431,
+      "player_damage_taken": 7024,
+      "net_worth": 22400,
+      "creep_kills": 13,
+      "denies": 0
+     },
+     {
+      "time_stamp_s": 873,
+      "player_damage": 38705,
+      "player_healing": 15777,
+      "boss_damage": 2010,
+      "self_healing": 11961,
+      "player_damage_taken": 19277,
+      "net_worth": 22400,
+      "creep_kills": 29,
+      "denies": 0
+     }
+    ],
+    "items": [
+     {
+      "game_time_s": 12,
+      "item_id": 3077079169,
+      "upgrade_id": 1,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 0,
+      "upgrade_info": 65536
+     },
+     {
+      "game_time_s": 20,
+      "item_id": 2951612397,
+      "upgrade_id": 1,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 1725685134,
+      "upgrade_info": 65536
+     }
+    ]
+   },
+   {
+    "account_id": 1585105879,
+    "player_slot": 5,
+    "team": 1,
+    "hero_id": 64,
+    "assigned_lane": 6,
+    "kills": 2,
+    "deaths": 7,
+    "assists": 5,
+    "net_worth": 22400,
+    "last_hits": 62,
+    "denies": 0,
+    "level": 26,
+    "stats": [
+     {
+      "time_stamp_s": 540,
+      "player_damage": 10874,
+      "player_healing": 1396,
+      "boss_damage": 106,
+      "self_healing": 1396,
+      "player_damage_taken": 12043,
+      "net_worth": 22400,
+      "creep_kills": 10,
+      "denies": 0
+     },
+     {
+      "time_stamp_s": 873,
+      "player_damage": 21691,
+      "player_healing": 4060,
+      "boss_damage": 567,
+      "self_healing": 4060,
+      "player_damage_taken": 24687,
+      "net_worth": 22400,
+      "creep_kills": 23,
+      "denies": 0
+     }
+    ],
+    "items": [
+     {
+      "game_time_s": 17,
+      "item_id": 3399065363,
+      "upgrade_id": 1,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 0,
+      "upgrade_info": 65536
+     },
+     {
+      "game_time_s": 29,
+      "item_id": 2951612397,
+      "upgrade_id": 1,
+      "sold_time_s": 46,
+      "flags": 1,
+      "imbued_ability_id": 1264175662,
+      "upgrade_info": 65536
+     }
+    ]
+   },
+   {
+    "account_id": 1440490569,
+    "player_slot": 7,
+    "team": 1,
+    "hero_id": 12,
+    "assigned_lane": 4,
+    "kills": 3,
+    "deaths": 4,
+    "assists": 6,
+    "net_worth": 22400,
+    "last_hits": 77,
+    "denies": 0,
+    "level": 26,
+    "stats": [
+     {
+      "time_stamp_s": 540,
+      "player_damage": 8813,
+      "player_healing": 8788,
+      "boss_damage": 17,
+      "self_healing": 6853,
+      "player_damage_taken": 12318,
+      "net_worth": 22400,
+      "creep_kills": 18,
+      "denies": 0
+     },
+     {
+      "time_stamp_s": 873,
+      "player_damage": 17964,
+      "player_healing": 17371,
+      "boss_damage": 412,
+      "self_healing": 13354,
+      "player_damage_taken": 27826,
+      "net_worth": 22400,
+      "creep_kills": 28,
+      "denies": 0
+     }
+    ],
+    "items": [
+     {
+      "game_time_s": 19,
+      "item_id": 968099481,
+      "upgrade_id": 1,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 0,
+      "upgrade_info": 65536
+     },
+     {
+      "game_time_s": 27,
+      "item_id": 1976391348,
+      "upgrade_id": 3,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 0,
+      "upgrade_info": 196608
+     }
+    ]
+   },
+   {
+    "account_id": 1030186022,
+    "player_slot": 1,
+    "team": 0,
+    "hero_id": 2,
+    "assigned_lane": 6,
+    "kills": 3,
+    "deaths": 3,
+    "assists": 11,
+    "net_worth": 22400,
+    "last_hits": 57,
+    "denies": 0,
+    "level": 26,
+    "stats": [
+     {
+      "time_stamp_s": 540,
+      "player_damage": 13027,
+      "player_healing": 237,
+      "boss_damage": 2799,
+      "self_healing": 237,
+      "player_damage_taken": 6591,
+      "net_worth": 22400,
+      "creep_kills": 35,
+      "denies": 0
+     },
+     {
+      "time_stamp_s": 873,
+      "player_damage": 24306,
+      "player_healing": 577,
+      "boss_damage": 9307,
+      "self_healing": 577,
+      "player_damage_taken": 13481,
+      "net_worth": 22400,
+      "creep_kills": 57,
+      "denies": 0
+     }
+    ],
+    "items": [
+     {
+      "game_time_s": 11,
+      "item_id": 84321454,
+      "upgrade_id": 1,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 539192269,
+      "upgrade_info": 65536
+     },
+     {
+      "game_time_s": 22,
+      "item_id": 380806748,
+      "upgrade_id": 1,
+      "sold_time_s": 26,
+      "flags": 1,
+      "imbued_ability_id": 539192269,
+      "upgrade_info": 65536
+     }
+    ]
+   },
+   {
+    "account_id": 926300724,
+    "player_slot": 6,
+    "team": 1,
+    "hero_id": 6,
+    "assigned_lane": 1,
+    "kills": 3,
+    "deaths": 8,
+    "assists": 4,
+    "net_worth": 22400,
+    "last_hits": 24,
+    "denies": 0,
+    "level": 26,
+    "stats": [
+     {
+      "time_stamp_s": 540,
+      "player_damage": 10529,
+      "player_healing": 7712,
+      "boss_damage": 0,
+      "self_healing": 7712,
+      "player_damage_taken": 20632,
+      "net_worth": 22400,
+      "creep_kills": 8,
+      "denies": 0
+     },
+     {
+      "time_stamp_s": 873,
+      "player_damage": 24784,
+      "player_healing": 14947,
+      "boss_damage": 125,
+      "self_healing": 14947,
+      "player_damage_taken": 42952,
+      "net_worth": 22400,
+      "creep_kills": 10,
+      "denies": 0
+     }
+    ],
+    "items": [
+     {
+      "game_time_s": 16,
+      "item_id": 465043967,
+      "upgrade_id": 1,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 0,
+      "upgrade_info": 65536
+     },
+     {
+      "game_time_s": 25,
+      "item_id": 7409189,
+      "upgrade_id": 1,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 0,
+      "upgrade_info": 65536
+     }
+    ]
+   },
+   {
+    "account_id": 166444638,
+    "player_slot": 8,
+    "team": 1,
+    "hero_id": 31,
+    "assigned_lane": 6,
+    "kills": 2,
+    "deaths": 0,
+    "assists": 8,
+    "net_worth": 22400,
+    "last_hits": 52,
+    "denies": 0,
+    "level": 26,
+    "stats": [
+     {
+      "time_stamp_s": 540,
+      "player_damage": 6257,
+      "player_healing": 1179,
+      "boss_damage": 0,
+      "self_healing": 1179,
+      "player_damage_taken": 12268,
+      "net_worth": 22400,
+      "creep_kills": 16,
+      "denies": 0
+     },
+     {
+      "time_stamp_s": 873,
+      "player_damage": 15238,
+      "player_healing": 3318,
+      "boss_damage": 294,
+      "self_healing": 3318,
+      "player_damage_taken": 25497,
+      "net_worth": 22400,
+      "creep_kills": 31,
+      "denies": 0
+     }
+    ],
+    "items": [
+     {
+      "game_time_s": 10,
+      "item_id": 1998374645,
+      "upgrade_id": 1,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 0,
+      "upgrade_info": 65536
+     },
+     {
+      "game_time_s": 22,
+      "item_id": 2603935618,
+      "upgrade_id": 1,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 0,
+      "upgrade_info": 65536
+     }
+    ]
+   },
+   {
+    "account_id": 839461111,
+    "player_slot": 2,
+    "team": 0,
+    "hero_id": 19,
+    "assigned_lane": 1,
+    "kills": 9,
+    "deaths": 3,
+    "assists": 9,
+    "net_worth": 22400,
+    "last_hits": 26,
+    "denies": 0,
+    "level": 26,
+    "stats": [
+     {
+      "time_stamp_s": 540,
+      "player_damage": 18650,
+      "player_healing": 1406,
+      "boss_damage": 860,
+      "self_healing": 1406,
+      "player_damage_taken": 9772,
+      "net_worth": 22400,
+      "creep_kills": 12,
+      "denies": 0
+     },
+     {
+      "time_stamp_s": 873,
+      "player_damage": 36002,
+      "player_healing": 2561,
+      "boss_damage": 2355,
+      "self_healing": 2561,
+      "player_damage_taken": 18793,
+      "net_worth": 22400,
+      "creep_kills": 24,
+      "denies": 0
+     }
+    ],
+    "items": [
+     {
+      "game_time_s": 13,
+      "item_id": 4204808176,
+      "upgrade_id": 1,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 0,
+      "upgrade_info": 65536
+     },
+     {
+      "game_time_s": 23,
+      "item_id": 3970837787,
+      "upgrade_id": 1,
+      "sold_time_s": 0,
+      "flags": 0,
+      "imbued_ability_id": 0,
+      "upgrade_info": 65536
+     }
+    ]
+   }
+  ]
+ },
+ "hero_build_ids": [],
+ "banned_hero_ids": []
+}

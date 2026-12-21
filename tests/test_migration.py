@@ -44,7 +44,7 @@ def test_all_indexes_created(db):
 
 def test_user_version_is_21(db):
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    assert version == 22
+    assert version == 24
 
 
 def test_v20_discovery_cadence_schema(tmp_path):
@@ -63,7 +63,7 @@ def test_v20_discovery_cadence_schema(tmp_path):
 
     migrate(conn)  # applies 020 (and everything after, up to head)
 
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 22
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
     # Legacy synced account comes out "due now" (NULL), so it's visited once.
     state = conn.execute("SELECT * FROM sync_state WHERE account_id = 5").fetchone()
     assert state["next_discovery_at"] is None
@@ -85,7 +85,7 @@ def test_v21_ability_events_schema(tmp_path):
 
     migrate(conn)  # applies 021
 
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 22
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
     ability_cols = {r[1] for r in conn.execute("PRAGMA table_info(abilities)")}
     assert ability_cols == {"ability_id", "name", "ability_type", "image_url", "fetched_at"}
     event_cols = {r[1] for r in conn.execute("PRAGMA table_info(ability_events)")}
@@ -93,6 +93,49 @@ def test_v21_ability_events_schema(tmp_path):
                           "hero_id", "ability_id", "point_number", "game_time_s"}
     indexes = {r[1] for r in conn.execute("PRAGMA index_list(ability_events)")}
     assert {"idx_ae_match_slot", "idx_ae_account_hero"} <= indexes
+
+
+def test_v23_manual_refresh_schema(tmp_path):
+    """v23 adds sync_state.refresh_requested_at, the owner Refresh cooldown clock.
+    Purely additive: an existing sync row keeps its data and comes out NULL (never
+    pressed), so no account starts inside a cooldown."""
+    from tracker.migrate import _STEPS
+
+    conn = connect(tmp_path / "v22.db")
+    for sql_file in _STEPS[:22]:                # build the schema up to v22
+        conn.executescript(sql_file.read_text(encoding="utf-8"))
+    conn.execute("PRAGMA user_version = 22")
+    conn.execute("INSERT INTO tracked_accounts(account_id, added_at) VALUES (5, 't')")
+    conn.execute("INSERT INTO sync_state(account_id, last_synced_at) VALUES (5, 't')")
+    conn.commit()
+
+    migrate(conn)  # applies 023
+
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
+    state = conn.execute("SELECT * FROM sync_state WHERE account_id = 5").fetchone()
+    assert state["last_synced_at"] == "t"
+    assert state["refresh_requested_at"] is None
+
+
+def test_v24_profile_privacy_schema(tmp_path):
+    """v24 adds users.profile_private, the verified owner's privacy flag. Purely
+    additive: existing users (the seeded local user and a Steam user) keep their
+    rows and come out 0 -- every profile stays public until its owner opts in."""
+    from tracker.migrate import _STEPS
+
+    conn = connect(tmp_path / "v23.db")
+    for sql_file in _STEPS[:23]:                # build the schema up to v23
+        conn.executescript(sql_file.read_text(encoding="utf-8"))
+    conn.execute("PRAGMA user_version = 23")
+    conn.execute("INSERT INTO users(steam_account_id, created_at) VALUES (5, 't')")
+    conn.commit()
+
+    migrate(conn)  # applies 024
+
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
+    rows = conn.execute("SELECT steam_account_id, profile_private FROM users"
+                        " ORDER BY user_id").fetchall()
+    assert [(r["steam_account_id"], r["profile_private"]) for r in rows] == [(None, 0), (5, 0)]
 
 
 def test_v19_account_matches_view_dedupes_by_anti_join(db):
@@ -195,7 +238,7 @@ def test_migrate_is_idempotent(tmp_path):
     migrate(conn)
     migrate(conn)  # second call must not raise
     version = conn.execute("PRAGMA user_version").fetchone()[0]
-    assert version == 22
+    assert version == 24
 
 
 def test_steam_personas_columns(db):
@@ -233,7 +276,7 @@ def test_v9_copies_tracked_display_names_into_labels(tmp_path):
 
     migrate(conn)  # applies 009 (and onward to the latest version)
 
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 22
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
     labels = {r["account_id"]: r["display_name"] for r in
               conn.execute("SELECT account_id, display_name FROM account_labels"
                            " WHERE user_id = 1")}
@@ -279,7 +322,7 @@ def test_v11_links_tracked_accounts_to_first_user(tmp_path):
 
     migrate(conn)  # applies 011
 
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 22
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
     links = {r["account_id"]: r["is_self"] for r in
              conn.execute("SELECT account_id, is_self FROM user_accounts WHERE user_id = 1")}
     assert links == {50: 1, 60: 0}
@@ -325,7 +368,7 @@ def test_upgrade_from_v1_preserves_data(tmp_path):
 
     migrate(conn)
 
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 22
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
     assert conn.execute("SELECT COUNT(*) FROM tracked_accounts").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM era_candidates").fetchone()[0] == 0
     # Migration 022 seeds the legacy ladder from the archive (12 tiers).
@@ -369,7 +412,7 @@ def test_v5_backfills_player_slot_from_raw_json(tmp_path):
 
     migrate(conn)  # applies 005 (and onward)
 
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 22
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
     slots = {r["account_id"]: r["player_slot"] for r in
              conn.execute("SELECT account_id, player_slot FROM match_players WHERE match_id = 1")}
     assert slots == {500: 4, 0: 7, 600: 9}
@@ -457,7 +500,7 @@ def test_v13_reseeds_curated_eras(tmp_path):
 
     migrate(conn)  # applies 013
 
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 22
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 24
 
     eras = conn.execute(
         "SELECT label, started_at FROM patch_eras ORDER BY started_at"

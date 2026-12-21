@@ -138,7 +138,7 @@ CREATE TABLE match_players (
     assists         INTEGER,
     net_worth       INTEGER,            -- final souls
     last_hits       INTEGER,
-    denies          INTEGER,
+    denies          INTEGER,            -- NULL when the mode doesn't report it (Street Brawl; tracker/modes.py)
     player_damage   INTEGER,
     obj_damage      INTEGER,
     healing         INTEGER,
@@ -261,6 +261,12 @@ CREATE TABLE sync_state (
                                         -- after each visit by how recently it was
                                         -- played: active 30 min / idle 6 h /
                                         -- dormant 24 h (see ingestion-spec).
+    refresh_requested_at TEXT           -- v23: when an owner last pressed Refresh
+                                        -- (written by the WEB process). The
+                                        -- manual-refresh cooldown clock: the
+                                        -- mailbox row is deleted after each visit,
+                                        -- and a failed visit never stamps
+                                        -- last_synced_at, so neither can hold it.
 );
 
 -- v20: web -> daemon mailbox. The web process must NEVER call the external API,
@@ -307,7 +313,7 @@ CREATE TABLE account_match_summaries (
     game_mode   TEXT,               -- mode int as text (matches.game_mode convention)
     won         INTEGER,            -- 1/0 = player_team == match_result; NULL if unknown
     kills INTEGER, deaths INTEGER, assists INTEGER,
-    net_worth INTEGER, last_hits INTEGER, denies INTEGER,
+    net_worth INTEGER, last_hits INTEGER, denies INTEGER,  -- denies NULL under Street Brawl (tracker/modes.py)
     duration_s  INTEGER,
     fetched_at  TEXT NOT NULL,
     PRIMARY KEY (account_id, match_id)
@@ -416,6 +422,24 @@ single default user with writes open — the original single-user workflow. When
 write within their own identity because the write's `user_id` comes from the session,
 never from client input.
 
+## Profile privacy (schema v24)
+
+```sql
+ALTER TABLE users ADD COLUMN profile_private INTEGER NOT NULL DEFAULT 0;  -- 1 = hidden from everyone but this user
+```
+
+A verified owner can hide their own account's profile (presentation-spec "Public
+profiles & sharing"). The flag lives on `users`, not on `tracked_accounts` or
+`user_accounts`, because `users.steam_account_id` is the **only** proof of
+ownership (Steam OpenID). A `user_accounts` link proves nothing: any user can add
+any account. `steam_account_id` is UNIQUE, so one users row stands for exactly one
+account, and the flag is per-account in effect. It also means a private flag can
+only exist where a verified owner exists. The seeded local user (id 1) has
+`steam_account_id` NULL, so it can never match an account. Reads look it up with
+`SELECT user_id FROM users WHERE steam_account_id = ? AND profile_private = 1`, which
+`idx_users_steam` serves. With auth off the flag is ignored. Purely additive: every
+existing user comes out 0 (public).
+
 ## Derived views
 
 ```sql
@@ -523,7 +547,7 @@ Each survivor's `(wins, games)` runs through the same Wilson/shrinkage/verdict m
 
 ### Laning stats (early-game snapshot)
 
-Backs the Laning screen. The per-player `stats[]` time series in `raw_json` carries the cumulative state every ~180 s (docs/api-findings.md, "Per-player `stats[]` time series"). For the early game we only need one point — the end of laning — so `laning_stats(match_id, player_slot, net_worth, last_hits, denies, sampled_at_s)` materializes the snapshot **`stats.laning.laning_mark`** picks: the latest snapshot at or before **`LANE_END_S = 600`** (so ~540 s in a normal match). `sampled_at_s` records which snapshot, so reads are honest about the mark.
+Backs the Laning screen. The per-player `stats[]` time series in `raw_json` carries the cumulative state every ~180 s (docs/api-findings.md, "Per-player `stats[]` time series"). For the early game we only need one point — the end of laning — so `laning_stats(match_id, player_slot, net_worth, last_hits, denies, sampled_at_s)` materializes the snapshot **`stats.laning.laning_mark`** picks: the latest snapshot at or before **`LANE_END_S = 600`** (so ~540 s in a normal match). `sampled_at_s` records which snapshot, so reads are honest about the mark. `denies` is NULL for a Street Brawl match, which reports it only as a placeholder 0 (`tracker/modes.py`; docs/api-findings.md, "Street Brawl").
 
 Three deliberate choices, all mirroring `kill_events`:
 

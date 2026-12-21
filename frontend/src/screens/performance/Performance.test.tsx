@@ -26,6 +26,38 @@ describe('Performance', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('Over time says "Not tracked in Street Brawl" for a stat Brawl never reports', async () => {
+    const point = (value: number | null, n: number) => ({
+      label: 'last 1', n, value, ci_low: null, ci_high: null, enough_data: false,
+    })
+    mockFetch({
+      ...baseRoutes,
+      '/api/trends': {
+        ...emptyTrends,
+        metrics: [
+          { key: 'kills', label: 'Kills', higher_is_better: true, tracked: true,
+            baseline: 6.5, points: [point(7, 1)] },
+          { key: 'denies', label: 'Denies', higher_is_better: true, tracked: false,
+            baseline: null, points: [point(null, 0)] },
+        ],
+      },
+    })
+    renderWithProviders(<Performance segment="trends" />, {
+      route: '/performance/trends?game_mode=4',
+    })
+
+    const note = await screen.findByText('Not tracked in Street Brawl')
+    const deniesCard = note.closest('.trend-card') as HTMLElement
+    expect(deniesCard).toHaveTextContent('Denies')
+    expect(deniesCard).not.toHaveTextContent(/\d/)            // no number, not even 0
+    expect(deniesCard.querySelector('svg')).toBeNull()        // no sparkline
+
+    const killsCard = screen.getByText('Kills').closest('.trend-card') as HTMLElement
+    expect(killsCard).toHaveTextContent('7')
+    expect(killsCard).toHaveTextContent('baseline 6.5')
+    expect(screen.getAllByText('Not tracked in Street Brawl')).toHaveLength(1)
+  })
+
   it('segment links carry the scope query string', () => {
     mockFetch({ ...baseRoutes, '/api/trends': emptyTrends })
     renderWithProviders(<Performance segment="trends" />, {

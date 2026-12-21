@@ -4,6 +4,8 @@ Parsing rules (docs/ingestion-spec.md):
 - damage/healing totals come from the LAST entry of each player's stats[]
   time series; a missing or empty series yields NULLs, never zeros (a zero
   is a claim, a NULL is an admission);
+- a stat the match's mode does not report (tracker.modes: Street Brawl's
+  placeholder denies 0) is stored NULL for the same reason;
 - the full payload stays untouched in matches.raw_json so future features
   can backfill without re-fetching;
 - items[] mixes shop purchases with ability/level-up entries; only IDs
@@ -15,6 +17,7 @@ from dataclasses import dataclass
 from ingest.util import unix_to_iso
 from stats.laning import laning_mark
 from tracker import rawstore
+from tracker.modes import reports, unreported_stats
 
 
 @dataclass
@@ -118,19 +121,24 @@ def derive_laning_stats(meta: dict) -> list[tuple]:
     (empty/short series) is SKIPPED rather than stored as zeros, so a missing mark
     stays "we don't know" and can't poison a baseline average.
 
+    denies is NULL when the match's mode doesn't report it (Street Brawl sends a
+    placeholder 0 in every snapshot; tracker.modes).
+
     Every field is read with .get() so a sparse or empty ('{}') payload yields an
     empty list instead of raising. Each row: (match_id, player_slot, net_worth,
     last_hits, denies, sampled_at_s), matching the laning_stats columns.
     """
     info = meta.get("match_info") or {}
     match_id = info.get("match_id")
+    denies_reported = reports(info.get("game_mode"), "denies")
     rows: list[tuple] = []
     for p in info.get("players") or []:
         mark = laning_mark(p.get("stats"))
         if mark is None:
             continue
+        denies = mark.get("denies") if denies_reported else None
         rows.append((match_id, p.get("player_slot"), mark.get("net_worth"),
-                     mark.get("creep_kills"), mark.get("denies"),
+                     mark.get("creep_kills"), denies,
                      mark.get("time_stamp_s")))
     return rows
 
@@ -195,11 +203,14 @@ def parse_metadata(meta: dict, raw_body: str, shop_item_ids: set[int],
         "ingested_at": ingested_at,
     }
 
+    # Stats this mode sends only as a placeholder 0 are stored NULL (tracker.modes).
+    unreported = unreported_stats(info.get("game_mode"))
+
     players = []
     purchases = []
     for p in info["players"]:
         damage, obj_damage, healing, damage_taken = finals_from_stats(p.get("stats"))
-        players.append({
+        row = {
             "match_id": match_id,
             "player_slot": p["player_slot"],
             "account_id": p["account_id"],
@@ -217,7 +228,10 @@ def parse_metadata(meta: dict, raw_body: str, shop_item_ids: set[int],
             "healing": healing,
             "player_damage_taken": damage_taken,
             "won": int(p["team"] == winning_team),
-        })
+        }
+        for stat in unreported:
+            row[stat] = None
+        players.append(row)
         # PK is (match_id, player_slot, item_id): if an item was sold and
         # re-bought we keep the first purchase, a known simplification.
         seen: set[int] = set()

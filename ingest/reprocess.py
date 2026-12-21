@@ -9,9 +9,10 @@ stored there and NOT duplicated into raw_api_responses; see CLAUDE.md hard rule
 
   1. PRIMARY -- matches.raw_json. For every stored match we (re)materialize its
      derived tables (kill_events + laning_stats + damage_taken_sources +
-     ability_events) from the archived body, and backfill the
+     ability_events) from the archived body, backfill the
      match_players.player_damage_taken column a
-     later schema added. raw_json is read through tracker.rawstore, so both
+     later schema added, and clear stats the match's mode never measured
+     (tracker.modes; the same rule is applied to account_match_summaries). raw_json is read through tracker.rawstore, so both
      compressed (new) and legacy uncompressed rows work.
 
   2. FALLBACK -- raw_api_responses, for match_ids that are NOT in the matches
@@ -46,6 +47,7 @@ from ingest.parse import (
 )
 from ingest.util import unix_to_iso, utcnow
 from tracker import rawstore
+from tracker.modes import UNREPORTED_STATS, unreported_stats
 
 log = logging.getLogger(__name__)
 
@@ -92,6 +94,35 @@ def _backfill_damage_taken_column(conn, meta: dict) -> None:
             " WHERE match_id = ? AND player_slot = ?",
             (damage_taken, match_id, p.get("player_slot")),
         )
+
+
+def _null_unreported_columns(conn, meta: dict) -> None:
+    """Clear match_players stats that this match's mode never measured.
+
+    Rows ingested before tracker.modes existed hold the API's placeholder 0 (Street
+    Brawl's denies). parse_metadata now stores NULL, so this UPDATE makes an old row
+    equal a freshly ingested one. Column names come only from tracker.modes, never
+    from the payload, so the f-string can't be steered by data."""
+    info = meta.get("match_info") or {}
+    for column in sorted(unreported_stats(info.get("game_mode"))):
+        conn.execute(f"UPDATE match_players SET {column} = NULL WHERE match_id = ?",
+                     (info.get("match_id"),))
+
+
+def _null_unreported_summary_columns(conn) -> int:
+    """The same correction for account_match_summaries. Those rows come from
+    match-history, not matches.raw_json, but the rule needs only their stored
+    game_mode, so no body (and no API call) is needed. Returns rows changed."""
+    changed = 0
+    with conn:  # its own transaction: this is not one match's write
+        for mode, columns in sorted(UNREPORTED_STATS.items()):
+            for column in sorted(columns):
+                changed += conn.execute(
+                    f"UPDATE account_match_summaries SET {column} = NULL"
+                    f" WHERE game_mode = ? AND {column} IS NOT NULL",
+                    (mode,),
+                ).rowcount
+    return changed
 
 
 def _derived_counts(conn, match_id: int) -> tuple[int, int, int, int]:
@@ -150,6 +181,7 @@ def reprocess_archive(conn, *, now=utcnow) -> dict:
             replace_ability_events(conn, match_id,
                                    derive_ability_events(meta, ability_item_ids))
             _backfill_damage_taken_column(conn, meta)
+            _null_unreported_columns(conn, meta)
 
         kills, laning, damage, abilities = _derived_counts(conn, match_id)
         rebuilt += kills
@@ -183,11 +215,16 @@ def reprocess_archive(conn, *, now=utcnow) -> dict:
         damage_rebuilt += damage
         ability_rebuilt += abilities
 
+    # ── Summaries: clear stats their mode never measured ───────────────────
+    summaries_nulled = _null_unreported_summary_columns(conn)
+
     log.info("reprocess-archive: %d match(es) recovered, %d kill event(s) rebuilt,"
              " %d laning row(s) rebuilt, %d damage-source row(s) rebuilt,"
-             " %d ability event(s) rebuilt",
-             recovered, rebuilt, laning_rebuilt, damage_rebuilt, ability_rebuilt)
+             " %d ability event(s) rebuilt, %d summary row(s) un-zeroed",
+             recovered, rebuilt, laning_rebuilt, damage_rebuilt, ability_rebuilt,
+             summaries_nulled)
     return {"matches_recovered": recovered, "kill_events_rebuilt": rebuilt,
             "laning_rows_rebuilt": laning_rebuilt,
             "damage_source_rows_rebuilt": damage_rebuilt,
-            "ability_events_rebuilt": ability_rebuilt}
+            "ability_events_rebuilt": ability_rebuilt,
+            "summary_unreported_nulled": summaries_nulled}

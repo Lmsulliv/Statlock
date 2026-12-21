@@ -58,16 +58,27 @@ Sub-views are addressed by URL **path** (`/performance/laning`, `/insights/death
 
 ## Public profiles & sharing
 
-Reads are open by design (the honesty contract below applies to every viewer, not just the owner), so any account the app holds data for is shareable at **`/player/:accountId`** — the same five tabs, scoped to that account and rendered read-only. On this route:
+Reads are open by default (the honesty contract below applies to every viewer, not just the owner), and a verified owner may make their own profile private (see **Private profiles** below). Any account the app holds data for, and that isn't private, is shareable at **`/player/:accountId`** — the same five tabs, scoped to that account and rendered read-only. On this route:
 
 - The account is **pinned by the URL path**, not the scope query param: the scope bar's Account switcher is hidden and the pinned id can't be edited away. Every other scope filter (era, rank range, hero, mode, min games) stays usable, and in-app links are prefixed with `/player/:accountId` so navigation stays on the profile.
-- **All management and write UI is hidden** regardless of login state — the gear menu, the era-candidate banner, inline rename, the account importer, and the login/logout controls. (The API still enforces every write; hiding the UI is presentation.) The onboarding progress card is also skipped, since its poll nudges the worker and an anonymous visitor shouldn't trigger that.
+- **All management and write UI is hidden** regardless of login state — the gear menu, the era-candidate banner, inline rename, the account importer, and the login/logout controls. (The API still enforces every write; hiding the UI is presentation.)
+- The route makes **no write**. Overview is requested with `nudge=false`, so it files no discovery request. The onboarding progress card and the deep-analysis unlock line are skipped, since both poll the progress endpoint, which nudges the worker. The data coverage line reads the side-effect-free coverage endpoint, so it still renders here.
 - A small **profile header** shows the account's public display name (Steam persona or bare id — never anyone's private label) and current rank badge, standing in for the hidden account switcher.
 - An account we hold **no data** for (or a malformed id) gets a friendly "this account isn't tracked here" page naming what tracking would show, not empty screens.
 
 **Demo profile.** When `DEMO_ACCOUNT_ID` is configured, the logged-out landing (the empty Overview) shows a prominent "View a live demo profile" button linking to that account's `/player/:id` — the primary path for a cold visitor who won't sign in. It is surfaced to the frontend on `/api/auth/me` (`demo_account_id`) and self-hides when unset. In auth mode the same landing points a signed-out visitor at Steam login rather than the server-side CLI commands they can't run.
 
 **Link previews.** The API injects Open Graph / Twitter card tags into the SPA shell per request (`api/meta.py`), so a pasted link unfurls with a real title. A `/player/:id` link is personalized with the resolved public name and rank via cheap indexed lookups; every other path — and any lookup that misses or errors — falls back to generic site tags. `og:url` comes from `DEADLOCK_BASE_URL` and is omitted when unset.
+
+**Private profiles.** Profiles are public by default. The **verified owner** of an account can switch theirs to private from the gear menu ("Private profile"). The verified owner is the signed-in user whose Steam login *is* that account (`users.steam_account_id`). Having merely added an account to your own list (a `user_accounts` link) is not proof of ownership and does not qualify. The flag is stored as `users.profile_private` (schema v24) and set by `PUT /api/accounts/{id}/privacy`, which returns 403 for anyone but the verified owner.
+
+While an account is private, everyone except its signed-in verified owner gets one fixed result: HTTP 404 `{"detail": "This profile isn't available."}`. The same body comes back from every account-scoped read: every endpoint that takes the scope params (including a request with no `account_id` that resolves to that account), `/api/players/{id}/profile`, `/api/players/{id}/coverage`, `/api/accounts/{id}/progress`, and the owner-only `POST /api/accounts/{id}/refresh`. None of these writes anything for a hidden account. Its `/player/:id` link-preview tags fall back to the generic site tags, exactly as for an unknown account. In the browser, `/player/:id` shows "This profile isn't available." with no name, rank or counts and no hint of which case applies. The owner app shows the same sentence in place of a screen's data. If the configured `DEMO_ACCOUNT_ID` is private, `/api/auth/me` returns `demo_account_id: null` to everyone but its owner, so the demo button self-hides. The owner, signed in, still sees everything as before.
+
+The check lives in one function, `api/privacy.is_hidden`. Every scoped read reaches it through one of the `get_scope` or `get_visible_account_id` dependencies in `api/app.py`, and `api/meta.py` calls it for link previews. A route test asserts that every GET taking an `account_id` passes through one of the two dependencies.
+
+With auth off (single-user mode) there is no owner to verify. The flag is ignored on every read and cannot be set: the PUT returns 403, and the control never renders.
+
+A private account can still appear in other people's data. This is deliberate for now and a later decision: as a roster row, kill-feed entry and trade in `/api/matches/{id}` (and, with `?account_id=` set to it, that match's purchases and ability order); as a teammate or opponent on other accounts' Recurring players; inside the kill-trade counts of other accounts' matchups; in the account switcher (`/api/accounts`) of any user who added it, and in the name returned by the rename endpoints; inside population and global baselines (aggregate only); in `/api/sync-status` queue counts; and in the operator's `python -m api` CLI. Ingestion continues and no data is deleted.
 
 > Note: this section documents behavior added after the original five-tab spec; the `/player/:accountId` route, the `/api/players/{id}/profile` endpoint, server-side OG injection, and `DEMO_ACCOUNT_ID` were not in the earlier draft.
 
@@ -85,7 +96,7 @@ The landing page: "how am I doing, and where should I look next."
   - **The current badge** (here and in the public profile header) appends the season label when `current_rank` is from a season that is no longer current.
 - **Focus areas** — the 30-second hook: the top three entries of the improvement digest (`/api/improvement`; confirmed weaknesses first, then the watch list — both arrive server-ranked largest-first, so the strip is a slice, never a re-ranking), each a compact card with its verdict, linking into Improvement. Hidden when the digest is empty and under Street Brawl (the digest is Normal-only).
 - **Your heroes** — the most-played heroes as compact cards (games, win rate + interval, verdict color, per-row provisional flag) from `/api/hero-records`, sorted by games client-side (presentation ordering), each linking into that hero's detail on the Heroes tab. Shares a two-column row with the rank chart on wide screens.
-- Last 10 matches: hero, result, KDA, souls, link to match detail.
+- Last 10 matches: hero, result, KDA, souls, link to match detail. A row that is known but not yet analyzed carries its real state in plain words, from `last_matches[].analysis_state`: **Queued**, **Waiting on deadlock-api**, **Unavailable** or **Not queued**, each with a one-line explanation on hover. When any shown row is unavailable, one line under the table gives the likely cause (nobody in the match submitted it to deadlock-api) and what the player can do (run deadlock-api-ingest while playing, or use the web upload), matching the README's "Before you start".
 - **Sync status is no longer a card here.** It is a small header indicator — a dot (amber while the queue is non-empty, an operational state, not a verdict) plus a compact count — whose tooltip carries the full old card text: fetched/queued/unavailable counts and the last discovery/maintenance times. The `unavailable` count still doubles as the "how many old reports still need unlocking" meter. The no-account empty state keeps the full sync detail inline, where it matters most.
 - If an era candidate is pending confirmation, the banner lives here — **shown only to viewers who can manage**, since it links into the Era manager, which nobody else can reach.
 
@@ -242,14 +253,14 @@ Design stance: **the system proposes, you decide.** Confirming a candidate creat
 All endpoints are GET, all take the scope params (`account_id`, `era_ids`, `badge_min`, `badge_max`, `min_games`).
 
 ```
-GET /api/overview
+GET /api/overview               (optional nudge=false skips the discovery-request write; last_matches[].analysis_state)
 GET /api/matchups?hero_id=optional
 GET /api/items?hero_id=required
 GET /api/hero-skill-order?hero_id=required   (your opening sequence + first-maxed ability on a hero, wins/losses split; descriptive, no verdict)
 GET /api/performance            (continuous metrics per hero + overall, population-baselined)
 GET /api/laning                 (net worth / last hits / denies at the lane-end mark, population-baselined)
 GET /api/death-patterns         (deaths by enemy hero [raw], + death timing per game-minute vs live population)
-GET /api/trends?hero_id=optional (win rate + metrics over time; own mode/granularity/window_games params; provisional-aware)
+GET /api/trends?hero_id=optional (win rate + metrics over time; own mode/granularity/window_games params; provisional-aware; metrics[].tracked=false for a stat the scope's game_mode doesn't report)
 GET /api/tilt                  (session-index + loss-streak buckets, self-baselined; provisional-aware)
 GET /api/improvement
 GET /api/recurring-players?hero_id=optional   (teammates + opponents, self-baselined)
@@ -262,7 +273,12 @@ GET /api/sync-status
 GET /api/accounts              (scope-free; backs the Account picker — account_id, display_name, is_self)
 GET /api/accounts/{id}/progress (scope-free; polled onboarding counts — known/analyzed/queued-by-tier)
 GET /api/players/{id}/profile   (public, label-free profile header for /player/:id — display_name, current_rank, seasons, has_data; side-effect-free)
+GET /api/players/{id}/coverage  (public, scope-free, side-effect-free account coverage — known/analyzed and each unanalyzed state, plus last_synced_at and discovery_requested; backs the coverage and last-synced lines)
+POST /api/accounts/{id}/refresh (owner-only; files a discovery request through the mailbox, 10-min cooldown per account — 202 queued/already_queued, 401/403/409/429)
+PUT /api/accounts/{id}/privacy  (verified Steam owner only; body {"private": bool} -> 200 {account_id, private}; 401/403)
 ```
+
+A private account (see Public profiles & sharing) answers every account-scoped call above with 404 `{"detail": "This profile isn't available."}` for anyone but its signed-in verified owner. `/api/auth/me` carries `profile_private` (bool, or null when the viewer has no verified Steam account).
 
 Example response row for /api/matchups:
 
@@ -343,6 +359,45 @@ These rules describe how the React app renders the contracts above. The frontend
 
 **Onboarding progress module.** After an import (Accounts screen) and on Overview whenever an account is still analyzing, a progress card polls `/api/accounts/{id}/progress` every 5 s (the `useSyncStatus` `refetchInterval` pattern; the poll turns itself off once no prioritized/backfill work remains). It has two phases so the prioritized recent window reads differently from the slow backfill: while `prioritized_pending > 0` it shows **"Analyzed X of Y recent matches"** where `X = analyzed`, `Y = analyzed + prioritized_pending`; once that's drained it shows **"Full history loading in the background — X of `known` matches analyzed."** The card removes itself when analysis has caught up (`analyzed ≥ known`, nothing pending). The same counts drive the deep-analysis empty states, which show a live **"{feature} unlocks as matches are analyzed: X of Y done"** line instead of a bare "nothing yet."
 
+**Data coverage line.** Directly under the printed scope in the scope bar, so it shows on every tab and on `/player/:id`, one compact line says how complete the scoped account's data is. It is backed by `GET /api/players/{id}/coverage`. That endpoint is public, scope-free and side-effect-free (it never files a discovery request), and the owner app uses it too. Response:
+
+```
+{account_id, tracked, known, analyzed, queued, waiting_upstream, unavailable, not_queued, complete}
+```
+
+- `analyzed`: the account's matches with full metadata (`match_players` rows).
+- `known`: `analyzed` plus every discovery summary with no `match_players` row, so `analyzed ≤ known` and the four states below sum to `known − analyzed`.
+- Each summary-only match is classified by its own `fetch_queue` row (joined on `match_id`, whichever account discovered it): `pending`, `backfill` or `failed` → `queued`; `deferred` → `waiting_upstream`; `unavailable` → `unavailable`; no row at all → `not_queued`. The same mapping produces Overview's `last_matches[].analysis_state` (plus `analyzed` for a full row), and it lives in one service helper.
+- `tracked`: the account is a tracked account (its own history is discovered). `complete`: `known > 0` and `analyzed == known`.
+
+Wording:
+
+- Incomplete: **"Coverage: analyzed X of Y known matches"**, followed by "· Z unavailable" and "· N not queued", each only when it is above 0.
+- Complete: **"Coverage: all Y known matches analyzed"**.
+- Untracked (`tracked` false, e.g. a co-player's public profile): **"Coverage: X matches analyzed from tracked players' games; this account's own history isn't tracked here"**.
+- Tracked but nothing known yet: **"Coverage: no matches known yet"**.
+
+The help text (an InfoTip on the line) breaks down every state with its count. It also says that the line is account-wide (all modes and eras, not the current scope), and that **Statlock only knows about matches deadlock-api lists in this account's match history**: a game missing from that list never appears here. An amber warning marker appears only when `unavailable + not_queued > 0`. Like the header sync dot, this marks an operational state and never a verdict, so presentation rule 2 holds. Queued and waiting matches are work in progress and stay neutral. A complete or untracked line is never warning-styled.
+
+**Last synced and Refresh.** A second line sits beside the coverage line, so it also shows on every tab and on `/player/:id`. It says when deadlock-api was last checked for the scoped account's new matches. It reads two additive fields of the coverage response:
+
+- `last_synced_at`: `sync_state.last_synced_at`, an ISO time, or `null` when the account was never synced or isn't tracked.
+- `discovery_requested`: true while a `discovery_requests` row is waiting for the daemon.
+
+Wording:
+
+- Synced: **"Last synced 12 minutes ago"**, or **"Last synced just now"** under a minute. Hovering shows the exact local time.
+- Tracked but never synced: **"Not synced yet: first import pending"**, with no time. A never-synced account must never show a time, an epoch, or "0 minutes ago".
+- Untracked: no sync text at all. The coverage line already says this account's history isn't tracked here.
+
+**Refresh** renders only for the signed-in owner: the viewer can manage (`useCanManage`), and the scoped account is in their own `/api/accounts` list. It never renders under `/player/:id`, which stays read-only, or for a never-synced account. Pressing it calls `POST /api/accounts/{id}/refresh`:
+
+- **202 `{account_id, status, requested_at}`.** `status` is `"queued"` when this press filed the mailbox row, and `"already_queued"` when a row was already waiting (for example, from the automatic nudge), in which case nothing new is filed. Either way the line says **"Refresh queued. The worker checks this account for new matches, usually within 5 minutes."** The note stays as long as `discovery_requested` is true.
+- **429 with `Retry-After`.** The 10-minute cooldown (ingestion spec, "Manual Refresh") is active, and nothing is filed. The `detail` says why in plain words, and the line shows it. For example: "Refresh already requested 1 minute ago. You can refresh again in 9 minutes." or "This account was checked 2 minutes ago. You can refresh again in 8 minutes."
+- **409.** Never synced, so nothing to refresh yet. **403.** Not your account, or writes are disabled. **401.** Not logged in.
+
+The coverage query polls every 15 s while `queued > 0` **or** `discovery_requested` is true. When the daemon's visit lands, the row disappears and `last_synced_at` moves forward. The line then reads the new time, the queued note clears, and the poll stops unless the visit queued new matches.
+
 **Provisional badge.** Summary-capable views (Overview, Performance › Over time, Insights › Do you tilt?) render a small inline badge — *"early results, deepening as matches are analyzed"* — when the response's top-level `provisional` is true. The Heroes list and the Overview hero cards badge individual rows from `/api/hero-records`' per-hero flags the same way. The badge is **always in the DOM** and only toggles a visibility class, so it appears and disappears with the flag without shifting layout. It never blocks or greys the numbers; those already render honestly from whatever sources are present.
 
 **Mode scope control and Normal-only analytics.** The scope bar carries a **Mode** control (Normal default, Street Brawl the alternative), serialized as the `game_mode` scope param (`"1"` Normal, `"4"` Street Brawl) that every analytical endpoint already honors — this extends the scope-selector table above, which predates the control. Street Brawl is a minor mode and must never mix into Normal analytics. With five tabs the gate applies per tab, per segment, or per section, so muting one analysis never silences its Brawl-friendly neighbors:
@@ -352,6 +407,8 @@ These rules describe how the React app renders the contracts above. The frontend
 - **Normal-only, compact note:** Insights › Deaths and › Recurring players show a one-line note inside their card while the session analysis beside them keeps rendering.
 
 In every case the gate lives in the wrapper (tab, segment, or section), so the gated view's query never fires under Brawl.
+
+**Stats a mode does not report.** Street Brawl sends some stats as a placeholder 0 (today only `denies`; docs/api-findings.md, "Street Brawl"). Ingest stores them NULL, so they never reach an average or a baseline. On a view that renders under Brawl, such a metric shows a short muted **"Not tracked in Street Brawl"** in place of its number, sparkline and baseline. It never shows 0, and never a bare "—", which would read as "no data yet". The API states this rather than the frontend inferring it. `/api/trends` carries `metrics[].tracked: bool` (additive), which is false for a metric the scope's `game_mode` does not report and always true for `win_rate`. The mode → unreported-stat table lives in one place, `tracker/modes.py`.
 
 ## Verify-before-building list
 
@@ -373,3 +430,21 @@ Carried over from earlier discussion, the things the first hour of implementatio
 7. On Recurring players, a co-player you've shared only 2 games with is never listed; one you've shared 3–4 with is listed but shows no verdict (only ≥5 can), and an untracked player appears as `Account <id>`.
 8. Every legacy route (`/matchups`, `/items`, `/laning`, `/trends`, `/deaths`, `/tilt`, `/recurring-players`) redirects into the five-tab structure with the scope query string intact.
 9. For a user with data, `/heroes` with no `hero_id` opens on the most-played hero's detail — never an empty picker.
+10. Under Street Brawl, Performance › Over time's Denies card reads "Not tracked in Street Brawl", with no number and no sparkline, and `/api/trends?game_mode=4` returns it with `tracked: false` and null values and baseline. Every other card still shows its numbers, and under Normal every metric is `tracked: true` with unchanged values.
+11. An account with unavailable matches shows "Coverage: analyzed X of Y known matches · Z unavailable" with warning styling, beside the printed scope on every tab (Overview, Heroes, Performance, Insights, Improvement), in both the owner app and `/player/:id`. `unavailable` counts every known match whose queue row is unavailable, whichever account discovered it.
+12. A fully analyzed account's coverage line reads "Coverage: all Y known matches analyzed", with no warning styling and no unavailable or not-queued part.
+13. A known match with no `fetch_queue` row counts as not queued, never as queued or unavailable, and gives the coverage line warning styling.
+14. Visiting `/player/:id` makes no write. For a stale tracked account, `discovery_requests` stays empty after the coverage call and `/api/overview?nudge=false`. Under a pin the frontend never requests `/api/accounts/{id}/progress`, including on deep-analysis empty states, and requests Overview with `nudge=false`. The owner's Overview still nudges as before.
+15. Overview's recent matches label each known-but-unanalyzed row with its state in plain words (Queued, Waiting on deadlock-api, Unavailable, Not queued). When a shown row is unavailable, one line under the table names the likely cause and the ingest tool or web upload. A row that is analyzed carries no label.
+16. An untracked co-player's coverage line on `/player/:id` says its matches come from tracked players' games, with no warning styling.
+17. On every tab, in the owner app and on `/player/:id`, the scope bar shows the scoped tracked account's last sync as relative text ("Last synced 12 minutes ago"), with the exact local time on hover. `/api/players/{id}/coverage` returns `last_synced_at` and stays side-effect-free.
+18. The signed-in owner of an account last synced more than 10 minutes ago presses Refresh. `POST /api/accounts/{id}/refresh` returns 202 `{status: "queued"}`, exactly one `discovery_requests` row exists for the account, and `refresh_requested_at` is stamped. This holds even when the last sync is inside the 30-minute automatic-nudge floor. The UI then reads "Refresh queued. The worker checks this account for new matches, usually within 5 minutes." The coverage query polls every 15 s while `discovery_requested` is true.
+19. A second Refresh press within 10 minutes of the last press, or of the last completed sync, files nothing: the `discovery_requests` row count and `refresh_requested_at` are unchanged. The API returns 429 with `Retry-After`, and the UI shows its plain-words reason ("…You can refresh again in N minutes."). When the automatic nudge has already queued a row, Refresh returns 202 `{status: "already_queued"}` and files nothing new.
+20. No Refresh control renders for an anonymous visitor, for a signed-in user whose accounts don't include the scoped one, or anywhere under `/player/:id`. The API refuses all three: 401 when auth is on and nobody is logged in, 403 for a signed-in non-owner, and 403 when writes are disabled. None of them writes a `discovery_requests` row or `refresh_requested_at`.
+21. A tracked account that was never synced shows "Not synced yet: first import pending", with no time and no Refresh control, and `POST …/refresh` returns 409 and files nothing. An untracked account shows no sync text at all.
+22. A signed-in user whose Steam login is account A sets their profile private from the gear menu. `PUT /api/accounts/A/privacy {"private": true}` returns 200, and `/api/auth/me` then reports `profile_private: true`. Setting it back to false makes every read below public again.
+23. With A private, an anonymous visitor and a signed-in user other than A's owner each get 404 "This profile isn't available." from every scoped analytical endpoint called with `account_id=A`, and from one called with no `account_id` when A is the default self account. The same holds for `/api/players/A/profile`, `/api/players/A/coverage` and `/api/accounts/A/progress`, and for `POST /api/accounts/A/refresh` by a user who added A. None of these calls writes a `discovery_requests` row or `refresh_requested_at`.
+24. With A private, A's owner signed in gets 200 from all of those read endpoints, with the same body as before the flag was set.
+25. With A private, the SPA shell for `/player/A` carries the generic link-preview tags (no name, rank or badge image) for anonymous and non-owner requests, and A's signed-in owner gets the personalized tags. `/player/A` in the browser shows "This profile isn't available.", with no name, rank or counts, and the owner app shows that sentence in place of a screen's data.
+26. A signed-in user who has added A to their own accounts, but whose Steam login is a different account, gets 403 from `PUT /api/accounts/A/privacy`, and the flag is unchanged. With auth off, the same PUT returns 403, and a flag already set has no effect on any read.
+27. The demo profile (`DEMO_ACCOUNT_ID`, not private) still works for an anonymous visitor: its profile, coverage, Overview (`nudge=false`) and link-preview tags are unchanged, and `/api/auth/me` returns its `demo_account_id`. If the demo account is private, `/api/auth/me` returns `demo_account_id: null` to everyone but its owner, so no demo button renders.

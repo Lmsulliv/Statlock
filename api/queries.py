@@ -980,11 +980,17 @@ def last_matches(conn: sqlite3.Connection, account_id: int, limit: int = 10) -> 
     v_account_matches so a freshly imported account sees its latest games at once
     (from provisional summaries), each row carrying `source` so the UI can badge a
     summary-backed row as provisional and upgrade it in place once metadata lands.
-    No game_mode filter: Overview shows the raw recent history across modes."""
+    No game_mode filter: Overview shows the raw recent history across modes.
+
+    `queue_status` is the match's own fetch_queue status (NULL when it was never
+    queued), joined on match_id rather than on the discovering account, so the
+    service can name a summary row's real state (service._analysis_state)."""
     rows = conn.execute(
         "SELECT mp.match_id, mp.hero_id, mp.won, mp.kills, mp.deaths, mp.assists,"
-        " mp.net_worth, mp.start_time, mp.game_mode, mp.source"
+        " mp.net_worth, mp.start_time, mp.game_mode, mp.source,"
+        " q.status AS queue_status"
         " FROM v_account_matches mp"
+        " LEFT JOIN fetch_queue q ON q.match_id = mp.match_id"
         " WHERE mp.account_id = ?"
         " ORDER BY mp.start_time DESC, mp.match_id DESC"
         " LIMIT ?",
@@ -1101,6 +1107,113 @@ def account_progress_counts(conn: sqlite3.Connection, account_id: int) -> dict[s
         "backfill_pending": backfill_pending, "deferred": deferred,
         "unavailable": unavailable,
     }
+
+
+def account_coverage_counts(conn: sqlite3.Connection, account_id: int) -> dict:
+    """The raw inputs of the coverage line: how many of the account's matches
+    are analyzed, and the queue status of each one that isn't.
+
+    - analyzed: the account's match_players rows (full metadata).
+    - unanalyzed_by_status: {fetch_queue.status or None: n} over the summary
+      rows that have no match_players twin (the same anti-join v_account_matches
+      uses). Joined on match_id, NOT discovered_for_account: a match first found
+      through another account, or queued before v18 (NULL owner), still belongs
+      to this account's coverage. None = the match has no queue row at all.
+    - tracked: the account is tracked, i.e. its own history is discovered. An
+      untracked co-player has analyzed rows but no summaries.
+
+    Read-only and cheap: an indexed count plus one grouped anti-join over the
+    account's summaries (idx_mp_account_match serves the probe)."""
+    analyzed = conn.execute(
+        "SELECT COUNT(*) AS n FROM match_players WHERE account_id = ?",
+        (account_id,),
+    ).fetchone()["n"]
+    rows = conn.execute(
+        "SELECT q.status AS status, COUNT(*) AS n"
+        " FROM account_match_summaries s"
+        " LEFT JOIN fetch_queue q ON q.match_id = s.match_id"
+        " WHERE s.account_id = ?"
+        "   AND NOT EXISTS (SELECT 1 FROM match_players mp"
+        "                    WHERE mp.account_id = s.account_id"
+        "                      AND mp.match_id = s.match_id)"
+        " GROUP BY q.status",
+        (account_id,),
+    ).fetchall()
+    tracked = conn.execute(
+        "SELECT 1 FROM tracked_accounts WHERE account_id = ?", (account_id,)
+    ).fetchone() is not None
+    return {
+        "analyzed": analyzed,
+        "unanalyzed_by_status": {r["status"]: r["n"] for r in rows},
+        "tracked": tracked,
+    }
+
+
+def sync_info(conn: sqlite3.Connection, account_id: int) -> dict:
+    """One account's sync bookkeeping, for the last-synced line and the Refresh
+    gate: when discovery last completed (`last_synced_at`), when an owner last
+    pressed Refresh (`refresh_requested_at`), and whether a discovery request is
+    waiting in the mailbox (`requested`). An account with no sync_state row
+    (untracked) reads as all-None / False. Two indexed point lookups."""
+    row = conn.execute(
+        "SELECT last_synced_at, refresh_requested_at FROM sync_state WHERE account_id = ?",
+        (account_id,),
+    ).fetchone()
+    requested = conn.execute(
+        "SELECT 1 FROM discovery_requests WHERE account_id = ?", (account_id,)
+    ).fetchone() is not None
+    return {
+        "last_synced_at": row["last_synced_at"] if row else None,
+        "refresh_requested_at": row["refresh_requested_at"] if row else None,
+        "requested": requested,
+    }
+
+
+def owns_account(conn: sqlite3.Connection, user_id: int, account_id: int) -> bool:
+    """Whether the user has this account linked (a user_accounts row) -- the
+    ownership the Refresh write is gated on."""
+    return conn.execute(
+        "SELECT 1 FROM user_accounts WHERE user_id = ? AND account_id = ?",
+        (user_id, account_id),
+    ).fetchone() is not None
+
+
+def private_owner_user_id(conn: sqlite3.Connection, account_id: int) -> int | None:
+    """The user id of account_id's verified owner when they have made it private,
+    else None (public, or no verified owner). Served by idx_users_steam."""
+    row = conn.execute(
+        "SELECT user_id FROM users WHERE steam_account_id = ? AND profile_private = 1",
+        (account_id,),
+    ).fetchone()
+    return row["user_id"] if row else None
+
+
+def profile_private_for_user(conn: sqlite3.Connection, user_id: int) -> bool | None:
+    """The user's own privacy flag, or None when they have no verified Steam
+    account (the seeded local user) -- there is then nothing they could hide."""
+    row = conn.execute(
+        "SELECT steam_account_id, profile_private FROM users WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()
+    if row is None or row["steam_account_id"] is None:
+        return None
+    return bool(row["profile_private"])
+
+
+def set_profile_private(conn: sqlite3.Connection, user_id: int, account_id: int,
+                        private: bool) -> bool:
+    """Set the flag on account_id iff user_id is its verified owner (their Steam
+    login is that account). Returns False, writing nothing, for anyone else --
+    including a user who merely linked the account. Commits on success."""
+    cur = conn.execute(
+        "UPDATE users SET profile_private = ? WHERE user_id = ? AND steam_account_id = ?",
+        (int(private), user_id, account_id),
+    )
+    if cur.rowcount == 0:
+        conn.rollback()
+        return False
+    conn.commit()
+    return True
 
 
 def queue_counts(conn: sqlite3.Connection) -> dict[str, int]:

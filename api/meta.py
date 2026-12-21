@@ -13,7 +13,7 @@ plus read-only queries, so it is safe on the anonymous crawler path.
 import html
 import re
 
-from api import service
+from api import privacy, service
 from api.config import base_url
 
 SITE_NAME = "Deadlock Stat Tracker"
@@ -75,9 +75,14 @@ def _rank_phrase(current_rank: dict | None) -> str:
     return f"{current_rank['name']} {subtier}".strip() if subtier else current_rank["name"]
 
 
-def _player_block(account_id: int, path: str, conn) -> str:
+def _player_block(account_id: int, path: str, conn,
+                  viewer_user_id: int | None = None) -> str:
     """Personalized block for a profile path; generic block when the account has
-    no data. Callers wrap this so any failure degrades to generic."""
+    no data, or is private and the viewer isn't its owner -- the same tags an
+    unknown account gets, so a preview never confirms what we hold. Callers wrap
+    this so any failure degrades to generic."""
+    if privacy.is_hidden(conn, account_id, viewer_user_id):
+        return _generic_block(path)
     profile = service.player_profile(conn, account_id)
     if not profile["has_data"]:
         return _generic_block(path)
@@ -95,19 +100,22 @@ def _generic_block(path: str) -> str:
     return _block(SITE_NAME, _TAGLINE, _canonical_url(path), STATIC_OG_IMAGE)
 
 
-def render_index(html_text: str, path: str, conn) -> str:
+def render_index(html_text: str, path: str, conn,
+                 viewer_user_id: int | None = None) -> str:
     """Return index.html with its SEO block replaced for `path`.
 
     `path` is the request path without a leading slash ("" for root,
     "player/900000" for a profile). Missing markers -> the file is returned
     unchanged. Any error while personalizing -> the generic block.
+    `viewer_user_id` is the requester (None = anonymous, e.g. a crawler); it
+    only matters for a private profile, which only its owner sees personalized.
     """
     if not _BLOCK_RE.search(html_text):
         return html_text
     match = _PLAYER_RE.match(path)
     try:
         if match:
-            block = _player_block(int(match.group(1)), path, conn)
+            block = _player_block(int(match.group(1)), path, conn, viewer_user_id)
         else:
             block = _generic_block(path)
     except Exception:

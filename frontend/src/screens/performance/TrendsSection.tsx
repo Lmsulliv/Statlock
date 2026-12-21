@@ -156,6 +156,21 @@ function tone(value: number | null, baseline: number | null, higherIsBetter: boo
 }
 
 function MetricCard({ metric }: { metric: TrendMetric }) {
+  // A stat this mode never measures gets a plain note, not a number or a dash
+  // (presentation-spec, "Stats a mode does not report"). Only Street Brawl has
+  // untracked stats today. `=== false` keeps an older response without the field
+  // rendering as before.
+  if (metric.tracked === false) {
+    return (
+      <div className="card trend-card">
+        <div className="trend-card-head">
+          <span className="trend-card-title">{metric.label}</span>
+        </div>
+        <div className="trend-empty muted">Not tracked in Street Brawl</div>
+      </div>
+    )
+  }
+
   const isRate = metric.key === 'win_rate'
   const fmt = isRate ? fmtPct : fmtNum
 

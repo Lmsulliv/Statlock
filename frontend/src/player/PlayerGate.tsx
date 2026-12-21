@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { isProfileUnavailable } from '../api/client'
 import { usePlayerProfile } from '../api/queries'
 import { DemoProfileLink } from '../components/DemoProfileLink'
 import { EmptyState } from '../components/EmptyState'
@@ -8,15 +9,20 @@ import { ProfileHeader } from './ProfileHeader'
 // Wraps the screens on a public /player/:accountId view. It resolves the pinned
 // account's public profile and gates on it: an account we hold no data for (or a
 // non-numeric path) gets a friendly "not tracked here" page instead of empty
-// screens; a real account gets its profile header above the normal screens.
+// screens; a private account gets a neutral "isn't available" page; a real
+// account gets its profile header above the normal screens.
 export function PlayerGate({ children }: { children: ReactNode }) {
   const pin = usePlayerPin()
   const accountId = pin?.accountId ?? NaN
   const profile = usePlayerProfile(accountId)
   const validId = Number.isFinite(accountId)
 
-  // A non-numeric path or a fetch error resolves to "not tracked". While a valid
-  // id is still loading, hold the screens back so we never flash empty tabs.
+  // A private profile's 404 gets its own page; any other fetch error, or a
+  // non-numeric path, resolves to "not tracked". While a valid id is still
+  // loading, hold the screens back so we never flash empty tabs.
+  if (validId && profile.isError && isProfileUnavailable(profile.error)) {
+    return <Unavailable />
+  }
   if (!validId || profile.isError) return <NotTracked />
   if (profile.isPending) return <div className="state-msg">Loading profile…</div>
   if (!profile.data.has_data) return <NotTracked />
@@ -26,6 +32,18 @@ export function PlayerGate({ children }: { children: ReactNode }) {
       <ProfileHeader profile={profile.data} />
       {children}
     </>
+  )
+}
+
+// Shown for a private profile. Deliberately says nothing about the account:
+// no name, rank or counts, and not even which of "private" or "nothing here"
+// applies, so the page never confirms what data we hold.
+function Unavailable() {
+  return (
+    <EmptyState title="This profile isn’t available.">
+      <p>It may be private, or there may be nothing to show here.</p>
+      <DemoProfileLink />
+    </EmptyState>
   )
 }
 

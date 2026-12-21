@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from api import auth, meta, service
+from api import auth, meta, privacy, queries, service
 from api.config import auth_enabled, base_url, db_path, demo_account_id, open_writes
 from ingest.util import DEFAULT_USER_ID
 from stats.trends import TRENDS_WINDOW_DEFAULT
@@ -100,6 +100,14 @@ def require_user(request: Request,
     )
 
 
+def _require_visible(conn: sqlite3.Connection, account_id: int | None,
+                     viewer_user_id: int | None) -> None:
+    """The privacy gate's one failure path: a hidden account answers every
+    scoped read with the same 404 and body, whatever the endpoint."""
+    if privacy.is_hidden(conn, account_id, viewer_user_id):
+        raise HTTPException(status_code=404, detail=privacy.NOT_AVAILABLE)
+
+
 def get_scope(
     account_id: int | None = None,
     era_ids: str | None = None,
@@ -108,10 +116,33 @@ def get_scope(
     min_games: int = DEFAULT_MIN_GAMES,
     game_mode: str = GAME_MODE_NORMAL,
     in_lane: bool = False,
+    viewer_user_id: int | None = Depends(get_optional_user_id),
+    conn: sqlite3.Connection = Depends(get_conn),
 ) -> Scope:
-    """Build the shared Scope from the standard query-string params."""
-    return make_scope(account_id, era_ids, badge_min, badge_max, min_games,
-                      game_mode, in_lane)
+    """Build the shared Scope from the standard query-string params, refusing a
+    private account (api.privacy) before any endpoint reads it.
+
+    The gate checks the account the read will actually serve: with no
+    account_id, service._resolved falls back to the default user's self account,
+    so we resolve it the same way here. The returned Scope is unchanged.
+    (FastAPI caches get_conn per request, so this is the handler's connection.)"""
+    scope = make_scope(account_id, era_ids, badge_min, badge_max, min_games,
+                       game_mode, in_lane)
+    effective = (scope.account_id if scope.account_id is not None
+                 else queries.resolve_self_account_id(conn))
+    _require_visible(conn, effective, viewer_user_id)
+    return scope
+
+
+def get_visible_account_id(
+    account_id: int,
+    viewer_user_id: int | None = Depends(get_optional_user_id),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> int:
+    """The account-path twin of get_scope's gate, for endpoints that take
+    /{account_id} instead of the scope params: the id, or the same 404."""
+    _require_visible(conn, account_id, viewer_user_id)
+    return account_id
 
 
 @app.get("/api/matchups")
@@ -217,6 +248,10 @@ class SetNameBody(BaseModel):
     display_name: str
 
 
+class SetPrivacyBody(BaseModel):
+    private: bool
+
+
 @app.post("/api/accounts", status_code=202)
 def post_account(body: AddAccountBody,
                  user_id: int = Depends(require_user),
@@ -257,8 +292,23 @@ def delete_account_name(account_id: int,
     return service.clear_account_name(conn, account_id, user_id=user_id)
 
 
+@app.put("/api/accounts/{account_id}/privacy")
+def put_account_privacy(account_id: int, body: SetPrivacyBody,
+                        user_id: int = Depends(require_user),
+                        conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    """Make a profile private (or public again). Only the account's verified
+    owner -- the user whose Steam login is that account -- may: 403 for anyone
+    else, including a user who has merely added it, and for the auth-off local
+    user, which has no Steam login to verify."""
+    try:
+        return service.set_profile_privacy(conn, account_id, body.private,
+                                           user_id=user_id)
+    except service.NotVerifiedOwnerError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+
 @app.get("/api/accounts/{account_id}/progress")
-def get_account_progress(account_id: int,
+def get_account_progress(account_id: int = Depends(get_visible_account_id),
                          conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     """Onboarding progress for one account (polled while a fresh import ingests):
     matches known from discovery summaries, matches with full metadata analyzed,
@@ -266,14 +316,47 @@ def get_account_progress(account_id: int,
     return service.account_progress(conn, account_id)
 
 
+@app.post("/api/accounts/{account_id}/refresh", status_code=202)
+def post_account_refresh(user_id: int = Depends(require_user),
+                         account_id: int = Depends(get_visible_account_id),
+                         conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    """The owner's Refresh: ask the worker to re-check this account for new
+    matches soon. 202 Accepted -- like the importer, this only files a mailbox
+    row (discovery_requests); the daemon makes the one API call on its next pass,
+    so the web process never touches the rate-limited API. Owner-only (403),
+    refused for a never-synced account (409) and inside the per-account cooldown
+    (429 + Retry-After, with a plain-words detail the UI shows). A private
+    account is a 404 for anyone but its verified owner, checked after login so
+    a cooldown reply can't tell a linking non-owner when it last synced."""
+    try:
+        return service.request_refresh(conn, account_id, user_id=user_id)
+    except service.NotOwnedError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except service.NotSyncedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except service.RefreshCooldownError as exc:
+        raise HTTPException(status_code=429, detail=exc.detail,
+                            headers={"Retry-After": str(exc.retry_after_s)})
+
+
 @app.get("/api/players/{account_id}/profile")
-def get_player_profile(account_id: int,
+def get_player_profile(account_id: int = Depends(get_visible_account_id),
                        conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     """Public read-only profile header for /player/{id}: a label-free display
     name, current rank, and whether we hold any data. No auth (reads are open);
     no Scope; side-effect-free. An unknown account returns 200 with
     has_data=False so the frontend renders a friendly page, not empty screens."""
     return service.player_profile(conn, account_id)
+
+
+@app.get("/api/players/{account_id}/coverage")
+def get_player_coverage(account_id: int = Depends(get_visible_account_id),
+                        conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    """How complete an account's data is (the coverage line on every tab): known
+    vs analyzed matches and the state of each unanalyzed one. Public, no Scope
+    (account-wide), side-effect-free -- unlike /progress it never files a
+    discovery request, so the read-only /player route can show it too."""
+    return service.account_coverage(conn, account_id)
 
 
 @app.get("/api/improvement")
@@ -302,9 +385,11 @@ def get_recurring_players(hero_id: int | None = None,
 
 
 @app.get("/api/overview")
-def get_overview(scope: Scope = Depends(get_scope),
+def get_overview(nudge: bool = True, scope: Scope = Depends(get_scope),
                  conn: sqlite3.Connection = Depends(get_conn)) -> dict:
-    return service.overview(conn, scope)
+    """`nudge=false` skips the discovery-request mailbox write; the public
+    /player route always sends it so an anonymous read never writes."""
+    return service.overview(conn, scope, nudge=nudge)
 
 
 @app.get("/api/matches/{match_id}")
@@ -419,10 +504,14 @@ def auth_me(user_id: int | None = Depends(get_optional_user_id),
     # demo_account_id is a route-level field (like auth_enabled): it comes from
     # deployment config, not the viewer's session, so it rides on every response.
     demo = demo_account_id()
+    # A demo account whose owner made it private isn't advertised to anyone else:
+    # the button self-hides rather than linking to an unavailable page.
+    if privacy.is_hidden(conn, demo, user_id):
+        demo = None
     if user_id is None:
         return {"auth_enabled": enabled, "authenticated": False,
                 "user_id": None, "account_id": None, "display_name": None,
-                "demo_account_id": demo}
+                "profile_private": None, "demo_account_id": demo}
     return {"auth_enabled": enabled, "authenticated": enabled,
             "demo_account_id": demo, **service.me(conn, user_id)}
 
@@ -448,7 +537,8 @@ def _register_spa(target: FastAPI, dist: Path) -> None:
     dist_root = dist.resolve()
 
     @target.get("/{full_path:path}")
-    def spa_fallback(full_path: str, conn: sqlite3.Connection = Depends(get_conn)):
+    def spa_fallback(full_path: str, request: Request,
+                     conn: sqlite3.Connection = Depends(get_conn)):
         """Serve a real file from the build if present, else the SPA shell with
         per-request link-preview tags injected (api.meta.render_index).
 
@@ -465,7 +555,10 @@ def _register_spa(target: FastAPI, dist: Path) -> None:
         candidate = (dist / full_path).resolve()
         if full_path and candidate.is_file() and dist_root in candidate.parents:
             return FileResponse(candidate)
-        return HTMLResponse(meta.render_index(index_html, full_path, conn))
+        # The viewer decides whether a private /player/{id} gets personalized
+        # tags (its owner) or the generic ones (everyone else, crawlers included).
+        return HTMLResponse(meta.render_index(index_html, full_path, conn,
+                                              viewer_user_id=_resolve_user(request, conn)))
 
 
 _DIST = Path(__file__).parent.parent / "frontend" / "dist"

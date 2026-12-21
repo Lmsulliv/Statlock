@@ -28,7 +28,8 @@ export function renderWithProviders(
 
 // A minimal fetch stub keyed by URL path. `routes` maps a path prefix (e.g.
 // "/api/matchups") to either a static JSON value or a function returning one,
-// so a test can advance a value across polls. Every request funnels through
+// so a test can advance a value across polls. A function may also return a
+// Response, to stub an error status with its body. Every request funnels through
 // client.ts's fetchJson, so stubbing global.fetch covers the whole API surface.
 // Returns the vi mock so tests can assert which endpoints were (not) called.
 export function mockFetch(
@@ -52,6 +53,7 @@ export function mockFetch(
     }
     const entry = routes[key]
     const body = typeof entry === 'function' ? (entry as () => unknown)() : entry
+    if (body instanceof Response) return body
     return new Response(JSON.stringify(body), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
