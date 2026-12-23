@@ -42,6 +42,7 @@ _STEPS = [
     _DB_DIR / "migrations" / "022_ranked_seasons.sql",  # 21 -> 22: ranked_seasons + ranks keyed by rank system
     _DB_DIR / "migrations" / "023_manual_refresh.sql",  # 22 -> 23: sync_state.refresh_requested_at (Refresh cooldown)
     _DB_DIR / "migrations" / "024_profile_privacy.sql",  # 23 -> 24: users.profile_private (owner's privacy flag)
+    _DB_DIR / "migrations" / "025_baseline_fetch_failures.sql",  # 24 -> 25: per-call baseline retry state
 ]
 
 

@@ -68,17 +68,22 @@ def baseline_version(conn: sqlite3.Connection) -> tuple:
     """A cheap token that changes whenever the baseline data the read layer sees
     could have changed. Used to invalidate the in-process baseline cache.
 
-    Two signals are needed, not one: a brand-new snapshot bumps MAX(snapshot_id),
+    Three signals are needed: a brand-new snapshot bumps MAX(snapshot_id),
     but the nightly staggered refresh keeps the SAME snapshot_id and only rewrites
     the due eras' rows in place (ingest.maintenance.refresh_baselines), recording
     the fetch in baseline_refresh_state.last_refreshed_at. So a snapshot-id-only
     token would miss a staggered refresh and serve stale baselines; pairing it
-    with MAX(last_refreshed_at) catches both. Both are single-row aggregates over
-    small tables -- cheap to read on every request."""
+    with MAX(last_refreshed_at) catches both. Third, a retry of one failed call
+    (ingest.maintenance.retry_failed_baselines) moves neither, so it stamps
+    worker_meta.last_baseline_retry_at. All are single-row reads over small tables
+    -- cheap on every request."""
     snap = conn.execute("SELECT MAX(snapshot_id) AS s FROM baseline_snapshots").fetchone()
     refreshed = conn.execute(
         "SELECT MAX(last_refreshed_at) AS r FROM baseline_refresh_state").fetchone()
-    return (snap["s"] if snap else None, refreshed["r"] if refreshed else None)
+    retried = conn.execute(
+        "SELECT value FROM worker_meta WHERE key = 'last_baseline_retry_at'").fetchone()
+    return (snap["s"] if snap else None, refreshed["r"] if refreshed else None,
+            retried["value"] if retried else None)
 
 
 def ingest_version(conn: sqlite3.Connection) -> tuple:

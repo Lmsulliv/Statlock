@@ -230,6 +230,18 @@ CREATE TABLE baseline_snapshots (
     fetched_at      TEXT NOT NULL,
     notes           TEXT
 );
+
+-- v25: individual analytics calls that failed and are waiting to be retried.
+-- A success deletes the row. No FK: era_id 0 is the all-time sentinel.
+CREATE TABLE baseline_fetch_failures (
+    era_id          INTEGER NOT NULL,
+    endpoint        TEXT NOT NULL,      -- 'hero-counter-stats' | 'item-stats'
+    badge_min       INTEGER NOT NULL,   -- lower edge of the decade bracket
+    same_lane       INTEGER NOT NULL,   -- 0/1; always 0 for item-stats
+    attempts        INTEGER NOT NULL,
+    next_retry_at   TEXT NOT NULL,      -- 1 h after the first failure, doubling to 24 h
+    PRIMARY KEY (era_id, endpoint, badge_min, same_lane)
+);
 ```
 
 Two rules here. First: **store wins and matches, never just a win rate.** You need the raw counts to compute confidence intervals and to do Bayesian shrinkage of your personal stats toward the global prior. A percentage alone throws that information away.

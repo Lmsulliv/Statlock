@@ -10,6 +10,7 @@ FastAPI, so the CLI stays lightweight.
 """
 import dataclasses
 import json
+import logging
 import math
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -55,6 +56,8 @@ from api.scope import Scope
 
 _RATE_DP = 4   # decimal places for rates (keeps JSON clean and deterministic)
 _TIME_DP = 1   # decimal places for purchase-timing seconds
+log = logging.getLogger(__name__)
+
 _METRIC_DP = 2  # decimal places for continuous metrics (net worth/min, KDA, ...)
 
 # How many accounts one user may link (user_accounts rows). Their self account
@@ -1368,7 +1371,11 @@ def _maybe_request_discovery(conn: sqlite3.Connection, account_id: int,
     Only fires when the account has actually been synced (last_synced_at NOT NULL)
     and that sync is older than STALE_DISCOVERY_S -- a never-synced account belongs
     to the daemon's immediate first-import path, and a freshly-checked one is
-    already current, so neither needs a request."""
+    already current, so neither needs a request.
+
+    Best-effort: if another connection holds the write lock past busy_timeout, the
+    request is skipped rather than failing the read-only page that triggered it.
+    The next page view files it."""
     row = conn.execute(
         "SELECT last_synced_at FROM sync_state WHERE account_id = ?", (account_id,)
     ).fetchone()
@@ -1378,12 +1385,20 @@ def _maybe_request_discovery(conn: sqlite3.Connection, account_id: int,
     cutoff = (now() - timedelta(seconds=STALE_DISCOVERY_S)).isoformat()
     if row["last_synced_at"] >= cutoff:
         return   # checked recently enough; nothing to request
-    conn.execute(
-        "INSERT OR IGNORE INTO discovery_requests(account_id, requested_at)"
-        " VALUES (?, ?)",
-        (account_id, now().isoformat()),
-    )
-    conn.commit()
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO discovery_requests(account_id, requested_at)"
+            " VALUES (?, ?)",
+            (account_id, now().isoformat()),
+        )
+        conn.commit()
+    except sqlite3.OperationalError as exc:
+        # The low byte is the primary code; higher bits only say which kind of busy.
+        # Anything else (missing table, disk error) is a real fault: let it surface.
+        if exc.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY:
+            raise
+        conn.rollback()
+        log.warning("discovery request for account %s skipped: database is locked", account_id)
 
 
 # ── Manual Refresh (the owner's button; a mailbox write, never an API call) ───

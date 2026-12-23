@@ -10,7 +10,12 @@ from datetime import timedelta
 
 from ingest.discovery import discover_account, discover_all, discover_due
 from ingest.drain import DrainWorker
-from ingest.maintenance import refresh_baselines, run_fast_maintenance, run_maintenance
+from ingest.maintenance import (
+    refresh_baselines,
+    retry_failed_baselines,
+    run_fast_maintenance,
+    run_maintenance,
+)
 from ingest.util import utcnow
 from tracker.paths import worker_heartbeat_path
 
@@ -18,6 +23,7 @@ log = logging.getLogger(__name__)
 
 MAINTENANCE_INTERVAL_S = 24 * 3600
 IDLE_SLEEP_S = 60
+BASELINE_RETRY_CHUNK = 12     # failed baseline calls retried per idle pass (~1 min)
 # Last-resort backoff: how long the daemon pauses after an UNEXPECTED error in an
 # iteration before trying again, rather than crashing the whole process.
 UNEXPECTED_ERROR_SLEEP_S = 30
@@ -74,6 +80,9 @@ def run_once(conn, client, *, now=utcnow, sleep=None) -> dict:
     discovered = sum(discover_all(conn, client, now=now).values())
     worker = DrainWorker(conn, client, now=now, sleep=sleep)
     steps = worker.drain()
+    # Not tied to the nightly schedule: failed baseline calls carry their own
+    # backoff. Last, so user-facing fetches go first.
+    retry_failed_baselines(conn, client, now=now)
     log.info("run-once: discovered %d, drained %d", discovered, steps)
     return {"discovered": discovered, "drained": steps}
 
@@ -132,8 +141,11 @@ def run_daemon(conn, client, *, now=utcnow, sleep=time.sleep, max_iterations=Non
                     # database's full baseline rebuild converges over its idle
                     # gaps one span at a time (baseline_refresh_state records
                     # per-era progress, so this is resumable by construction).
-                    if refresh_baselines(conn, client, now=now, max_spans=1) == 0:
-                        # Queue empty and no span due: idle a minute.
+                    # With no span due, retry a chunk of failed calls instead.
+                    if (refresh_baselines(conn, client, now=now, max_spans=1) == 0
+                            and retry_failed_baselines(conn, client, now=now,
+                                                       max_calls=BASELINE_RETRY_CHUNK) == 0):
+                        # Queue empty and nothing due: idle a minute.
                         sleep(IDLE_SLEEP_S)
             except Exception:
                 log.exception("daemon iteration failed; backing off %ds", UNEXPECTED_ERROR_SLEEP_S)
