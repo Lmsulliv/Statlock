@@ -121,7 +121,7 @@ One row per enemy hero:
 | Adjusted delta | shrinkage estimate minus global |
 | Verdict | badge: **Strength** / **Weakness** / *Not enough data* |
 
-Verdict logic: a row earns Strength or Weakness only when the Wilson interval excludes the global rate. Everything else says Not enough data, in neutral gray, no matter how lopsided the raw percentage looks. Sorting defaults to |delta| among significant rows.
+Verdict logic: a row earns Strength or Weakness only when the Wilson interval excludes the global rate. Everything else says Not enough data, in neutral gray, no matter how lopsided the raw percentage looks. A row whose global baseline is itself thin (`0 < global_matches < BASELINE_FLOOR`, data-model.md "Baseline sample floor") never earns a verdict either: the API marks it `verdict_reason: "thin_baseline"` and the badge reads **Thin baseline** (neutral gray), with a tooltip naming the baseline's game count and suggesting a wider rank range. The baseline rate and its game count stay visible. Sorting defaults to |delta| among significant rows.
 
 #### Item table (per hero)
 
@@ -129,6 +129,8 @@ Same table pattern, one row per item for the selected hero:
 
 - Personal games/wins with the item, Wilson CI, global baseline, adjusted delta, verdict.
 - One extra column: **purchase timing delta**, your average purchase time minus the global average (`avg_purchase_s` columns). "You buy this 3:40 later than average" is independent of win rate and often the more actionable number.
+
+Thin baselines read **Thin baseline** exactly as in the matchup table.
 
 Items are inherently per-hero (`hero_id` is required by the endpoint); the most-played default means the section always has a concrete hero, so the old "pick a hero" prompt no longer exists.
 
@@ -154,6 +156,7 @@ Two honesty notes specific to this view:
 
 - **Verdict is good/bad, not above/below.** For a metric where lower is better (deaths), beating the field reads as a *strength*. The statistics layer stays value-neutral; the assembly layer flips the tier (data-model.md), so the frontend still just renders the verdict it's given.
 - **No baseline, no comparison.** A metric nobody else has data for — a hero only you have played, or an all-NULL column — shows personal-only and reads *not enough data* rather than comparing against nothing.
+- **Thin baseline, no verdict.** A population of fewer than `BASELINE_FLOOR` player-games (but more than zero) is shown with its mean and game count, but the metric gets no verdict: `verdict_reason: "thin_baseline"`, a **Thin baseline** badge, and a tooltip that names the count and suggests widening the rank range. Laning shares this rule.
 
 #### Laning (early game)
 
@@ -180,7 +183,7 @@ Aggregates the per-kill `kill_events` table (and the `damage_taken_sources` tabl
 
 - **Who kills you.** A ranking of enemy heroes by how often they were the one that killed you, with the games you faced each for context. These are **raw counts with no verdict** — there is no stored per-matchup death baseline, so, exactly like the match-detail trades, the screen never fabricates one. Deaths off fewer than `VERDICT_FLOOR` games faced are muted (a count off one game means little). Tower/creep deaths (NULL killer) belong to no hero and are excluded from this ranking.
 - **Who damages you.** Beside the kill ranking, the enemy heroes that deal you the most damage, as **average gross damage per game** you faced them (from `damage_matrix`, materialized into `damage_taken_sources`; data-model.md, "Damage taken"). Also **raw, no verdict and no baseline** — this is pre-mitigation damage that doesn't reconcile with the net damage-taken total, so it's an honest *relative* ranking only. Environment/non-roster damage (NULL source) and your own damage are excluded, the same way the kill ranking drops tower/creep deaths.
-- **When you die.** Your deaths bucketed into game-minute bins (`stats.deaths`, the long tail folded into a trailing `30m+` bin), shown as a small bar chart of **deaths per game** in each minute against the **live population baseline** for that minute (everyone else at this scope, computed straight from `kill_events` — see data-model.md, "Continuous-metric baselines"). Fewer deaths is better, so the assembly layer flips the verdict tier (like the `deaths` metric on Performance): a minute clearly below the field reads as a *strength*, clearly above as a *weakness*. A minute with no population to compare against stays neutral (*not enough data*). Untimed deaths can't be placed on the timeline and are dropped from it (they still count in the by-hero ranking).
+- **When you die.** Your deaths bucketed into game-minute bins (`stats.deaths`, the long tail folded into a trailing `30m+` bin), shown as a small bar chart of **deaths per game** in each minute against the **live population baseline** for that minute (everyone else at this scope, computed straight from `kill_events` — see data-model.md, "Continuous-metric baselines"). Fewer deaths is better, so the assembly layer flips the verdict tier (like the `deaths` metric on Performance): a minute clearly below the field reads as a *strength*, clearly above as a *weakness*. A minute with no population to compare against stays neutral (*not enough data*). When the field's games at this scope are fewer than `BASELINE_FLOOR`, every minute carries `verdict_reason: "thin_baseline"`, the bars stay neutral, and one line under the chart says the baseline is only N games and suggests widening the rank range. Untimed deaths can't be placed on the timeline and are dropped from it (they still count in the by-hero ranking).
 
 #### Do you tilt? (sessions)
 
@@ -295,9 +298,12 @@ Example response row for /api/matchups:
   "global_matches": 48211,
   "adjusted_rate": 0.368,
   "delta": -0.146,
-  "verdict": "weakness"
+  "verdict": "weakness",
+  "verdict_reason": null
 }
 ```
+
+`verdict_reason` (additive, slice 0.5) is `"thin_baseline"` when the row's population baseline has more than zero but fewer than `BASELINE_FLOOR` games, and `null` otherwise. It is carried on matchup and item rows, on every Performance and Laning metric entry, and on every Deaths timeline bin. Self-baselined rows (Tilt, Recurring players, hero records) carry it too, always `null`. A thin-baseline row's verdict is always `not_enough_data`.
 
 Note the response carries everything the UI needs pre-computed, including the verdict. The frontend never recomputes statistics, which keeps the math in exactly one tested place.
 
@@ -448,3 +454,7 @@ Carried over from earlier discussion, the things the first hour of implementatio
 25. With A private, the SPA shell for `/player/A` carries the generic link-preview tags (no name, rank or badge image) for anonymous and non-owner requests, and A's signed-in owner gets the personalized tags. `/player/A` in the browser shows "This profile isn't available.", with no name, rank or counts, and the owner app shows that sentence in place of a screen's data.
 26. A signed-in user who has added A to their own accounts, but whose Steam login is a different account, gets 403 from `PUT /api/accounts/A/privacy`, and the flag is unchanged. With auth off, the same PUT returns 403, and a flag already set has no effect on any read.
 27. The demo profile (`DEMO_ACCOUNT_ID`, not private) still works for an anonymous visitor: its profile, coverage, Overview (`nudge=false`) and link-preview tags are unchanged, and `/api/auth/me` returns its `demo_account_id`. If the demo account is private, `/api/auth/me` returns `demo_account_id: null` to everyone but its owner, so no demo button renders.
+28. A matchup with a large personal sample (150 wins of 200 against a ~0.5 global rate) returns `clear_strength` with `verdict_reason: null` when its baseline has `BASELINE_FLOOR` games. The same personal record against a baseline of `BASELINE_FLOOR − 1` games returns `not_enough_data` with `verdict_reason: "thin_baseline"`, and still reports `global_rate` and `global_matches`.
+29. The same holds for a continuous metric on Performance. A large personal sample against a population of `BASELINE_FLOOR − 1` player-games gets `not_enough_data` with `verdict_reason: "thin_baseline"`, with `baseline_mean` and `baseline_games` still present. Against `BASELINE_FLOOR` player-games it keeps its verdict and `verdict_reason: null`.
+30. In the UI, a thin-baseline row's verdict badge reads "Thin baseline" in neutral gray, never "Need more games". Its tooltip reads "The baseline here is only N games, too few for a reliable comparison. Try widening the rank range." The Deaths timeline shows one line under the chart saying the same, with the field's game count.
+31. Self-baselined screens (Tilt, Recurring players, hero records) are unaffected by the baseline floor: their verdicts are unchanged and every row carries `verdict_reason: null`.

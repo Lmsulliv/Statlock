@@ -43,6 +43,11 @@ POP_DEATHS = [6, 7, 5, 6, 6, 6]                    # mean 6.0 (high)
 # verdict must flip to read as a strength.
 OWNER_DMG_TAKEN = [40000, 42000, 38000, 41000, 39000, 40000]   # mean 40000 (low)
 POP_DMG_TAKEN = [60000, 62000, 58000, 61000, 59000, 60000]     # mean 60000 (high)
+# The population's six games are repeated POP_COPIES times in all (the first copy
+# shares the owner's matches, the rest are population-only matches) so the live
+# baseline clears stats.BASELINE_FLOOR. Repeating keeps every population mean
+# identical, so only the asserted baseline_games count depends on it.
+POP_COPIES = 17                                    # 6 * 17 = 102 player-games
 
 
 def _player(slot, account, hero, team, won, *, net_worth=None, deaths=None,
@@ -90,6 +95,14 @@ def _seed(conn):
             _player(2, POP, WRAITH, 1, won=0, net_worth=POP_NW[i], deaths=POP_DEATHS[i],
                     damage_taken=POP_DMG_TAKEN[i]),
         ])
+    # Population-only Wraith matches (no owner row): copies 2..POP_COPIES of POP's
+    # six games, so the personal sample is untouched.
+    for copy in range(1, POP_COPIES):
+        for i in range(6):
+            _add_match(conn, 5000 + copy * 10 + i, [
+                _player(2, POP, WRAITH, 1, won=0, net_worth=POP_NW[i], deaths=POP_DEATHS[i],
+                        damage_taken=POP_DMG_TAKEN[i]),
+            ])
     # Five owner-only Solo matches: no other player ever pilots Solo -> no baseline.
     for i in range(5):
         _add_match(conn, 2000 + i,
@@ -141,7 +154,7 @@ def test_net_worth_per_min_is_a_clear_strength_vs_population(perf_db):
     assert nw["games"] == 6
     assert nw["mean"] == 300.0
     assert nw["baseline_mean"] == 200.0 == round(fmean([v / 10 for v in POP_NW]), 2)
-    assert nw["baseline_games"] == 6              # population excludes the owner
+    assert nw["baseline_games"] == 6 * POP_COPIES  # population excludes the owner
     assert nw["delta"] == 100.0
     assert nw["verdict"] == VERDICT_CLEAR_STRENGTH
     # The interval is present and brackets the mean (exact bounds tested in stats).

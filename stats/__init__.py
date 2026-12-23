@@ -23,6 +23,19 @@ VERDICT_CLEAR_WEAKNESS = "clear_weakness"
 # record (presentation-spec honesty contract; acceptance scenario 1).
 VERDICT_FLOOR = 5
 
+# Below this many games a POPULATION baseline is itself too small a sample to
+# treat as an exact point, so the row never earns a verdict (docs/data-model.md,
+# "Baseline sample floor"). A mean of N observations has uncertainty sigma/sqrt(N);
+# at N = 30 the baseline's own 95% band is about +/-0.36 sigma (at most +/-18
+# points for a win rate), the same unit-free rule for win-rate and continuous
+# baselines. 30 rather than a stricter 100: on real data 100 removed nearly every
+# per-hero continuous verdict, while 30 still catches the 1-20-game brackets.
+# Self-baselines (tilt, recurring, hero records) never pass baseline_n.
+BASELINE_FLOOR = 30
+
+# Why a row has no verdict, when the reason isn't the player's own sample.
+VERDICT_REASON_THIN_BASELINE = "thin_baseline"
+
 Z_CLEAR = 1.96    # 95% band -> a "clear" call
 # 70% band -> a "leaning" call. Looser than the old 80% band (1.2816): a wider
 # net admits more borderline cases as leanings, trading a slightly higher
@@ -64,18 +77,34 @@ def shrunk_rate(wins: int, n: int, global_rate: float, k: float = 10.0) -> float
     return (wins + k * global_rate) / (n + k)
 
 
-def verdict(wins: int, n: int, global_rate: float) -> str:
+def baseline_is_thin(baseline_n: int) -> bool:
+    """True when a population baseline exists but is below BASELINE_FLOOR.
+
+    Zero is "no baseline", not a thin one: there is nothing to widen toward."""
+    return 0 < baseline_n < BASELINE_FLOOR
+
+
+def _baseline_too_small(baseline_n: int | None) -> bool:
+    """The floor check both verdicts share. None means the caller's baseline is
+    not a population sample (a self-baseline), so the floor does not apply."""
+    return baseline_n is not None and baseline_n < BASELINE_FLOOR
+
+
+def verdict(wins: int, n: int, global_rate: float,
+            baseline_n: int | None = None) -> str:
     """Confidence-aware call for a personal rate against the global rate.
 
     Tiers, strongest evidence first:
     - Below VERDICT_FLOOR games -> always not_enough_data (too little to say).
+    - baseline_n given and below BASELINE_FLOOR -> not_enough_data: the
+      baseline is itself too small a sample to compare against as a point.
     - "clear" when the 95% Wilson interval excludes the global rate.
     - "leaning" when only a looser 70% band excludes it AND the shrinkage
       estimate (which pulls thin samples toward the global prior) agrees on the
       direction -- so a sample that shrinks back to the baseline stays muted.
     - otherwise not_enough_data.
     """
-    if n < VERDICT_FLOOR:
+    if n < VERDICT_FLOOR or _baseline_too_small(baseline_n):
         return VERDICT_NOT_ENOUGH_DATA
 
     low, high = wilson_interval(wins, n, Z_CLEAR)
@@ -194,12 +223,15 @@ def mean_interval(
     return (mean, mean - halfwidth, mean + halfwidth)
 
 
-def mean_verdict(values: Sequence[float], baseline_mean: float) -> str:
+def mean_verdict(values: Sequence[float], baseline_mean: float,
+                 baseline_n: int | None = None) -> str:
     """Confidence-aware call for a continuous-metric mean against a baseline mean.
 
     The direct mirror of verdict() for proportions, reusing the same five tiers
     and the same VERDICT_FLOOR philosophy so thin samples never earn a verdict:
     - Below VERDICT_FLOOR values -> always not_enough_data.
+    - baseline_n given and below BASELINE_FLOOR -> not_enough_data (the same
+      baseline sample floor as verdict()).
     - "clear" when the 95% t-interval of the personal mean excludes the baseline.
     - "leaning" when only the looser 70% t-interval excludes it.
     - otherwise not_enough_data.
@@ -217,7 +249,7 @@ def mean_verdict(values: Sequence[float], baseline_mean: float) -> str:
     guard would therefore be vacuous and change no verdict. Shrinkage stays with
     win rate; see docs/data-model.md.
     """
-    if len(values) < VERDICT_FLOOR:
+    if len(values) < VERDICT_FLOOR or _baseline_too_small(baseline_n):
         return VERDICT_NOT_ENOUGH_DATA
 
     _, low, high = mean_interval(values, 0.95)

@@ -44,6 +44,10 @@ OWNER_NW = [5000, 5100, 4900, 5050, 4950, 5000]   # mean 5000
 OWNER_LH = [40, 42, 38, 41, 39, 40]                # mean 40
 POP_NW = [3000, 3100, 2900, 3050, 2950, 3000]      # mean 3000
 POP_LH = [25, 26, 24, 25, 24, 26]                  # mean ~25
+# The population's six lane-end rows are repeated POP_COPIES times in all (the
+# first copy shares the owner's matches, the rest are population-only matches) so
+# the live baseline clears stats.BASELINE_FLOOR with every mean unchanged.
+POP_COPIES = 17                                    # 6 * 17 = 102 player-games
 
 
 # ── Pure derivation: which snapshot becomes the laning_stats row ──────────────
@@ -179,6 +183,10 @@ def _seed(conn):
             (1, ME, WRAITH, 0, OWNER_NW[i], OWNER_LH[i]),
             (2, POP, WRAITH, 1, POP_NW[i], POP_LH[i]),
         ])
+    # Population-only Wraith matches (no owner row): copies 2..POP_COPIES.
+    for copy in range(1, POP_COPIES):
+        for i in range(6):
+            _add_match(conn, 5000 + copy * 10 + i, [(2, POP, WRAITH, 1, POP_NW[i], POP_LH[i])])
     for i in range(5):
         _add_match(conn, 2000 + i, [(1, ME, SOLO, 0, 2500 + i * 10, 20)])
     conn.commit()
@@ -212,7 +220,7 @@ def test_net_worth_at_lane_end_is_a_clear_strength(laning_db):
     assert nw["games"] == 6
     assert nw["mean"] == 5000.0
     assert nw["baseline_mean"] == 3000.0 == round(fmean(POP_NW), 2)
-    assert nw["baseline_games"] == 6              # population excludes the owner
+    assert nw["baseline_games"] == 6 * POP_COPIES  # population excludes the owner
     assert nw["delta"] == 2000.0
     assert nw["verdict"] == VERDICT_CLEAR_STRENGTH
 
@@ -305,6 +313,9 @@ def _me_match(conn, match_id, kills):
         _kill(conn, match_id, ME_SLOT, killer, t)
 
 
+LANE_POP_COPIES = 21      # 5 * 21 = 105 population laning rows
+
+
 @pytest.fixture
 def lane_deaths_db(tmp_path, monkeypatch):
     """ME plays 6 Wraith matches; per-match qualifying lane-death counts are
@@ -336,7 +347,9 @@ def lane_deaths_db(tmp_path, monkeypatch):
 
     # Population (excluded from ME's rows, included in the baseline): 5 Wraith
     # laning rows, only the first with a qualifying lane death -> baseline 0.2.
-    for i, deaths in enumerate([1, 0, 0, 0, 0]):
+    # Repeated LANE_POP_COPIES times so the baseline clears stats.BASELINE_FLOOR;
+    # the mean stays 0.2 (one death per five rows in every copy).
+    for i, deaths in enumerate([1, 0, 0, 0, 0] * LANE_POP_COPIES):
         mid = 8000 + i
         _matchrow(conn, mid)
         _player(conn, mid, 1, 100 + i, WRAITH, 0, 1)               # a population player
@@ -373,7 +386,7 @@ def test_lane_deaths_baseline_is_population_and_flips_to_weakness(lane_deaths_db
     ld = wraith["lane_deaths"]
     # Honest population baseline computed the same way, owner excluded.
     assert ld["baseline_mean"] == 0.2              # 1 lane death over 5 pop games
-    assert ld["baseline_games"] == 5
+    assert ld["baseline_games"] == 5 * LANE_POP_COPIES
     assert ld["delta"] == 0.8                      # 1.0 - 0.2, dying more than the field
     # higher_is_better is False, so more deaths than the field is a WEAKNESS.
     assert ld["verdict"] in (VERDICT_CLEAR_WEAKNESS, VERDICT_LEANING_WEAKNESS)

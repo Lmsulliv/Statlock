@@ -39,6 +39,41 @@ describe('Insights', () => {
     expect(await screen.findByText(/No sessions to analyze yet/)).toBeInTheDocument()
   })
 
+  it('says under the death timeline when the field baseline is thin', async () => {
+    // Scenario 30: every bin shares the field's game count (12 < the floor).
+    const bin = (minute: number) => ({
+      minute,
+      label: `${minute}m`,
+      deaths: 3,
+      games: 120,
+      mean: 0.03,
+      ci_low: 0,
+      ci_high: 0.06,
+      baseline_mean: 0.05,
+      baseline_games: 12,
+      delta: -0.02,
+      verdict: 'not_enough_data',
+      verdict_reason: 'thin_baseline',
+    })
+    mockFetch({
+      ...routes,
+      '/api/death-patterns': {
+        ...emptyDeaths,
+        timeline: [bin(1), bin(2)],
+        total_deaths: 6,
+        games: 120,
+      },
+    })
+    renderWithProviders(<Insights />, { route: '/insights/deaths' })
+
+    expect(
+      await screen.findByText(
+        'The baseline here is only 12 games, too few for a reliable comparison. ' +
+          'Try widening the rank range.',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('under Street Brawl mutes Deaths and Players but keeps the session analysis', async () => {
     const fn = mockFetch(routes)
     renderWithProviders(<Insights />, { route: '/insights/deaths?game_mode=4' })

@@ -11,6 +11,13 @@ export type Verdict =
   | 'leaning_weakness'
   | 'clear_weakness'
 
+// Why a row has no verdict when the cause isn't the player's own sample
+// (slice 0.5). 'thin_baseline': the population baseline has more than zero but
+// fewer than stats.BASELINE_FLOOR games. The API always sends the field (null
+// when there is no such reason); it is optional here only so older mock payloads
+// stay valid.
+export type VerdictReason = 'thin_baseline' | null
+
 /** The shared statistics block on every matchup/item row (_stat_fields). */
 export interface StatFields {
   winrate: number | null // wins/games, or null when games == 0
@@ -22,6 +29,7 @@ export interface StatFields {
   delta: number | null // adjusted_rate - global_rate (shrinkage-adjusted)
   raw_delta: number | null // winrate - global_rate (plain personal vs global)
   verdict: Verdict
+  verdict_reason?: VerdictReason // always null on self-baselined rows
 }
 
 export interface MatchupRow extends StatFields {
@@ -56,6 +64,7 @@ export interface MetricField {
   baseline_games: number // population sample size for this metric's hero
   delta: number | null // mean - baseline_mean, in metric units
   verdict: Verdict
+  verdict_reason?: VerdictReason
 }
 
 // One scope row: the "overall" row (hero_id null) or one hero. The metrics list
@@ -113,6 +122,7 @@ export interface DeathTimelineBin {
   baseline_games: number
   delta: number | null
   verdict: Verdict
+  verdict_reason?: VerdictReason
 }
 
 // One enemy hero in the damage ranking: how much GROSS damage it dealt you,

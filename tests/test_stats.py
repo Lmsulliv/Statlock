@@ -22,6 +22,7 @@ from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from stats import (
+    BASELINE_FLOOR,
     VERDICT_CLEAR_STRENGTH,
     VERDICT_CLEAR_WEAKNESS,
     VERDICT_FLOOR,
@@ -30,6 +31,7 @@ from stats import (
     VERDICT_NOT_ENOUGH_DATA,
     Z_CLEAR,
     Z_LEAN,
+    baseline_is_thin,
     shrunk_rate,
     split_tier,
     verdict,
@@ -275,6 +277,46 @@ def test_property_verdict_direction_agrees_with_raw_rate(wins_n, g):
         assert wins / n > g
     elif v in (VERDICT_CLEAR_WEAKNESS, VERDICT_LEANING_WEAKNESS):
         assert wins / n < g
+
+
+# ── verdict: baseline sample floor ───────────────────────────────────────────
+# A baseline that is itself a small sample can't be treated as an exact point.
+# 150 wins of 200 against a 0.5 baseline is a clear strength on the personal side
+# alone; only the baseline's own size decides whether that verdict is allowed.
+
+def test_verdict_large_sample_vs_healthy_baseline_keeps_its_verdict():
+    assert verdict(150, 200, 0.5) == VERDICT_CLEAR_STRENGTH
+    assert verdict(150, 200, 0.5, baseline_n=10_000) == VERDICT_CLEAR_STRENGTH
+
+
+def test_verdict_large_sample_vs_thin_baseline_earns_no_verdict():
+    assert verdict(150, 200, 0.5, baseline_n=BASELINE_FLOOR - 1) == VERDICT_NOT_ENOUGH_DATA
+    assert verdict(50, 200, 0.5, baseline_n=1) == VERDICT_NOT_ENOUGH_DATA
+
+
+def test_verdict_baseline_exactly_at_floor_keeps_its_verdict():
+    # The boundary: "below the floor" is strict, so exactly BASELINE_FLOOR passes.
+    assert verdict(150, 200, 0.5, baseline_n=BASELINE_FLOOR) == VERDICT_CLEAR_STRENGTH
+
+
+def test_baseline_is_thin_boundaries():
+    assert baseline_is_thin(0) is False                 # no baseline, not a thin one
+    assert baseline_is_thin(1) is True
+    assert baseline_is_thin(BASELINE_FLOOR - 1) is True
+    assert baseline_is_thin(BASELINE_FLOOR) is False
+
+
+@given(wins_and_n(min_n=0), any_rate, st.integers(min_value=BASELINE_FLOOR, max_value=10**7))
+def test_property_healthy_baseline_never_changes_the_verdict(wins_n, g, baseline_n):
+    """At or above the floor, passing baseline_n is a no-op."""
+    wins, n = wins_n
+    assert verdict(wins, n, g, baseline_n=baseline_n) == verdict(wins, n, g)
+
+
+@given(wins_and_n(min_n=0), any_rate, st.integers(min_value=1, max_value=BASELINE_FLOOR - 1))
+def test_property_thin_baseline_never_earns_a_verdict(wins_n, g, baseline_n):
+    wins, n = wins_n
+    assert verdict(wins, n, g, baseline_n=baseline_n) == VERDICT_NOT_ENOUGH_DATA
 
 
 # ── split_tier (two-group win-rate split) ─────────────────────────────────────

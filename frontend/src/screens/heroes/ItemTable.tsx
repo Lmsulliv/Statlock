@@ -209,7 +209,12 @@ export function ItemTable({ rows }: { rows: ItemRow[] }) {
             </td>
             <td className="col-delta">{fmtTiming(r.purchase_timing_delta_s)}</td>
             <td>
-              <VerdictBadge verdict={r.verdict} games={r.games} />
+              <VerdictBadge
+                verdict={r.verdict}
+                games={r.games}
+                reason={r.verdict_reason}
+                baselineGames={r.global_matches}
+              />
             </td>
           </tr>
         ))}
