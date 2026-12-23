@@ -76,6 +76,42 @@ describe('Heroes', () => {
     expect(within(section).queryByText(/Strength|Weakness|Neutral|Need more games/)).toBeNull()
   })
 
+  it('labels a matchup against a thin baseline "Thin baseline", not "Need more games"', async () => {
+    // Scenario 30: 200 personal games, but the global baseline is only 12 games.
+    mockFetch({
+      ...baseRoutes,
+      '/api/matchups': [
+        {
+          enemy_hero_id: 17,
+          enemy_hero_name: 'Lash',
+          enemy_hero_image_url: null,
+          games: 200,
+          wins: 150,
+          kills_by_them_on_you: 0,
+          kills_by_you_on_them: 0,
+          winrate: 0.75,
+          ci_low: 0.69,
+          ci_high: 0.8,
+          global_matches: 12,
+          global_rate: 0.5,
+          adjusted_rate: 0.74,
+          delta: 0.24,
+          raw_delta: 0.25,
+          verdict: 'not_enough_data',
+          verdict_reason: 'thin_baseline',
+        },
+      ],
+      '/api/items': [],
+      '/api/laning': [],
+      '/api/performance': emptyPerformance,
+    })
+    renderWithProviders(<Heroes />, { route: '/heroes' })
+
+    const lash = (await screen.findByText('Lash')).closest('tr') as HTMLElement
+    expect(within(lash).getByText('Thin baseline')).toBeInTheDocument()
+    expect(within(lash).queryByText(/Need more games|Neutral/)).toBeNull()
+  })
+
   it('hides the wins/losses split below the sample floor', async () => {
     mockFetch({
       ...baseRoutes,

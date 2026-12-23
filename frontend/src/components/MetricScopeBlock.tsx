@@ -147,7 +147,12 @@ function MetricRow({
         <NumberDeltaCell value={m.delta} games={m.games} />
       </td>
       <td>
-        <VerdictBadge verdict={m.verdict} games={m.games} />
+        <VerdictBadge
+          verdict={m.verdict}
+          games={m.games}
+          reason={m.verdict_reason}
+          baselineGames={m.baseline_games}
+        />
       </td>
     </tr>
   )

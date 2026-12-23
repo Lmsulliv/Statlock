@@ -12,6 +12,7 @@ from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from stats import (
+    BASELINE_FLOOR,
     VERDICT_CLEAR_STRENGTH,
     VERDICT_CLEAR_WEAKNESS,
     VERDICT_FLOOR,
@@ -197,3 +198,35 @@ def test_property_verdict_direction_agrees_with_the_mean(values, baseline):
         assert mean > baseline
     elif v in (VERDICT_CLEAR_WEAKNESS, VERDICT_LEANING_WEAKNESS):
         assert mean < baseline
+
+
+# ── mean_verdict: baseline sample floor ──────────────────────────────────────
+# The continuous twin of the win-rate floor tests in test_stats.py: _CLUSTER is a
+# clear strength against a baseline of 0, so only the baseline's size can withhold it.
+
+def test_mean_verdict_large_sample_vs_healthy_baseline_keeps_its_verdict():
+    big = _CLUSTER * 30
+    assert mean_verdict(big, 0) == VERDICT_CLEAR_STRENGTH
+    assert mean_verdict(big, 0, baseline_n=10_000) == VERDICT_CLEAR_STRENGTH
+
+
+def test_mean_verdict_large_sample_vs_thin_baseline_earns_no_verdict():
+    big = _CLUSTER * 30
+    assert mean_verdict(big, 0, baseline_n=BASELINE_FLOOR - 1) == VERDICT_NOT_ENOUGH_DATA
+    assert mean_verdict(big, 100, baseline_n=1) == VERDICT_NOT_ENOUGH_DATA
+
+
+def test_mean_verdict_baseline_exactly_at_floor_keeps_its_verdict():
+    assert mean_verdict(_CLUSTER * 30, 0, baseline_n=BASELINE_FLOOR) == VERDICT_CLEAR_STRENGTH
+
+
+@given(metric_samples(min_size=1), any_baseline,
+       st.integers(min_value=BASELINE_FLOOR, max_value=10**7))
+def test_property_healthy_baseline_never_changes_the_mean_verdict(values, baseline, baseline_n):
+    assert mean_verdict(values, baseline, baseline_n=baseline_n) == mean_verdict(values, baseline)
+
+
+@given(metric_samples(min_size=1), any_baseline,
+       st.integers(min_value=1, max_value=BASELINE_FLOOR - 1))
+def test_property_thin_baseline_never_earns_a_mean_verdict(values, baseline, baseline_n):
+    assert mean_verdict(values, baseline, baseline_n=baseline_n) == VERDICT_NOT_ENOUGH_DATA

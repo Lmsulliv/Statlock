@@ -6,7 +6,7 @@ import { DemoProfileLink } from '../../components/DemoProfileLink'
 import { EmptyState } from '../../components/EmptyState'
 import { HeroIcon } from '../../components/HeroIcon'
 import { QueryBoundary } from '../../components/QueryBoundary'
-import { VERDICT_TONE } from '../../components/verdict'
+import { thinBaselineNote, VERDICT_TONE } from '../../components/verdict'
 import type { Scope } from '../../scope/useScope'
 
 const fmtNum = (x: number | null) =>
@@ -20,7 +20,7 @@ export function DeathsSection({ scope }: { scope: Scope }) {
   return (
     <>
       <p className="muted improve-hint">
-        Where your deaths come from. Which enemy heroes kill you most often — raw
+        Where your deaths come from. Which enemy heroes kill you most often: raw
         counts, with the games you faced them for context, and no verdict, because
         there's no baseline for "how often a hero should kill you". And when in the
         game you die: deaths per game in each minute, next to the live average of
@@ -46,7 +46,7 @@ function DeathsBody({ data }: { data: DeathPatternsResponse }) {
       <div className="team-cols">
         <div>
           <h3 className="deaths-section-title">Who kills you</h3>
-          <p className="muted deaths-note">Raw counts — no baseline, no verdict.</p>
+          <p className="muted deaths-note">Raw counts : no baseline, no verdict.</p>
           {data.by_enemy_hero.length === 0 ? (
             <EmptyState title="No deaths to an enemy hero recorded in this scope." />
           ) : (
@@ -120,8 +120,17 @@ function DeathsBody({ data }: { data: DeathPatternsResponse }) {
         average) are good; color marks a confirmed verdict only.
       </p>
       <TimingChart bins={data.timeline} />
+      <ThinBaselineNote bins={data.timeline} />
     </>
   )
+}
+
+// Every bin shares the field's game count at this scope, so a thin baseline is
+// said once under the chart rather than per bar (the server sets the flag).
+function ThinBaselineNote({ bins }: { bins: DeathTimelineBin[] }) {
+  const thin = bins.find((b) => b.verdict_reason === 'thin_baseline')
+  if (!thin) return null
+  return <p className="muted deaths-note">{thinBaselineNote(thin.baseline_games)}</p>
 }
 
 const H = 180
@@ -177,6 +186,8 @@ function TimingChart({ bins }: { bins: DeathTimelineBin[] }) {
                     ? 'no baseline'
                     : `baseline ${fmtNum(b.baseline_mean)}`}{' '}
                   · {b.deaths} total over {b.games} games
+                  {b.verdict_reason === 'thin_baseline' &&
+                    ` · thin baseline (${b.baseline_games} games)`}
                 </title>
               </rect>
               {baseY !== null && (

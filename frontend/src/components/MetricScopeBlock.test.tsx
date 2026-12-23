@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { MetricField, PerformanceRow } from '../api/types'
 import { MetricScopeBlock } from './MetricScopeBlock'
@@ -66,6 +67,24 @@ describe('MetricScopeBlock', () => {
     expect(screen.getByRole('cell', { name: 'Net worth' })).toBeInTheDocument()
     const flagged = screen.getByRole('cell', { name: /Healing/ })
     expect(within(flagged).getByText('4 games')).toBeInTheDocument()
+  })
+
+  it('shows a thin baseline in plain words with its game count', async () => {
+    // Scenario 30: a big personal sample against a thin population baseline.
+    const thin: MetricField = {
+      ...metric('net_worth', 'Net worth', 200),
+      baseline_games: 12,
+      verdict_reason: 'thin_baseline',
+    }
+    render(<MetricScopeBlock row={row([thin], 200)} />)
+
+    const badge = screen.getByText('Thin baseline')
+    expect(screen.queryByText('Need more games')).toBeNull()
+    await userEvent.setup().hover(badge)
+    expect(screen.getByRole('tooltip')).toHaveTextContent(
+      'The baseline here is only 12 games, too few for a reliable comparison. ' +
+        'Try widening the rank range.',
+    )
   })
 
   it('keeps the sample column by default', () => {

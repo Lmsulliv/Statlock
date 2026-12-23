@@ -176,6 +176,11 @@ def test_by_damage_is_ordered_hardest_hitter_first(by_hero_db):
 # ── Timeline (game-minute bins vs a live population baseline) ─────────────────
 
 ERA1, ERA2 = 1, 2
+# The era-1 field (one E1 per match, dying once in minute 2) is repeated
+# POP_COPIES times in all -- the first copy shares my matches, the rest are
+# population-only matches -- so the live baseline clears stats.BASELINE_FLOOR.
+# Every copy has the same per-game death rate, so each bin's mean is unchanged.
+POP_COPIES = 17                            # 6 * 17 = 102 population player-games
 
 
 @pytest.fixture
@@ -209,6 +214,15 @@ def timeline_db(tmp_path, monkeypatch):
         _kill(conn, mid, 2, 1, 610)         # E1 -> me, minute 10
         _kill(conn, mid, 1, 2, 130)         # me -> E1, minute 2 (population death)
     _kill(conn, 10, 2, 1, None)             # one untimed death of mine (by-hero only)
+
+    # Population-only era-1 matches (no row of mine): copies 2..POP_COPIES of the
+    # field above. The E1 death has no killer here (tower), which the population
+    # baseline doesn't distinguish -- it counts the victim's deaths per minute.
+    for i in range(6 * (POP_COPIES - 1)):
+        mid = 1000 + i
+        _match(conn, mid, era=ERA1)
+        _player(conn, mid, 2, 200, E1, 1)
+        _kill(conn, mid, None, 2, 130)      # E1 dies, minute 2
 
     for i in range(5):
         mid = 20 + i

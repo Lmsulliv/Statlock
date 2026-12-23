@@ -225,6 +225,17 @@ Per-span rules (unchanged in substance):
   empty), recently closed eras weekly, old eras and the all-time span monthly.
 - All spans evolve a single snapshot in place, replacing only the due eras'
   rows, so the latest snapshot stays complete for the read layer.
+- Rows are swapped **per call, and only on success**: the old bracket is deleted
+  in the same transaction that inserts its replacement. A failed call (non-200,
+  or a 200 whose body isn't a JSON list) leaves the previous rows readable. A
+  valid empty list is an answer ("no data"), not a failure.
+- A failed call is recorded in `baseline_fetch_failures` (v25) and retried **on
+  its own**, not with its whole era: 1 h after the first failure, doubling to a
+  24 h cap. The era still counts as refreshed. The daemon retries up to 12 due
+  calls per idle pass when no span is due; `run-once` retries all due calls after
+  draining, whether or not nightly maintenance was due.
+- A network error (no HTTP response) still aborts the span, which stays due and
+  is refetched from the start.
 
 The manual `run-once` shape still performs the full catch-up: the fast nightly
 part, then **all** due spans, then discovery and drain.
@@ -283,3 +294,4 @@ Worth writing down now, because these become your test suite and the acceptance 
 16. A Street Brawl match's `laning_stats` rows carry `denies` NULL.
 17. Discovery stores a Street Brawl match-history row's summary `denies` as NULL, while a Normal row whose `denies` is 0 keeps 0.
 18. `reprocess-archive` on a database holding Street Brawl rows with a stored `denies` of 0 sets them NULL (in `match_players` and `account_match_summaries`), leaves Normal rows untouched, and changes nothing on a second run.
+19. A failed baseline call keeps that bracket's previous rows, records one failure, and is retried alone once its backoff elapses; success clears the record and invalidates the API's baseline cache.

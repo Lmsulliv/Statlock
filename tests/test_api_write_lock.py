@@ -17,6 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api.app as app_module
+from api import service
 from api.app import app
 from tests.conftest import ME
 from tracker.db import connect
@@ -123,3 +124,11 @@ def test_discovery_write_skipped_while_lock_held_past_timeout(
 
     assert resp.status_code == 200
     assert _request_count(stale_account) == 0   # skipped, not queued
+
+
+def test_discovery_write_only_swallows_lock_errors(stale_account):
+    """Any other database error is a real fault and must not be hidden."""
+    stale_account.execute("DROP TABLE discovery_requests")
+    stale_account.commit()
+    with pytest.raises(sqlite3.OperationalError, match="no such table"):
+        service._maybe_request_discovery(stale_account, ME)

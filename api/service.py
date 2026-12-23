@@ -10,6 +10,7 @@ FastAPI, so the CLI stays lightweight.
 """
 import dataclasses
 import json
+import logging
 import math
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -21,6 +22,8 @@ from stats import (
     VERDICT_LEANING_STRENGTH,
     VERDICT_LEANING_WEAKNESS,
     VERDICT_NOT_ENOUGH_DATA,
+    VERDICT_REASON_THIN_BASELINE,
+    baseline_is_thin,
     mean_interval,
     mean_verdict,
     shrunk_rate,
@@ -52,6 +55,8 @@ from api import cache
 from api import match_detail as detail
 from api import queries
 from api.scope import Scope
+
+log = logging.getLogger(__name__)
 
 _RATE_DP = 4   # decimal places for rates (keeps JSON clean and deterministic)
 _TIME_DP = 1   # decimal places for purchase-timing seconds
@@ -91,9 +96,21 @@ def _resolved(conn: sqlite3.Connection, scope: Scope) -> Scope | None:
     return dataclasses.replace(scope, account_id=account_id)
 
 
-def _stat_fields(wins: int, games: int, global_wins: int, global_matches: int) -> dict:
+def _thin_reason(baseline_n: int) -> str | None:
+    """verdict_reason for a population-baselined row (stats decides 'thin')."""
+    return VERDICT_REASON_THIN_BASELINE if baseline_is_thin(baseline_n) else None
+
+
+def _stat_fields(wins: int, games: int, global_wins: int, global_matches: int,
+                 *, population: bool = False) -> dict:
     """The shared statistics block: winrate + Wilson interval + shrinkage +
-    verdict. Used identically by matchup and item rows."""
+    verdict. Used identically by matchup and item rows.
+
+    population=True marks the baseline as a population sample (matchups, items),
+    so its size gates the verdict through the baseline sample floor and a thin one
+    is reported as verdict_reason="thin_baseline". Self-baselined callers (tilt,
+    recurring, hero records) leave it False: their baseline is the account's own
+    record, so the floor doesn't apply and verdict_reason is always None."""
     low, high = wilson_interval(wins, games)
     winrate = wins / games if games else None
     fields = {
@@ -112,13 +129,16 @@ def _stat_fields(wins: int, games: int, global_wins: int, global_matches: int) -
             # raw_delta is the plain personal-minus-global the user also wanted.
             "delta": _round(adjusted - global_rate),
             "raw_delta": _round(winrate - global_rate) if winrate is not None else None,
-            "verdict": verdict(wins, games, global_rate),
+            "verdict": verdict(wins, games, global_rate,
+                               baseline_n=global_matches if population else None),
+            "verdict_reason": _thin_reason(global_matches) if population else None,
         })
     else:
         # No baseline for this scope -> nothing to compare against.
         fields.update({
             "global_rate": None, "adjusted_rate": None, "delta": None,
             "raw_delta": None, "verdict": VERDICT_NOT_ENOUGH_DATA,
+            "verdict_reason": None,
         })
     return fields
 
@@ -181,7 +201,7 @@ def matchups(conn: sqlite3.Connection, scope: Scope,
             "kills_by_them_on_you": t.get("kills_by_them_on_you", 0),
             "kills_by_you_on_them": t.get("kills_by_you_on_them", 0),
         }
-        row.update(_stat_fields(b["wins"], b["games"], b["gw"], b["gm"]))
+        row.update(_stat_fields(b["wins"], b["games"], b["gw"], b["gm"], population=True))
         rows.append(row)
 
     # Default order is alphabetical by enemy hero; the UI re-sorts on click.
@@ -305,7 +325,7 @@ def items(conn: sqlite3.Connection, scope: Scope, hero_id: int) -> list[dict]:
             "global_avg_purchase_s": _round(global_buy, _TIME_DP),
             "purchase_timing_delta_s": _round(timing_delta, _TIME_DP),
         }
-        row.update(_stat_fields(p["wins"], p["games"], gw, gm))
+        row.update(_stat_fields(p["wins"], p["games"], gw, gm, population=True))
         rows.append(row)
 
     rows.sort(key=lambda r: (0 if _significant(r) else 1,
@@ -393,7 +413,9 @@ def _metric_fields(values: list[float], baseline_mean: float | None,
     sample for one metric (NULLs already dropped). `games` is that sample size, so
     the UI's "need more games" wording lines up with the stats floor the verdict
     uses. With no baseline (None mean or empty population) the row is personal-only,
-    marked not_enough_data, so the screen never compares against nothing."""
+    marked not_enough_data, so the screen never compares against nothing. Every
+    caller's baseline is a population sample, so a thin one (below the baseline
+    floor) withholds the verdict and is reported as verdict_reason="thin_baseline"."""
     n = len(values)
     raw_mean = ci_low = ci_high = None
     if n:
@@ -407,7 +429,8 @@ def _metric_fields(values: list[float], baseline_mean: float | None,
         "ci_high": _round(ci_high, _METRIC_DP),
     }
     if baseline_mean is not None and baseline_n > 0:
-        tier = mean_verdict(values, baseline_mean) if n else VERDICT_NOT_ENOUGH_DATA
+        tier = (mean_verdict(values, baseline_mean, baseline_n=baseline_n)
+                if n else VERDICT_NOT_ENOUGH_DATA)
         if not higher_is_better:
             tier = _VERDICT_FLIP[tier]
         fields.update({
@@ -415,10 +438,12 @@ def _metric_fields(values: list[float], baseline_mean: float | None,
             "baseline_games": baseline_n,
             "delta": _round(raw_mean - baseline_mean, _METRIC_DP) if raw_mean is not None else None,
             "verdict": tier,
+            "verdict_reason": _thin_reason(baseline_n),
         })
     else:
         fields.update({"baseline_mean": None, "baseline_games": 0,
-                       "delta": None, "verdict": VERDICT_NOT_ENOUGH_DATA})
+                       "delta": None, "verdict": VERDICT_NOT_ENOUGH_DATA,
+                       "verdict_reason": None})
     return fields
 
 
@@ -1368,7 +1393,11 @@ def _maybe_request_discovery(conn: sqlite3.Connection, account_id: int,
     Only fires when the account has actually been synced (last_synced_at NOT NULL)
     and that sync is older than STALE_DISCOVERY_S -- a never-synced account belongs
     to the daemon's immediate first-import path, and a freshly-checked one is
-    already current, so neither needs a request."""
+    already current, so neither needs a request.
+
+    Best-effort: if another connection holds the write lock past busy_timeout, the
+    request is skipped rather than failing the read-only page that triggered it.
+    The next page view files it."""
     row = conn.execute(
         "SELECT last_synced_at FROM sync_state WHERE account_id = ?", (account_id,)
     ).fetchone()
@@ -1378,12 +1407,20 @@ def _maybe_request_discovery(conn: sqlite3.Connection, account_id: int,
     cutoff = (now() - timedelta(seconds=STALE_DISCOVERY_S)).isoformat()
     if row["last_synced_at"] >= cutoff:
         return   # checked recently enough; nothing to request
-    conn.execute(
-        "INSERT OR IGNORE INTO discovery_requests(account_id, requested_at)"
-        " VALUES (?, ?)",
-        (account_id, now().isoformat()),
-    )
-    conn.commit()
+    try:
+        conn.execute(
+            "INSERT OR IGNORE INTO discovery_requests(account_id, requested_at)"
+            " VALUES (?, ?)",
+            (account_id, now().isoformat()),
+        )
+        conn.commit()
+    except sqlite3.OperationalError as exc:
+        # The low byte is the primary code; higher bits only say which kind of busy.
+        # Anything else (missing table, disk error) is a real fault: let it surface.
+        if exc.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY:
+            raise
+        conn.rollback()
+        log.warning("discovery request for account %s skipped: database is locked", account_id)
 
 
 # ── Manual Refresh (the owner's button; a mailbox write, never an API call) ───

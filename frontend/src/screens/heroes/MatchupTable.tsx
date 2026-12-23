@@ -225,7 +225,12 @@ export function MatchupTable({ rows }: { rows: MatchupRow[] }) {
               <BaselineCell rate={r.global_rate} matches={r.global_matches} />
             </td>
             <td>
-              <VerdictBadge verdict={r.verdict} games={r.games} />
+              <VerdictBadge
+                verdict={r.verdict}
+                games={r.games}
+                reason={r.verdict_reason}
+                baselineGames={r.global_matches}
+              />
             </td>
           </tr>
         ))}

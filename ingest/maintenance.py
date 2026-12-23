@@ -58,6 +58,13 @@ MONTHLY_S = 30 * DAY_S
 RECENTLY_CLOSED_S = 30 * DAY_S    # a closed era younger than this refreshes weekly
 MONTHLY_REVIVE_S = 30 * DAY_S     # how often the gave-up second chance runs
 
+COUNTER_ENDPOINT = "hero-counter-stats"
+ITEM_ENDPOINT = "item-stats"
+# Backoff for a single failed baseline call. Starts at an hour, not minutes: the
+# API times out on these heavy queries, and stale baselines aren't urgent.
+BASELINE_RETRY_BASE_S = 3600
+BASELINE_RETRY_CAP_S = DAY_S
+
 
 def revive_unavailable(conn, *, now=utcnow) -> int:
     """Re-queue 'unavailable' matches whose last attempt is older than 24h.
@@ -218,8 +225,9 @@ def refresh_baselines(conn, client, *, now=utcnow, max_spans: int | None = None)
     """Refresh global baselines into a SINGLE evolving snapshot, staggered by era
     mutability. Each run re-fetches only the eras that are due (the open era
     nightly; closed eras weekly/monthly; the all-time sentinel monthly) and
-    replaces just those eras' rows in place, so the latest snapshot stays complete
-    for the read layer (which reads MAX(snapshot_id)). Baselines are
+    replaces just those eras' rows in place (bracket by bracket, on success), so
+    the latest snapshot stays complete for the read layer (which reads
+    MAX(snapshot_id)). Baselines are
     decade-bracketed and Normal-only (game_mode=normal) so they line up with
     personal stats.
 
@@ -256,90 +264,204 @@ def refresh_baselines(conn, client, *, now=utcnow, max_spans: int | None = None)
             (fetched_at, "staggered baselines"),
         )
         snapshot_id = cursor.lastrowid
+        conn.commit()   # never hold the write lock into client.get()
 
     for span in due:
-        # Replace this era's rows in the evolving snapshot, then re-fetch fresh.
-        conn.execute("DELETE FROM baseline_hero_matchups WHERE snapshot_id = ? AND era_id = ?",
-                     (snapshot_id, span.era_id))
-        conn.execute("DELETE FROM baseline_hero_item_stats WHERE snapshot_id = ? AND era_id = ?",
-                     (snapshot_id, span.era_id))
-        # Commit before fetching: an open transaction would hold SQLite's single
-        # write lock through the rate-limited client.get() (5 s+, longer than the
-        # busy_timeout), and every API write in the meantime would fail as locked.
-        conn.commit()
-        _fetch_era_baselines(conn, client, snapshot_id, span, fetched_at)
+        # Failed calls keep their old rows and are retried individually, so the era
+        # still counts as refreshed (see retry_failed_baselines).
+        calls = _span_calls(span)
+        succeeded = sum(_fetch_baseline(conn, client, snapshot_id, call, now=now)
+                        for call in calls)
         conn.execute(
             "INSERT INTO baseline_refresh_state(era_id, last_refreshed_at) VALUES (?, ?)"
             " ON CONFLICT(era_id) DO UPDATE SET last_refreshed_at = excluded.last_refreshed_at",
             (span.era_id, fetched_at),
         )
         conn.commit()   # commit per era so a mid-run failure keeps finished eras
-        log.info("baselines: era %s refreshed into snapshot %d", span.era_id, snapshot_id)
+        log.info("baselines: era %s refreshed into snapshot %d (%d/%d calls succeeded)",
+                 span.era_id, snapshot_id, succeeded, len(calls))
     return len(due)
 
 
-def _parse_baseline_rows(body: str, url: str) -> list:
-    """Parse an analytics response body into a list of rows, tolerating a 200
-    that carries no usable JSON. HTTP 200 only says the request succeeded, not
-    that the body is a JSON array: the analytics endpoints sometimes answer 200
-    with an empty or truncated body, and json.loads("") raises JSONDecodeError.
-    Treat any empty/blank/unparseable body as 'no rows' (warn + skip) so one bad
-    bracket can't abort the whole nightly refresh."""
+def _parse_baseline_rows(body: str, url: str) -> list | None:
+    """Parse an analytics response body into a list of rows, or None if the 200
+    carries no usable JSON list. HTTP 200 only says the request succeeded: the
+    analytics endpoints sometimes answer 200 with an empty or truncated body.
+    None (a failed call, retry later) is distinct from [] (a valid "no data")."""
     if not body or not body.strip():
-        log.warning("baselines: empty 200 body from %s; skipping bracket", url)
-        return []
+        log.warning("baselines: empty 200 body from %s; will retry", url)
+        return None
     try:
-        return json.loads(body)
+        rows = json.loads(body)
     except json.JSONDecodeError as exc:
-        log.warning("baselines: malformed 200 body from %s (%s); skipping bracket", url, exc)
-        return []
+        log.warning("baselines: malformed 200 body from %s (%s); will retry", url, exc)
+        return None
+    if not isinstance(rows, list):
+        log.warning("baselines: non-list 200 body from %s; will retry", url)
+        return None
+    return rows
 
 
-def _fetch_era_baselines(conn, client, snapshot_id: int, span: EraSpan,
-                         fetched_at: str) -> None:
-    """Fetch matchup + item baselines for one era span into the snapshot, one
-    call per decade bracket per endpoint. Matchups are fetched twice per bracket
-    -- overall (same_lane=0) and lane-opponents only (same_lane=1) -- so the
-    in-lane view has a matching baseline. Empty brackets insert nothing."""
-    for badge_min, badge_max in DECADE_BRACKETS:
-        for same_lane in (0, 1):
-            url = _counter_url(span.min_unix, span.max_unix, badge_min, badge_max,
-                               same_lane=bool(same_lane))
-            status, _headers, body = client.get(url)
-            archive_response(conn, url, status, body, fetched_at)
-            if status == 200:
-                conn.executemany(
-                    "INSERT INTO baseline_hero_matchups"
-                    " (snapshot_id, hero_id, enemy_hero_id, era_id, badge_min, badge_max,"
-                    "  same_lane, wins, matches, fetched_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    [(snapshot_id, r["hero_id"], r["enemy_hero_id"], span.era_id,
-                      badge_min, badge_max, same_lane, r["wins"], r["matches_played"], fetched_at)
-                     for r in _parse_baseline_rows(body, url)],
-                )
-                conn.commit()   # release the write lock before the next client.get()
-            else:
-                log.warning("baselines: hero-counter-stats HTTP %s for era %s badge %d-%d "
-                            "same_lane=%d", status, span.era_id, badge_min, badge_max, same_lane)
+@dataclass(frozen=True)
+class BaselineCall:
+    """One analytics request within an era span, and the unit of retry. The
+    fields besides the span are the key of a baseline_fetch_failures row."""
+    span: EraSpan
+    endpoint: str
+    badge_min: int
+    same_lane: int   # 0/1; always 0 for item-stats
 
-        # Item baselines: item-stats?bucket=hero; the `bucket` field is the hero_id.
-        item_url = _item_stats_url(span.min_unix, span.max_unix, badge_min, badge_max)
-        item_status, _h, item_body = client.get(item_url)
-        archive_response(conn, item_url, item_status, item_body, fetched_at)
-        if item_status == 200:
-            conn.executemany(
-                "INSERT INTO baseline_hero_item_stats"
-                " (snapshot_id, hero_id, item_id, era_id, badge_min, badge_max,"
-                "  wins, matches, avg_purchase_s, fetched_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [(snapshot_id, r["bucket"], r["item_id"], span.era_id, badge_min, badge_max,
-                  r["wins"], r["matches"], r.get("avg_buy_time_s"), fetched_at)
-                 for r in _parse_baseline_rows(item_body, item_url)],
+    @property
+    def badge_max(self) -> int:
+        return dict(DECADE_BRACKETS)[self.badge_min]
+
+    @property
+    def url(self) -> str:
+        window = (self.span.min_unix, self.span.max_unix, self.badge_min, self.badge_max)
+        if self.endpoint == ITEM_ENDPOINT:
+            return _item_stats_url(*window)
+        return _counter_url(*window, same_lane=bool(self.same_lane))
+
+    @property
+    def failure_key(self) -> tuple:
+        return (self.span.era_id, self.endpoint, self.badge_min, self.same_lane)
+
+
+def _span_calls(span: EraSpan) -> list[BaselineCall]:
+    """Every call one era span needs: per decade bracket, matchups overall
+    (same_lane=0), matchups between lane opponents only (same_lane=1, the in-lane
+    view's baseline), and items."""
+    return [BaselineCall(span, endpoint, badge_min, same_lane)
+            for badge_min, _badge_max in DECADE_BRACKETS
+            for endpoint, same_lane in ((COUNTER_ENDPOINT, 0), (COUNTER_ENDPOINT, 1),
+                                        (ITEM_ENDPOINT, 0))]
+
+
+def _fetch_baseline(conn, client, snapshot_id: int, call: BaselineCall, *, now) -> bool:
+    """Make one baseline call and, only if it succeeds, swap its bracket's rows.
+    A failed call leaves the previous rows readable and schedules a retry.
+    Returns whether it succeeded."""
+    status, _headers, body = client.get(call.url)
+    fetched_at = now().isoformat()
+    archive_response(conn, call.url, status, body, fetched_at)
+    if status == 200:
+        rows = _parse_baseline_rows(body, call.url)
+    else:
+        rows = None
+        log.warning("baselines: %s HTTP %s for era %s badge %d-%d same_lane=%d; will retry",
+                    call.endpoint, status, call.span.era_id,
+                    call.badge_min, call.badge_max, call.same_lane)
+
+    if rows is None:
+        _record_failure(conn, call, now=now)
+    else:
+        _replace_rows(conn, snapshot_id, call, rows, fetched_at)
+        conn.execute(
+            "DELETE FROM baseline_fetch_failures"
+            " WHERE era_id = ? AND endpoint = ? AND badge_min = ? AND same_lane = ?",
+            call.failure_key,
+        )
+    # One transaction per call, closed before the next client.get(): an open one
+    # would hold SQLite's single write lock through the rate-limited wait (5 s+,
+    # longer than the busy_timeout) and fail every API write in the meantime.
+    conn.commit()
+    return rows is not None
+
+
+def _replace_rows(conn, snapshot_id: int, call: BaselineCall, rows: list,
+                  fetched_at: str) -> None:
+    """Swap one bracket's rows for freshly fetched ones. The caller commits, so
+    readers see either the old rows or the new ones, never a gap."""
+    era_id, badge_min, badge_max = call.span.era_id, call.badge_min, call.badge_max
+    if call.endpoint == ITEM_ENDPOINT:
+        conn.execute(
+            "DELETE FROM baseline_hero_item_stats"
+            " WHERE snapshot_id = ? AND era_id = ? AND badge_min = ?",
+            (snapshot_id, era_id, badge_min),
+        )
+        conn.executemany(
+            "INSERT INTO baseline_hero_item_stats"
+            " (snapshot_id, hero_id, item_id, era_id, badge_min, badge_max,"
+            "  wins, matches, avg_purchase_s, fetched_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            # item-stats?bucket=hero: the `bucket` field is the hero_id.
+            [(snapshot_id, r["bucket"], r["item_id"], era_id, badge_min, badge_max,
+              r["wins"], r["matches"], r.get("avg_buy_time_s"), fetched_at)
+             for r in rows],
+        )
+    else:
+        conn.execute(
+            "DELETE FROM baseline_hero_matchups"
+            " WHERE snapshot_id = ? AND era_id = ? AND badge_min = ? AND same_lane = ?",
+            (snapshot_id, era_id, badge_min, call.same_lane),
+        )
+        conn.executemany(
+            "INSERT INTO baseline_hero_matchups"
+            " (snapshot_id, hero_id, enemy_hero_id, era_id, badge_min, badge_max,"
+            "  same_lane, wins, matches, fetched_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [(snapshot_id, r["hero_id"], r["enemy_hero_id"], era_id, badge_min, badge_max,
+              call.same_lane, r["wins"], r["matches_played"], fetched_at)
+             for r in rows],
+        )
+
+
+def _record_failure(conn, call: BaselineCall, *, now) -> None:
+    """Schedule a retry with exponential backoff: each consecutive failure doubles
+    the wait, up to a cap, so a query the server can't finish isn't hammered."""
+    row = conn.execute(
+        "SELECT attempts FROM baseline_fetch_failures"
+        " WHERE era_id = ? AND endpoint = ? AND badge_min = ? AND same_lane = ?",
+        call.failure_key,
+    ).fetchone()
+    attempts = (row["attempts"] if row else 0) + 1
+    delay_s = min(BASELINE_RETRY_BASE_S * 2 ** (attempts - 1), BASELINE_RETRY_CAP_S)
+    conn.execute(
+        "INSERT OR REPLACE INTO baseline_fetch_failures"
+        " (era_id, endpoint, badge_min, same_lane, attempts, next_retry_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (*call.failure_key, attempts, (now() + timedelta(seconds=delay_s)).isoformat()),
+    )
+
+
+def retry_failed_baselines(conn, client, *, now=utcnow, max_calls: int | None = None) -> int:
+    """Re-fetch the individual baseline calls that failed and whose backoff has
+    elapsed, at most max_calls of them. Returns the number of calls made (0 =
+    nothing was due)."""
+    snapshot_id = _latest_snapshot_id(conn)
+    if snapshot_id is None:
+        return 0
+    # Re-seeding patch_eras hands out new era ids; failures for old ones are moot.
+    conn.execute(
+        "DELETE FROM baseline_fetch_failures"
+        " WHERE era_id != ? AND era_id NOT IN (SELECT era_id FROM patch_eras)",
+        (ALL_TIME_ERA_ID,),
+    )
+    conn.commit()
+
+    due = conn.execute(
+        "SELECT era_id, endpoint, badge_min, same_lane FROM baseline_fetch_failures"
+        " WHERE next_retry_at <= ? ORDER BY next_retry_at, era_id, badge_min LIMIT ?",
+        (now().isoformat(), -1 if max_calls is None else max_calls),   # -1 = no limit
+    ).fetchall()
+    spans = {span.era_id: span for span in _era_spans(conn, int(now().timestamp()))}
+    recovered = 0
+    for row in due:
+        call = BaselineCall(spans[row["era_id"]], row["endpoint"],
+                            row["badge_min"], row["same_lane"])
+        if _fetch_baseline(conn, client, snapshot_id, call, now=now):
+            recovered += 1
+            # The API's baseline cache watches this stamp (queries.baseline_version).
+            # last_refreshed_at must not move: it drives the whole era's cadence.
+            conn.execute(
+                "INSERT INTO worker_meta(key, value) VALUES('last_baseline_retry_at', ?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (now().isoformat(),),
             )
-            conn.commit()   # release the write lock before the next client.get()
-        else:
-            log.warning("baselines: item-stats HTTP %s for era %s badge %d-%d",
-                        item_status, span.era_id, badge_min, badge_max)
+            conn.commit()
+    if due:
+        log.info("baselines: retried %d failed call(s), %d recovered", len(due), recovered)
+    return len(due)
 
 
 def refresh_assets(conn, client, *, now=utcnow) -> None:
