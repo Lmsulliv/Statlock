@@ -15,6 +15,7 @@ import { QueryBoundary } from '../../components/QueryBoundary'
 import { SampleSize } from '../../components/SampleSize'
 import { SectionNav, type SectionNavItem } from '../../components/SectionNav'
 import { VERDICT_TONE, verdictLabel, verdictTip } from '../../components/verdict'
+import { useBaselineGroup } from '../../scope/comparison'
 import type { Scope } from '../../scope/useScope'
 import { ItemTable } from './ItemTable'
 import { MatchupTable } from './MatchupTable'
@@ -71,7 +72,7 @@ const HERO_SECTIONS: HeroSection[] = [
     hint: (c) => (
       <>
         Your win rate against each enemy hero while playing {c.heroName}, vs the
-        global baseline. Color marks a confirmed verdict only.
+        baseline. Color marks a confirmed verdict only.
       </>
     ),
     body: (c) => <MatchupsBody {...c} />,
@@ -214,13 +215,14 @@ function RecordBody({ record }: HeroCtx) {
 
 function MatchupsBody({ scope, heroId }: HeroCtx) {
   const matchups = useMatchups({ ...scope, heroId })
+  const { name } = useBaselineGroup(scope)
   return (
     <QueryBoundary query={matchups}>
       {(rows) =>
         rows.length === 0 ? (
           <p className="muted">No matchups on this hero in the current scope.</p>
         ) : (
-          <MatchupTable rows={rows} />
+          <MatchupTable rows={rows} baselineName={name} />
         )
       }
     </QueryBoundary>
@@ -229,13 +231,14 @@ function MatchupsBody({ scope, heroId }: HeroCtx) {
 
 function ItemsBody({ scope, heroId }: HeroCtx) {
   const items = useItems({ ...scope, heroId })
+  const { name } = useBaselineGroup(scope)
   return (
     <QueryBoundary query={items}>
       {(rows) =>
         rows.length === 0 ? (
           <p className="muted">No items on this hero in the current scope.</p>
         ) : (
-          <ItemTable rows={rows} />
+          <ItemTable rows={rows} baselineName={name} />
         )
       }
     </QueryBoundary>
@@ -290,6 +293,7 @@ function SkillsBody({ scope, heroId }: HeroCtx) {
 
 function LaningBody({ scope, heroId }: HeroCtx) {
   const laning = useLaning({ ...scope, heroId })
+  const { name } = useBaselineGroup(scope)
   return (
     <QueryBoundary query={laning}>
       {(rows) => {
@@ -308,6 +312,7 @@ function LaningBody({ scope, heroId }: HeroCtx) {
               row={row}
               qualifier="@ lane end"
               showSample={false}
+              baselineName={name}
             />
           ))
         )
@@ -318,6 +323,7 @@ function LaningBody({ scope, heroId }: HeroCtx) {
 
 function PerformanceBody({ scope, heroId }: HeroCtx) {
   const performance = usePerformance({ ...scope, heroId })
+  const { name } = useBaselineGroup(scope)
   return (
     <QueryBoundary query={performance}>
       {(data) => {
@@ -329,7 +335,9 @@ function PerformanceBody({ scope, heroId }: HeroCtx) {
           // per-metric when NULL, so a hero can have 56 games but only 29 with
           // damage recorded. Hiding the column would let a verdict look like it
           // rests on the hero's full game count when it doesn't.
-          shown.map((row) => <MetricScopeBlock key={row.hero_id ?? 'all'} row={row} />)
+          shown.map((row) => (
+            <MetricScopeBlock key={row.hero_id ?? 'all'} row={row} baselineName={name} />
+          ))
         )
       }}
     </QueryBoundary>

@@ -41,10 +41,12 @@ export function MetricScopeBlock({
   row,
   qualifier,
   showSample = true,
+  baselineName,
 }: {
   row: PerformanceRow
   qualifier?: string
   showSample?: boolean
+  baselineName?: string // the comparison group, when it isn't the default
 }) {
   // Hoist ONLY if every metric in the block actually ends with the qualifier.
   // If a future metric is measured at a different point, its label keeps its own
@@ -80,7 +82,7 @@ export function MetricScopeBlock({
             </th>
             {showSample && <th>Sample</th>}
             <th className="col-interval">Mean &amp; 95% CI</th>
-            <th>Baseline</th>
+            <th>{baselineName ? `${baselineName} baseline` : 'Baseline'}</th>
             <th className="col-delta">Δ vs baseline</th>
             <th>Verdict</th>
           </tr>

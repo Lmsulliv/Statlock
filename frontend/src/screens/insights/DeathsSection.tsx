@@ -6,8 +6,9 @@ import { DemoProfileLink } from '../../components/DemoProfileLink'
 import { EmptyState } from '../../components/EmptyState'
 import { HeroIcon } from '../../components/HeroIcon'
 import { QueryBoundary } from '../../components/QueryBoundary'
-import { thinBaselineNote, VERDICT_TONE } from '../../components/verdict'
-import type { Scope } from '../../scope/useScope'
+import { NO_COMPARISON_TIP, thinBaselineNote, VERDICT_TONE } from '../../components/verdict'
+import { useBaselineGroup } from '../../scope/comparison'
+import { useScope, type Scope } from '../../scope/useScope'
 
 const fmtNum = (x: number | null) =>
   x === null ? '—' : x.toLocaleString(undefined, { maximumFractionDigits: 2 })
@@ -120,17 +121,36 @@ function DeathsBody({ data }: { data: DeathPatternsResponse }) {
         average) are good; color marks a confirmed verdict only.
       </p>
       <TimingChart bins={data.timeline} />
+      <TimelineBaselineNote bins={data.timeline} />
       <ThinBaselineNote bins={data.timeline} />
     </>
   )
 }
 
+// Who the timeline's baseline describes and how many games it rests on. Every bin
+// shares them, so they are said once under the chart.
+function TimelineBaselineNote({ bins }: { bins: DeathTimelineBin[] }) {
+  const { scope } = useScope()
+  const { name = 'everyone else at this scope', unavailable } = useBaselineGroup(scope)
+  const games = bins[0]?.baseline_games ?? 0
+  if (games > 0)
+    return (
+      <p className="muted deaths-note">
+        Baseline: {name}, {games.toLocaleString()} games.
+      </p>
+    )
+  // At the default setting an empty field keeps its existing neutral bars.
+  if (bins[0]?.verdict_reason !== 'no_comparison') return null
+  return <p className="muted deaths-note">{unavailable ?? NO_COMPARISON_TIP}</p>
+}
+
 // Every bin shares the field's game count at this scope, so a thin baseline is
 // said once under the chart rather than per bar (the server sets the flag).
 function ThinBaselineNote({ bins }: { bins: DeathTimelineBin[] }) {
+  const { scope } = useScope()
   const thin = bins.find((b) => b.verdict_reason === 'thin_baseline')
   if (!thin) return null
-  return <p className="muted deaths-note">{thinBaselineNote(thin.baseline_games)}</p>
+  return <p className="muted deaths-note">{thinBaselineNote(thin.baseline_games, scope)}</p>
 }
 
 const H = 180

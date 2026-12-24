@@ -13,7 +13,7 @@ team-average filter.
 """
 import sqlite3
 
-from api.scope import Scope
+from api.scope import Scope, is_full_range
 from ingest.util import DEFAULT_USER_ID
 from stats.laning import LANE_END_S
 
@@ -104,20 +104,38 @@ def ingest_version(conn: sqlite3.Connection) -> tuple:
     return (row["m"] if row else None,)
 
 
-def _era_clause(scope: Scope, column: str) -> tuple[str, list]:
-    """Era predicate for PERSONAL rows. All-time (era_ids is None) means no
-    filter; otherwise restrict to the chosen era ids."""
-    if scope.era_ids is None:
+def _era_in(era_ids: tuple[int, ...] | None, column: str) -> tuple[str, list]:
+    """`AND column IN (...)`, or no filter for None (all-time)."""
+    if era_ids is None:
         return "", []
-    placeholders = ",".join("?" for _ in scope.era_ids)
-    return f" AND {column} IN ({placeholders})", list(scope.era_ids)
+    placeholders = ",".join("?" for _ in era_ids)
+    return f" AND {column} IN ({placeholders})", list(era_ids)
+
+
+def _time_clause(scope: Scope, alias: str) -> tuple[str, list]:
+    """When-it-was-played predicate for PERSONAL rows: the era selection AND the
+    date window, in one clause so no query can honour one and miss the other.
+    `alias` is the table carrying era_id and start_time (matches or the
+    v_account_matches view). date_from is a bare 'YYYY-MM-DD', which sorts before
+    every ISO start_time on that day, so the day's first instant is included."""
+    sql, params = _era_in(scope.era_ids, f"{alias}.era_id")
+    if scope.date_from is not None:
+        sql += f" AND {alias}.start_time >= ?"
+        params.append(scope.date_from)
+    return sql, params
+
+
+def _baseline_time_clause(scope: Scope, alias: str) -> tuple[str, list]:
+    """The LIVE baselines' twin of _time_clause: whole eras, never the window's
+    dates (see Scope.baseline_era_ids), matching the stored baselines."""
+    return _era_in(scope.baseline_era_ids, f"{alias}.era_id")
 
 
 def _baseline_era_ids(scope: Scope) -> tuple[int, ...]:
-    """Era ids to SUM on the BASELINE side. All-time uses the era_id=0 sentinel
-    (a single snapshot covering the whole timeline); a specific selection sums
-    those eras' per-era baseline rows."""
-    return (0,) if scope.era_ids is None else scope.era_ids
+    """Era ids to SUM on the STORED baseline side. All-time uses the era_id=0
+    sentinel (a single snapshot covering the whole timeline); a specific selection
+    sums those eras' per-era baseline rows."""
+    return (0,) if scope.baseline_era_ids is None else scope.baseline_era_ids
 
 
 def _badge_clause(scope: Scope, team_column: str,
@@ -129,13 +147,28 @@ def _badge_clause(scope: Scope, team_column: str,
     alias ("m") for the metadata-only queries, or the v_account_matches alias for
     the view-backed ones (whose summary rows have NULL badge columns, so a
     narrowed range drops them -- exactly the honest behaviour we want)."""
-    if scope.is_full_badge_range:
+    return _badge_between(scope.badge_min, scope.badge_max, team_column, badge_table)
+
+
+def _baseline_badge_clause(scope: Scope, team_column: str,
+                           badge_table: str = "m") -> tuple[str, list]:
+    """The LIVE baselines' twin of _badge_clause: the comparison group's range,
+    never the personal one (see Scope.baseline_badges). With no bracket to compare
+    with it matches no rows, which every caller already reads as "no baseline"."""
+    if scope.baseline_badges is None:
+        return " AND 0", []
+    return _badge_between(*scope.baseline_badges, team_column, badge_table)
+
+
+def _badge_between(badge_min: int, badge_max: int, team_column: str,
+                   badge_table: str) -> tuple[str, list]:
+    if is_full_range(badge_min, badge_max):
         return "", []
     expr = (
         f"(CASE WHEN {team_column} = 0 THEN {badge_table}.average_badge_team0"
         f" ELSE {badge_table}.average_badge_team1 END)"
     )
-    return f" AND {expr} BETWEEN ? AND ?", [scope.badge_min, scope.badge_max]
+    return f" AND {expr} BETWEEN ? AND ?", [badge_min, badge_max]
 
 
 # ── Personal aggregates ──────────────────────────────────────────────────────
@@ -143,7 +176,7 @@ def _badge_clause(scope: Scope, team_column: str,
 def personal_matchups(conn: sqlite3.Connection, scope: Scope,
                       my_hero_id: int | None = None) -> list[dict]:
     """Personal record per (my hero, enemy hero) for the scoped account."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
+    era_sql, era_params = _time_clause(scope, "m")
     badge_sql, badge_params = _badge_clause(scope, "me.team")
     hero_sql, hero_params = ("", [])
     if my_hero_id is not None:
@@ -185,7 +218,7 @@ def personal_kill_trades(conn: sqlite3.Connection, scope: Scope,
     games-faced counts. An enemy hero faced but never traded with simply doesn't
     appear here, and the caller merges it back in as 0. NULL killer_slot rows
     (tower/creep) match neither slot condition, so non-player kills never count."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
+    era_sql, era_params = _time_clause(scope, "m")
     badge_sql, badge_params = _badge_clause(scope, "me.team")
     hero_sql, hero_params = ("", [])
     if my_hero_id is not None:
@@ -231,7 +264,7 @@ def death_by_enemy_hero(conn: sqlite3.Connection, scope: Scope) -> list[dict]:
     (tower / creep) matches no opp.player_slot, so environment deaths are excluded
     from the by-hero ranking -- there is no hero to attribute them to. Raw counts
     only; no verdict (there is no stored per-matchup death baseline)."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
+    era_sql, era_params = _time_clause(scope, "m")
     badge_sql, badge_params = _badge_clause(scope, "me.team")
     sql = (
         "SELECT opp.hero_id AS enemy_hero,"
@@ -268,7 +301,7 @@ def damage_taken_by_enemy_hero(conn: sqlite3.Connection, scope: Scope) -> list[d
     is excluded. Raw, GROSS, RELATIVE totals only; no verdict and no baseline
     (api-findings: damage_matrix is pre-mitigation and does not reconcile with the
     net damage-taken total)."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
+    era_sql, era_params = _time_clause(scope, "m")
     badge_sql, badge_params = _badge_clause(scope, "me.team")
     sql = (
         "SELECT opp.hero_id AS enemy_hero,"
@@ -293,7 +326,7 @@ def scoped_match_count(conn: sqlite3.Connection, scope: Scope) -> int:
     the death timeline. Same era/badge/game-mode predicates and the duration_s > 0
     guard as personal_performance, so it counts exactly the games the population
     death baseline does."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
+    era_sql, era_params = _time_clause(scope, "m")
     badge_sql, badge_params = _badge_clause(scope, "mp.team")
     sql = (
         "SELECT COUNT(*) AS n"
@@ -313,7 +346,7 @@ def personal_death_times(conn: sqlite3.Connection, scope: Scope) -> list[dict]:
     dropped -- they can't be placed on the timeline. Same scope predicates and the
     duration_s > 0 guard as scoped_match_count, so every returned match is one of
     the counted games."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
+    era_sql, era_params = _time_clause(scope, "m")
     badge_sql, badge_params = _badge_clause(scope, "me.team")
     sql = (
         "SELECT me.match_id AS match_id, ke.game_time_s AS game_time_s"
@@ -340,19 +373,10 @@ def population_death_timeline(conn: sqlite3.Connection,
     pure stats.deaths layer folds the long tail into the trailing bin so the cap
     lives in one place. population_games counts the same scoped player-games as
     the deaths numerator, so deaths/games is an honest per-game death rate."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
-    badge_sql, badge_params = _badge_clause(scope, "v.team")
+    era_sql, era_params = _baseline_time_clause(scope, "m")
+    badge_sql, badge_params = _baseline_badge_clause(scope, "v.team")
     params = [scope.account_id, scope.game_mode] + era_params + badge_params
-
-    games_sql = (
-        "SELECT COUNT(*) AS n"
-        " FROM match_players v"
-        " JOIN matches m ON m.match_id = v.match_id"
-        " WHERE v.account_id != ? AND m.game_mode = ? AND m.duration_s > 0"
-        + era_sql + badge_sql
-    )
-    games_row = conn.execute(games_sql, params).fetchone()
-    population_games = games_row["n"] if games_row else 0
+    population_games = population_size(conn, scope)["games"]
 
     deaths_sql = (
         "SELECT (ke.game_time_s / 60) AS minute, COUNT(*) AS deaths"
@@ -370,10 +394,26 @@ def population_death_timeline(conn: sqlite3.Connection,
     return population_games, by_minute
 
 
+def population_size(conn: sqlite3.Connection, scope: Scope) -> dict:
+    """How many player-games the live baselines draw on at this scope, all heroes,
+    and when the newest was played: {games, newest_at}."""
+    era_sql, era_params = _baseline_time_clause(scope, "m")
+    badge_sql, badge_params = _baseline_badge_clause(scope, "v.team")
+    row = conn.execute(
+        "SELECT COUNT(*) AS games, MAX(m.start_time) AS newest_at"
+        " FROM match_players v"
+        " JOIN matches m ON m.match_id = v.match_id"
+        " WHERE v.account_id != ? AND m.game_mode = ? AND m.duration_s > 0"
+        + era_sql + badge_sql,
+        [scope.account_id, scope.game_mode] + era_params + badge_params,
+    ).fetchone()
+    return dict(row)
+
+
 def personal_item_stats(conn: sqlite3.Connection, scope: Scope,
                         hero_id: int) -> list[dict]:
     """Personal record per item for one hero for the scoped account."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
+    era_sql, era_params = _time_clause(scope, "m")
     badge_sql, badge_params = _badge_clause(scope, "mp.team")
     sql = (
         "SELECT ip.item_id AS item_id, COUNT(*) AS games, SUM(mp.won) AS wins,"
@@ -397,7 +437,7 @@ def personal_ability_points(conn: sqlite3.Connection, scope: Scope,
     comes from joining match_players (the played hero's win/loss), so the stats
     layer can split the skill order by result. Same era/badge/game_mode predicates
     as personal_item_stats keep it consistent with the rest of the app."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
+    era_sql, era_params = _time_clause(scope, "m")
     badge_sql, badge_params = _badge_clause(scope, "mp.team")
     sql = (
         "SELECT ae.match_id AS match_id, mp.won AS won, ae.ability_id AS ability_id,"
@@ -412,6 +452,26 @@ def personal_ability_points(conn: sqlite3.Connection, scope: Scope,
     )
     params = [scope.account_id, hero_id, scope.game_mode] + era_params + badge_params
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def account_match_times(conn: sqlite3.Connection, account_id: int) -> list[dict]:
+    """Every known match of the account as {start_time}, oldest first. No scope
+    filter on purpose, and unanalyzed summaries count: this answers "was the
+    player active", which a mode, era or missing metadata must not change."""
+    rows = conn.execute(
+        "SELECT start_time FROM v_account_matches WHERE account_id = ?"
+        " ORDER BY start_time",
+        (account_id,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def is_tracked(conn: sqlite3.Connection, account_id: int) -> bool:
+    """Whether the account's own match history is discovered. If not, we only
+    know the games it shared with tracked players."""
+    return conn.execute(
+        "SELECT 1 FROM tracked_accounts WHERE account_id = ?", (account_id,)
+    ).fetchone() is not None
 
 
 def account_results(conn: sqlite3.Connection, scope: Scope,
@@ -433,7 +493,7 @@ def account_results(conn: sqlite3.Connection, scope: Scope,
     co-player counts (recurring can't see co-players from a summary). Either way a
     summary row with an unknown result is dropped (`won IS NOT NULL`): it can't
     join a win/loss stream without being silently miscounted as a loss."""
-    era_sql, era_params = _era_clause(scope, "mp.era_id")
+    era_sql, era_params = _time_clause(scope, "mp")
     badge_sql, badge_params = _badge_clause(scope, "mp.team", badge_table="mp")
     hero_sql, hero_params = ("", [])
     if my_hero_id is not None:
@@ -459,7 +519,7 @@ def hero_record_rows(conn: sqlite3.Connection, scope: Scope) -> list[dict]:
     rest of the personal reads. A summary row with an unknown result (won IS NULL)
     can't be scored win/loss and is dropped; a NULL hero_id (shouldn't happen) is
     excluded so it never forms a bogus bucket."""
-    era_sql, era_params = _era_clause(scope, "mp.era_id")
+    era_sql, era_params = _time_clause(scope, "mp")
     badge_sql, badge_params = _badge_clause(scope, "mp.team", badge_table="mp")
     sql = (
         "SELECT mp.hero_id AS hero_id, COUNT(*) AS games, SUM(mp.won) AS wins,"
@@ -484,7 +544,7 @@ def recurring_co_players(conn: sqlite3.Connection, scope: Scope,
     opponents. `wins` sums me.won -- the same value for every row of a match --
     so it counts the shared games I won (with that teammate / against that
     opponent). No co-occurrence floor here: stats.recurring owns that gate."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
+    era_sql, era_params = _time_clause(scope, "m")
     badge_sql, badge_params = _badge_clause(scope, "me.team")
     hero_sql, hero_params = ("", [])
     if my_hero_id is not None:
@@ -532,6 +592,8 @@ def baseline_matchups(conn: sqlite3.Connection, scope: Scope,
     """SUM(wins)/SUM(matches) per (hero, enemy) across every stored bracket
     contained in the requested badge range and across the scoped eras.
     Keyed by (hero_id, enemy_hero_id)."""
+    if scope.baseline_badges is None:   # no bracket to compare with
+        return {}
     era_ids = _baseline_era_ids(scope)
     era_ph = ",".join("?" for _ in era_ids)
     # In-lane compares against the same-lane (laning-phase) baseline; otherwise
@@ -546,7 +608,7 @@ def baseline_matchups(conn: sqlite3.Connection, scope: Scope,
         "   AND same_lane = ?"
         " GROUP BY hero_id, enemy_hero_id"
     )
-    params = [snapshot_id, *era_ids, scope.badge_min, scope.badge_max, same_lane]
+    params = [snapshot_id, *era_ids, *scope.baseline_badges, same_lane]
     out: dict[tuple[int, int], dict] = {}
     for r in conn.execute(sql, params).fetchall():
         out[(r["hero_id"], r["enemy_hero_id"])] = {"wins": r["wins"], "matches": r["matches"]}
@@ -558,6 +620,8 @@ def baseline_item_stats(conn: sqlite3.Connection, scope: Scope, hero_id: int,
     """SUM(wins)/SUM(matches) per item for one hero, re-summed across the
     bracket subset and eras. avg_purchase_s is matches-weighted across brackets.
     Keyed by item_id."""
+    if scope.baseline_badges is None:   # no bracket to compare with
+        return {}
     era_ids = _baseline_era_ids(scope)
     era_ph = ",".join("?" for _ in era_ids)
     sql = (
@@ -569,7 +633,7 @@ def baseline_item_stats(conn: sqlite3.Connection, scope: Scope, hero_id: int,
         "   AND badge_min >= ? AND badge_max <= ?"
         " GROUP BY item_id"
     )
-    params = [snapshot_id, hero_id, *era_ids, scope.badge_min, scope.badge_max]
+    params = [snapshot_id, hero_id, *era_ids, *scope.baseline_badges]
     out: dict[int, dict] = {}
     for r in conn.execute(sql, params).fetchall():
         out[r["item_id"]] = {
@@ -621,7 +685,7 @@ def personal_performance(conn: sqlite3.Connection, scope: Scope) -> list[dict]:
     still contributes its known metrics, and net-worth-per-minute is NULL for it
     (x / NULL) rather than a fabricated number. Same era/badge/game-mode
     predicates as personal_matchups."""
-    era_sql, era_params = _era_clause(scope, "mp.era_id")
+    era_sql, era_params = _time_clause(scope, "mp")
     badge_sql, badge_params = _badge_clause(scope, "mp.team", badge_table="mp")
     select = ", ".join(f"({mdef['expr']}) AS {mdef['key']}" for mdef in PERF_METRICS)
     sql = (
@@ -649,7 +713,7 @@ def performance_series(conn: sqlite3.Connection, scope: Scope,
     series too. `AND mp.won IS NOT NULL` drops a summary row whose result is
     unknown: the win-rate series sums `won`, and a NULL there can neither win nor
     lose a bucket -- it must not silently count as a loss."""
-    era_sql, era_params = _era_clause(scope, "mp.era_id")
+    era_sql, era_params = _time_clause(scope, "mp")
     badge_sql, badge_params = _badge_clause(scope, "mp.team", badge_table="mp")
     hero_sql, hero_params = ("", [])
     if my_hero_id is not None:
@@ -693,8 +757,8 @@ def baseline_performance(conn: sqlite3.Connection, scope: Scope,
     `source = 'full'` slice is byte-for-byte the old match_players JOIN matches, so
     baseline numbers are unchanged; the view is used only so PERF_METRICS' single
     duration expr (mp.duration_s) resolves here exactly as on the personal side."""
-    era_sql, era_params = _era_clause(scope, "mp.era_id")
-    badge_sql, badge_params = _badge_clause(scope, "mp.team", badge_table="mp")
+    era_sql, era_params = _baseline_time_clause(scope, "mp")
+    badge_sql, badge_params = _baseline_badge_clause(scope, "mp.team", badge_table="mp")
     avg_select = ", ".join(f"AVG({mdef['expr']}) AS {mdef['key']}" for mdef in PERF_METRICS)
     base_from = (
         " FROM v_account_matches mp"
@@ -776,7 +840,7 @@ def personal_laning(conn: sqlite3.Connection, scope: Scope) -> list[dict]:
     team come from match_players joined on (match_id, player_slot); same era/badge/
     game-mode predicates as personal_performance. A match with no lane-end snapshot
     simply has no laning_stats row, so it drops out honestly."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
+    era_sql, era_params = _time_clause(scope, "m")
     badge_sql, badge_params = _badge_clause(scope, "mp.team")
     select = ", ".join(f"({mdef['expr']}) AS {mdef['key']}" for mdef in LANING_METRICS)
     sql = (
@@ -797,7 +861,7 @@ def personal_laning_outcomes(conn: sqlite3.Connection, scope: Scope) -> list[dic
     the lane-end snapshot. The win-condition twin of personal_laning -- same
     joins/predicates, plus mp.won so the service can split a match into met /
     not-met by a laning condition and read off each side's win rate."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
+    era_sql, era_params = _time_clause(scope, "m")
     badge_sql, badge_params = _badge_clause(scope, "mp.team")
     select = ", ".join(f"({mdef['expr']}) AS {mdef['key']}" for mdef in LANING_METRICS)
     sql = (
@@ -823,8 +887,8 @@ def baseline_laning(conn: sqlite3.Connection, scope: Scope,
     Each population row is badge-scoped by its OWN team average, like the personal
     side. Returns {hero_id: {"n": games, <metric_key>: mean_or_None, ...}} plus an
     "overall" entry pooled across exactly the heroes you played (my_hero_ids)."""
-    era_sql, era_params = _era_clause(scope, "m.era_id")
-    badge_sql, badge_params = _badge_clause(scope, "mp.team")
+    era_sql, era_params = _baseline_time_clause(scope, "m")
+    badge_sql, badge_params = _baseline_badge_clause(scope, "mp.team")
     avg_select = ", ".join(f"AVG({mdef['expr']}) AS {mdef['key']}" for mdef in LANING_METRICS)
     base_from = (
         " FROM laning_stats ls"

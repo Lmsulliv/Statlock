@@ -13,6 +13,7 @@ import contextlib
 import io
 import sys
 from pathlib import Path
+from typing import get_args
 
 from api import service
 from api.config import db_path
@@ -21,6 +22,8 @@ from api.scope import (
     FULL_BADGE_MAX,
     FULL_BADGE_MIN,
     GAME_MODE_NORMAL,
+    CompareTo,
+    DateWindow,
     Scope,
     make_scope,
 )
@@ -31,6 +34,7 @@ from stats import (
     VERDICT_LEANING_WEAKNESS,
     VERDICT_NOT_ENOUGH_DATA,
 )
+from stats.sessions import RETURN_GAP_S
 from stats.trends import TRENDS_WINDOW_DEFAULT
 from tracker.db import connect
 from tracker.migrate import migrate
@@ -51,13 +55,61 @@ def _pct(x: float | None) -> str:
     return "" if x is None else f"{x * 100:.1f}%"
 
 
+def _when_label(scope: Scope) -> str:
+    """The era selection plus the date window, with the dates it resolved to."""
+    era = "all eras" if scope.era_ids is None else "eras " + _ids(scope.era_ids)
+    window = scope.resolved_window
+    if window is None:
+        return era
+    name = scope.date_window.replace("-", " ")
+    if window.reason == "no_break":
+        detail = f"no break of {RETURN_GAP_S // (24 * 60 * 60)}+ days, all dates"
+    elif window.reason == "untracked":
+        detail = "match history not tracked, all dates"
+    else:
+        detail = f"{window.date_from} to {window.date_to} UTC, {_baseline_label(scope)}"
+    return f"{era}, {name} ({detail})"
+
+
+_NO_COMPARISON = {
+    "top_bracket": "already in the top bracket",
+    "no_rank": "no current rank known",
+    "street_brawl": "Street Brawl has no ranks",
+}
+
+
+def _badge_label(scope: Scope) -> str:
+    """The rank range, plus who the baselines describe when that differs."""
+    badge = ("all ranks" if scope.is_full_badge_range
+             else f"badge {scope.badge_min}-{scope.badge_max}")
+    group = scope.resolved_comparison
+    if group is None:
+        return badge
+    if group.badges is None:
+        return f"{badge}, no comparison ({_NO_COMPARISON[group.reason]})"
+    return f"{badge}, vs badge {group.badges[0]}-{group.badges[1]} (one bracket above)"
+
+
+def _baseline_label(scope: Scope) -> str:
+    """Which eras the baselines cover: whole ones, so wider than the window."""
+    if scope.baseline_era_ids is None:
+        return "baselines cover all time"
+    if not scope.baseline_era_ids:
+        return "no selected era overlaps these dates"
+    return f"baselines cover eras {_ids(scope.baseline_era_ids)} in full"
+
+
+def _ids(era_ids: tuple[int, ...]) -> str:
+    return ",".join(map(str, era_ids))
+
+
 def _scope_label(scope: Scope, hero_id: int | None, total_games: int) -> str:
     """Presentation rule 4: a stat is always printed next to its scope."""
     mode = _MODE_LABEL.get(scope.game_mode, f"mode {scope.game_mode}")
-    era = "all eras" if scope.era_ids is None else "eras " + ",".join(map(str, scope.era_ids))
-    badge = "all ranks" if scope.is_full_badge_range else f"badge {scope.badge_min}-{scope.badge_max}"
+    when = _when_label(scope)
+    badge = _badge_label(scope)
     hero = f"hero {hero_id}, " if hero_id is not None else ""
-    return (f"Matchups - {hero}{mode}, {era}, {badge}, min {scope.min_games} games"
+    return (f"Matchups - {hero}{mode}, {when}, {badge}, min {scope.min_games} games"
             f" ({total_games} games shown)")
 
 
@@ -94,9 +146,9 @@ def _metric_scope_label(screen: str, scope: Scope) -> str:
     """Presentation rule 4: a stat is always printed next to its scope. Shared by
     the continuous-metric screens (Performance, Laning), which differ only in name."""
     mode = _MODE_LABEL.get(scope.game_mode, f"mode {scope.game_mode}")
-    era = "all eras" if scope.era_ids is None else "eras " + ",".join(map(str, scope.era_ids))
-    badge = "all ranks" if scope.is_full_badge_range else f"badge {scope.badge_min}-{scope.badge_max}"
-    return f"{screen} - {mode}, {era}, {badge}"
+    when = _when_label(scope)
+    badge = _badge_label(scope)
+    return f"{screen} - {mode}, {when}, {badge}"
 
 
 def _render_metric_blocks(rows: list[dict], scope: Scope, *, screen: str,
@@ -144,13 +196,13 @@ def _trends_scope_label(scope: Scope, result: dict) -> str:
     """Presentation rule 4: a stat is always printed next to its scope (here also
     the trend shape -- rolling window width or calendar granularity)."""
     mode = _MODE_LABEL.get(scope.game_mode, f"mode {scope.game_mode}")
-    era = "all eras" if scope.era_ids is None else "eras " + ",".join(map(str, scope.era_ids))
-    badge = "all ranks" if scope.is_full_badge_range else f"badge {scope.badge_min}-{scope.badge_max}"
+    when = _when_label(scope)
+    badge = _badge_label(scope)
     if result["mode"] == "calendar":
         shape = f"calendar/{result['granularity']}"
     else:
         shape = f"rolling/{result['window_games']}"
-    return f"Trends ({shape}) - {mode}, {era}, {badge}"
+    return f"Trends ({shape}) - {mode}, {when}, {badge}"
 
 
 def render_trends(result: dict, scope: Scope) -> str:
@@ -185,9 +237,9 @@ def render_deaths(result: dict, scope: Scope) -> str:
     it from the same service result (the API<->CLI regression). The by-hero block
     is raw counts with no verdict; the timing block mirrors the metric tables."""
     mode = _MODE_LABEL.get(scope.game_mode, f"mode {scope.game_mode}")
-    era = "all eras" if scope.era_ids is None else "eras " + ",".join(map(str, scope.era_ids))
-    badge = "all ranks" if scope.is_full_badge_range else f"badge {scope.badge_min}-{scope.badge_max}"
-    lines = [f"Deaths - {mode}, {era}, {badge} ({result['games']} games)"]
+    when = _when_label(scope)
+    badge = _badge_label(scope)
+    lines = [f"Deaths - {mode}, {when}, {badge} ({result['games']} games)"]
 
     by_hero = result["by_enemy_hero"]
     by_damage = result.get("by_damage_source", [])
@@ -282,6 +334,10 @@ def _add_scope_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--db", default=None, help="SQLite path (default data/tracker.db)")
     p.add_argument("--account", type=int, default=None, help="account id (default: self)")
     p.add_argument("--era", default=None, help="comma-separated era ids, or 'all'")
+    p.add_argument("--date-window", choices=get_args(DateWindow), default=None,
+                   help="only matches in this window (default: any time)")
+    p.add_argument("--compare-to", choices=get_args(CompareTo), default=None,
+                   help="who the baselines describe (default: the same rank range)")
     p.add_argument("--badge-min", type=int, default=FULL_BADGE_MIN)
     p.add_argument("--badge-max", type=int, default=FULL_BADGE_MAX)
     p.add_argument("--min-games", type=int, default=DEFAULT_MIN_GAMES)
@@ -289,12 +345,16 @@ def _add_scope_args(p: argparse.ArgumentParser) -> None:
                    help="'1' Normal (default), '4' Street Brawl")
 
 
-def _scope_from_args(args) -> Scope:
-    return make_scope(
+def _scope_from_args(conn, args) -> Scope:
+    """The scope the flags ask for, with its date window and comparison group
+    resolved up front so the header prints what the numbers use."""
+    scope = make_scope(
         account_id=args.account, era_ids=args.era,
         badge_min=args.badge_min, badge_max=args.badge_max,
         min_games=args.min_games, game_mode=args.game_mode,
+        date_window=args.date_window, compare_to=args.compare_to,
     )
+    return service.resolve_scope(conn, scope)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -339,29 +399,29 @@ def main(argv=None) -> None:
     conn = _open_db(args.db or str(db_path()))
     try:
         if args.command == "matchups":
-            scope = _scope_from_args(args)
+            scope = _scope_from_args(conn, args)
             rows = service.matchups(conn, scope, hero_id=args.hero)
             print(render_matchups(rows, scope, args.hero))
         elif args.command == "performance":
-            scope = _scope_from_args(args)
+            scope = _scope_from_args(conn, args)
             result = service.performance(conn, scope)
             print(render_performance(result["rows"], scope))
         elif args.command == "laning":
-            scope = _scope_from_args(args)
+            scope = _scope_from_args(conn, args)
             rows = service.laning(conn, scope)
             print(render_laning(rows, scope))
         elif args.command == "trends":
-            scope = _scope_from_args(args)
+            scope = _scope_from_args(conn, args)
             result = service.trends(conn, scope, mode=args.mode,
                                     granularity=args.granularity,
                                     window_games=args.window_games, hero_id=args.hero)
             print(render_trends(result, scope))
         elif args.command == "deaths":
-            scope = _scope_from_args(args)
+            scope = _scope_from_args(conn, args)
             result = service.death_patterns(conn, scope)
             print(render_deaths(result, scope))
         elif args.command == "skill-order":
-            scope = _scope_from_args(args)
+            scope = _scope_from_args(conn, args)
             result = service.hero_skill_order(conn, scope, args.hero)
             print(render_skill_order(result, scope))
     finally:

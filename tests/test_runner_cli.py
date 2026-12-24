@@ -308,20 +308,19 @@ def test_fresh_import_drains_all_prioritized_before_any_baseline_span(db):
 
 
 def test_run_once_still_refreshes_all_due_spans(db):
-    """run-once keeps the manual catch-up shape: the full maintenance (fast part
-    plus EVERY due baseline span) runs before discovery and drain."""
+    """run-once keeps the manual catch-up shape: EVERY due baseline span, but only
+    after discovery and drain, since they share an API quota."""
     now = ManualNow()
+    add_account(db, ME, display_name="me", is_self=True, now=now)
     _seed_two_eras(db)                     # 3 spans due: jan, jun, all-time
-    client = FakeClient()
-    client.add("hero-counter-stats", ok(fixture_text("counter_stats.json")))
-    client.add("item-stats", ok(fixture_text("item_stats_bucket_hero.json")))
-    client.add("/v1/assets/heroes", ok(fixture_text("assets_heroes_match.json")))
-    client.add("/v1/assets/items", ok(fixture_text("assets_items_match.json")))
-    client.add("/v1/assets/ranks", ok(fixture_text("assets_ranks.json")))
-    client.add("GetNewsForApp", ok(fixture_text("steam_news.json")))
+    client = full_client()
 
     run_once(db, client, now=now, sleep=FakeSleep(now))
 
+    first_baseline = next(i for i, u in enumerate(client.calls) if "/analytics/" in u)
+    last_user_facing = max(i for i, u in enumerate(client.calls)
+                           if "match-history" in u or "/metadata" in u)
+    assert last_user_facing < first_baseline
     assert len(client.calls_matching("hero-counter-stats")) == 2 * N_BRACKETS * 3
     assert db.execute(
         "SELECT COUNT(*) FROM baseline_refresh_state").fetchone()[0] == 3

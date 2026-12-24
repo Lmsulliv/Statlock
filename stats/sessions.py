@@ -15,6 +15,10 @@ from datetime import datetime
 # documented here and in docs/data-model.md so there's a single source of truth.
 SESSION_GAP_S = 3 * 60 * 60
 
+# A month without a match is a break from the game, not a pause between sittings.
+# It decides where the "Since I came back" date window starts (data-model.md).
+RETURN_GAP_S = 30 * 24 * 60 * 60
+
 
 def group_sessions(matches: list[dict], gap_s: int = SESSION_GAP_S) -> list[list[dict]]:
     """Split time-ordered matches into sessions.
@@ -32,6 +36,16 @@ def group_sessions(matches: list[dict], gap_s: int = SESSION_GAP_S) -> list[list
         sessions[-1].append(m)
         prev_time = t
     return sessions
+
+
+def current_run_start(matches: list[dict], gap_s: int = RETURN_GAP_S) -> str | None:
+    """start_time of the first match after the most recent break of `gap_s` or
+    more, or None when there is no such break (including no matches at all).
+
+    A run of activity is a session with a much longer gap, so this is the last
+    group group_sessions makes; `matches` has the same ordering requirement."""
+    runs = group_sessions(matches, gap_s=gap_s)
+    return runs[-1][0]["start_time"] if len(runs) > 1 else None
 
 
 def _bucketed(pairs: list[tuple[int, dict]], cap: int, key: str) -> list[dict]:

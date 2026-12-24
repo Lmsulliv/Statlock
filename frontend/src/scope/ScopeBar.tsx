@@ -1,12 +1,21 @@
-import { useAccounts, useEras, usePlayedHeroes, usePlayerProfile, useRanks } from '../api/queries'
+import {
+  useAccounts,
+  useEras,
+  usePlayedHeroes,
+  usePlayerProfile,
+  useRanks,
+  useScopeComparison,
+  useScopeWindow,
+} from '../api/queries'
 import type { Era, PlayedHero, Rank, TrackedAccount } from '../api/types'
 import { CoverageLine } from '../components/CoverageLine'
 import { SyncedLine } from '../components/SyncedLine'
 import { HeroIcon } from '../components/HeroIcon'
 import { RankRange } from '../components/RankRange'
 import { usePlayerPin } from '../player/PlayerContext'
-import { scopeLabel } from './scopeLabel'
-import { useScope } from './useScope'
+import { comparisonNote } from './comparison'
+import { baselineLabel, scopeLabel } from './scopeLabel'
+import { COMPARE_TO, DATE_WINDOWS, parseCompareTo, parseDateWindow, useScope } from './useScope'
 
 export function ScopeBar() {
   const { scope, update } = useScope()
@@ -15,6 +24,10 @@ export function ScopeBar() {
   const heroesQuery = usePlayedHeroes(scope)
   const ranksQuery = useRanks()
   const accountsQuery = useAccounts()
+  const dateWindow = useScopeWindow(scope).data
+  const baselineNote = scope.dateWindow === null ? null : baselineLabel(dateWindow)
+  const comparison = useScopeComparison(scope).data
+  const groupNote = scope.compareTo === null ? null : comparisonNote(comparison)
   // On a public profile the pinned account isn't in the viewer's account list, so
   // synthesize an entry from the (cached) profile name for the scope label.
   const profile = usePlayerProfile(pin?.accountId ?? NaN)
@@ -142,6 +155,23 @@ export function ScopeBar() {
         </div>
 
         <div className="scope-control">
+          <span className="scope-label">Dates</span>
+          <select
+            className="select-input"
+            aria-label="Dates"
+            value={scope.dateWindow ?? ''}
+            onChange={(e) => update({ dateWindow: parseDateWindow(e.target.value) })}
+          >
+            <option value="">Any time</option>
+            {Object.entries(DATE_WINDOWS).map(([preset, label]) => (
+              <option key={preset} value={preset}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="scope-control">
           <span className="scope-label">Rank range</span>
           <RankRange
             ranks={rankList}
@@ -149,6 +179,23 @@ export function ScopeBar() {
             badgeMax={scope.badgeMax}
             onChange={(badgeMin, badgeMax) => update({ badgeMin, badgeMax })}
           />
+        </div>
+
+        <div className="scope-control">
+          <span className="scope-label">Compare against</span>
+          <select
+            className="select-input"
+            aria-label="Compare against"
+            value={scope.compareTo ?? ''}
+            onChange={(e) => update({ compareTo: parseCompareTo(e.target.value) })}
+          >
+            <option value="">Same rank range</option>
+            {Object.entries(COMPARE_TO).map(([setting, label]) => (
+              <option key={setting} value={setting}>
+                {label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="scope-control">
@@ -195,9 +242,17 @@ export function ScopeBar() {
         </div>
       </div>
 
-      <div className="scope-active" title="The exact scope these numbers describe">
-        {scopeLabel(scope, eraList, heroList, rankList, accountList)}
+      <div
+        className="scope-active"
+        title={
+          'The exact scope these numbers describe' +
+          (scope.dateWindow === null ? '' : '. Dates are UTC days.')
+        }
+      >
+        {scopeLabel(scope, eraList, heroList, rankList, accountList, dateWindow, comparison)}
       </div>
+      {baselineNote && <div className="scope-note">{baselineNote}</div>}
+      {groupNote && <div className="scope-note">{groupNote}</div>}
       {/* How complete the account's data is, beside the scope it qualifies. */}
       <CoverageLine />
       {/* When the account was last checked, plus the owner's Refresh. */}

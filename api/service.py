@@ -13,7 +13,7 @@ import json
 import logging
 import math
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from stats import (
     VERDICT_CLEAR_STRENGTH,
@@ -22,6 +22,7 @@ from stats import (
     VERDICT_LEANING_STRENGTH,
     VERDICT_LEANING_WEAKNESS,
     VERDICT_NOT_ENOUGH_DATA,
+    VERDICT_REASON_NO_COMPARISON,
     VERDICT_REASON_THIN_BASELINE,
     baseline_is_thin,
     mean_interval,
@@ -32,9 +33,11 @@ from stats import (
     wilson_interval,
 )
 from stats.sessions import (
+    RETURN_GAP_S,
     SESSION_GAP_S,
     by_loss_streak,
     by_session_index,
+    current_run_start,
     group_sessions,
 )
 from stats.deaths import build_timeline
@@ -54,7 +57,16 @@ from tracker.modes import reports
 from api import cache
 from api import match_detail as detail
 from api import queries
-from api.scope import Scope
+from api.scope import (
+    FIXED_WINDOW_DAYS,
+    GAME_MODE_NORMAL,
+    SINCE_RETURN,
+    ResolvedComparison,
+    ResolvedWindow,
+    Scope,
+    bracket_above,
+    overlapped_era_ids,
+)
 
 log = logging.getLogger(__name__)
 
@@ -86,14 +98,142 @@ def _is_provisional(rows: list[dict]) -> bool:
 
 
 def _resolved(conn: sqlite3.Connection, scope: Scope) -> Scope | None:
-    """Scope with account_id filled from the is_self account. None if no account
-    can be resolved (empty DB) -- callers return an empty state."""
-    if scope.account_id is not None:
+    """Scope with account_id filled from the is_self account and its date window
+    and comparison group resolved. None if no account can be resolved (empty DB) -- callers return an
+    empty state."""
+    if scope.account_id is None:
+        account_id = queries.resolve_self_account_id(conn)
+        if account_id is None:
+            return None
+        scope = dataclasses.replace(scope, account_id=account_id)
+    return _with_comparison(conn, _with_window(conn, scope))
+
+
+def _with_window(conn: sqlite3.Connection, scope: Scope) -> Scope:
+    """Scope with its date_window preset turned into dates and baseline eras. A
+    no-op without a preset, or when already resolved (improvement hands its
+    resolved scope on to matchups and items)."""
+    if scope.date_window is None or scope.resolved_window is not None:
         return scope
-    account_id = queries.resolve_self_account_id(conn)
+    today = utcnow().astimezone(timezone.utc).date()
+    date_from, reason = _window_start(conn, scope, today)
+    # With nothing to filter on, the baselines stay exactly as with no window.
+    baseline_eras = (scope.era_ids if date_from is None else
+                     overlapped_era_ids(queries.list_eras(conn), date_from, scope.era_ids))
+    return dataclasses.replace(scope, resolved_window=ResolvedWindow(
+        date_from=date_from, date_to=today.isoformat(),
+        baseline_era_ids=baseline_eras, reason=reason))
+
+
+def _window_start(conn: sqlite3.Connection, scope: Scope,
+                  today: date) -> tuple[str | None, str | None]:
+    """(first UTC day, None), or (None, reason) when "since I came back" has no
+    break to start from."""
+    if scope.date_window != SINCE_RETURN:
+        days = FIXED_WINDOW_DAYS[scope.date_window]
+        return (today - timedelta(days=days)).isoformat(), None
+    # An untracked account's gaps are holes in our data, not breaks from the game.
+    if scope.account_id is None or not queries.is_tracked(conn, scope.account_id):
+        return None, "untracked"
+    start = current_run_start(queries.account_match_times(conn, scope.account_id))
+    if start is None:
+        return None, "no_break"
+    return _instant(start).astimezone(timezone.utc).date().isoformat(), None
+
+
+def _with_comparison(conn: sqlite3.Connection, scope: Scope) -> Scope:
+    """Scope with its comparison group turned into a bracket. Like _with_window, a
+    no-op at the default setting or when already resolved."""
+    if scope.compare_to is None or scope.resolved_comparison is not None:
+        return scope
+    return dataclasses.replace(scope, resolved_comparison=_bracket_above_me(conn, scope))
+
+
+def _bracket_above_me(conn: sqlite3.Connection, scope: Scope) -> ResolvedComparison:
+    if scope.game_mode != GAME_MODE_NORMAL:
+        return ResolvedComparison(None, "street_brawl")
+    rank = _current_rank(conn, scope.account_id)
+    # The same badge names a different rank in the old system, so an old-system
+    # rank can't place the account on today's ladder.
+    if rank is None or rank["rank_system"] != _current_rank_system(conn):
+        return ResolvedComparison(None, "no_rank")
+    badges = bracket_above(rank["badge"])
+    return ResolvedComparison(badges, None if badges else "top_bracket")
+
+
+def _current_rank(conn: sqlite3.Connection, account_id: int | None) -> dict | None:
     if account_id is None:
         return None
-    return dataclasses.replace(scope, account_id=account_id)
+    return rank_timeline(conn, account_id, now=utcnow)["current_rank"]
+
+
+def _current_rank_system(conn: sqlite3.Connection) -> str | None:
+    season = season_for(queries.list_ranked_seasons(conn), utcnow().isoformat())
+    return season["rank_system"] if season else None
+
+
+def scope_comparison(conn: sqlite3.Connection, scope: Scope) -> dict:
+    """Who the baselines describe when comparing with the bracket above, or why
+    there is no such bracket. Backs the printed scope, like scope_window.
+
+    The live baselines rest on matches recorded here, which can be much older than
+    the stored ones, so their size and newest match are part of the description."""
+    out = dict.fromkeys(("compare_to", "reason", "current_rank", "bracket", "local_games",
+                         "local_newest_match_at", "local_bracket_name"))
+    if scope.compare_to is None:
+        return out
+    scope = resolve_scope(conn, scope)
+    group = scope.resolved_comparison
+    rank = _current_rank(conn, scope.account_id)
+    out.update(compare_to=scope.compare_to, reason=group.reason, current_rank=rank)
+    if group.badges is None:
+        return out
+
+    badge_min, badge_max = group.badges
+    tiers = queries.list_ranks(conn)
+    bracket = resolve_badge(badge_min, rank["rank_system"], tiers)
+    local = queries.population_size(conn, scope)
+    out.update(
+        bracket={"tier": bracket["tier"], "name": bracket["name"],
+                 "badge_min": badge_min, "badge_max": badge_max},
+        local_games=local["games"], local_newest_match_at=local["newest_at"])
+    if local["newest_at"] is not None:
+        season = season_for(queries.list_ranked_seasons(conn), local["newest_at"])
+        if season and season["rank_system"] != rank["rank_system"]:
+            out["local_bracket_name"] = resolve_badge(
+                badge_min, season["rank_system"], tiers)["name"]
+    return out
+
+
+def resolve_scope(conn: sqlite3.Connection, scope: Scope) -> Scope:
+    """Scope with its date window and comparison group resolved, for callers that
+    print the scope. With no account at all the fixed date presets still have
+    dates to print."""
+    return _resolved(conn, scope) or _with_comparison(conn, _with_window(conn, scope))
+
+
+def scope_window(conn: sqlite3.Connection, scope: Scope) -> dict:
+    """What the scope's date window means right now: its dates and the whole eras
+    the population baselines cover. Backs the printed scope (presentation rule 4),
+    since several analytical endpoints return bare lists that can't carry it."""
+    scope = resolve_scope(conn, scope)
+    window = scope.resolved_window
+    covered = scope.baseline_era_ids
+    era_rows = queries.list_eras(conn)
+    ends = [e["started_at"] for e in era_rows[1:]] + [None]
+    return {
+        "date_window": scope.date_window,
+        "date_from": window.date_from if window else None,
+        "date_to": window.date_to if window else None,
+        "reason": window.reason if window else None,
+        "gap_days": RETURN_GAP_S // (24 * 60 * 60),
+        "baseline_all_time": covered is None,
+        "baseline_eras": [
+            {"era_id": e["era_id"], "label": e["label"],
+             "started_at": e["started_at"], "ended_at": end}
+            for e, end in zip(era_rows, ends) if e["era_id"] in (covered or ())
+        ],
+    }
 
 
 def _thin_reason(baseline_n: int) -> str | None:
@@ -101,8 +241,14 @@ def _thin_reason(baseline_n: int) -> str | None:
     return VERDICT_REASON_THIN_BASELINE if baseline_is_thin(baseline_n) else None
 
 
+def _empty_reason(scope: Scope) -> str | None:
+    """verdict_reason for a population-baselined row with no baseline games: named
+    only when the viewer chose the comparison group that turned out empty."""
+    return VERDICT_REASON_NO_COMPARISON if scope.compare_to else None
+
+
 def _stat_fields(wins: int, games: int, global_wins: int, global_matches: int,
-                 *, population: bool = False) -> dict:
+                 *, population: bool = False, empty_reason: str | None = None) -> dict:
     """The shared statistics block: winrate + Wilson interval + shrinkage +
     verdict. Used identically by matchup and item rows.
 
@@ -110,7 +256,8 @@ def _stat_fields(wins: int, games: int, global_wins: int, global_matches: int,
     so its size gates the verdict through the baseline sample floor and a thin one
     is reported as verdict_reason="thin_baseline". Self-baselined callers (tilt,
     recurring, hero records) leave it False: their baseline is the account's own
-    record, so the floor doesn't apply and verdict_reason is always None."""
+    record, so the floor doesn't apply and verdict_reason is always None.
+    empty_reason is the verdict_reason when there is no baseline (_empty_reason)."""
     low, high = wilson_interval(wins, games)
     winrate = wins / games if games else None
     fields = {
@@ -138,7 +285,7 @@ def _stat_fields(wins: int, games: int, global_wins: int, global_matches: int,
         fields.update({
             "global_rate": None, "adjusted_rate": None, "delta": None,
             "raw_delta": None, "verdict": VERDICT_NOT_ENOUGH_DATA,
-            "verdict_reason": None,
+            "verdict_reason": empty_reason,
         })
     return fields
 
@@ -201,7 +348,8 @@ def matchups(conn: sqlite3.Connection, scope: Scope,
             "kills_by_them_on_you": t.get("kills_by_them_on_you", 0),
             "kills_by_you_on_them": t.get("kills_by_you_on_them", 0),
         }
-        row.update(_stat_fields(b["wins"], b["games"], b["gw"], b["gm"], population=True))
+        row.update(_stat_fields(b["wins"], b["games"], b["gw"], b["gm"], population=True,
+                                empty_reason=_empty_reason(scope)))
         rows.append(row)
 
     # Default order is alphabetical by enemy hero; the UI re-sorts on click.
@@ -279,7 +427,8 @@ def death_patterns(conn: sqlite3.Connection, scope: Scope) -> dict:
     timeline = []
     for b in build_timeline(games, death_times, pop_by_minute, pop_games):
         fields = _metric_fields(b["per_game_counts"], b["baseline_mean"],
-                                b["baseline_games"], higher_is_better=False)
+                                b["baseline_games"], higher_is_better=False,
+                                empty_reason=_empty_reason(scope))
         timeline.append({"minute": b["minute"], "label": b["label"],
                          "deaths": b["deaths"], **fields})
 
@@ -325,7 +474,8 @@ def items(conn: sqlite3.Connection, scope: Scope, hero_id: int) -> list[dict]:
             "global_avg_purchase_s": _round(global_buy, _TIME_DP),
             "purchase_timing_delta_s": _round(timing_delta, _TIME_DP),
         }
-        row.update(_stat_fields(p["wins"], p["games"], gw, gm, population=True))
+        row.update(_stat_fields(p["wins"], p["games"], gw, gm, population=True,
+                                empty_reason=_empty_reason(scope)))
         rows.append(row)
 
     rows.sort(key=lambda r: (0 if _significant(r) else 1,
@@ -407,7 +557,8 @@ def _finite(x: float | None) -> float | None:
 
 
 def _metric_fields(values: list[float], baseline_mean: float | None,
-                   baseline_n: int, higher_is_better: bool) -> dict:
+                   baseline_n: int, higher_is_better: bool,
+                   empty_reason: str | None = None) -> dict:
     """Continuous-metric analogue of _stat_fields: personal mean + t-interval +
     a direction-aware verdict against a baseline mean. `values` is the per-match
     sample for one metric (NULLs already dropped). `games` is that sample size, so
@@ -415,7 +566,8 @@ def _metric_fields(values: list[float], baseline_mean: float | None,
     uses. With no baseline (None mean or empty population) the row is personal-only,
     marked not_enough_data, so the screen never compares against nothing. Every
     caller's baseline is a population sample, so a thin one (below the baseline
-    floor) withholds the verdict and is reported as verdict_reason="thin_baseline"."""
+    floor) withholds the verdict and is reported as verdict_reason="thin_baseline".
+    empty_reason is the verdict_reason when there is no baseline (_empty_reason)."""
     n = len(values)
     raw_mean = ci_low = ci_high = None
     if n:
@@ -443,7 +595,7 @@ def _metric_fields(values: list[float], baseline_mean: float | None,
     else:
         fields.update({"baseline_mean": None, "baseline_games": 0,
                        "delta": None, "verdict": VERDICT_NOT_ENOUGH_DATA,
-                       "verdict_reason": None})
+                       "verdict_reason": empty_reason})
     return fields
 
 
@@ -491,7 +643,8 @@ def _continuous_rows(conn: sqlite3.Connection, scope: Scope,
             k = mdef["key"]
             bmean = base.get(k) if base else None
             bn = base.get("n", 0) if base else 0
-            field = _metric_fields(vals[k], bmean, bn, mdef["higher_is_better"])
+            field = _metric_fields(vals[k], bmean, bn, mdef["higher_is_better"],
+                                   empty_reason=_empty_reason(scope))
             metrics.append({"key": k, "label": mdef["label"],
                             "higher_is_better": mdef["higher_is_better"], **field})
         return {
@@ -644,6 +797,7 @@ def trends(conn: sqlite3.Connection, scope: Scope, *, mode: str = "rolling",
         "key": "win_rate", "label": "Win rate", "higher_is_better": True,
         "tracked": True,
         "baseline": _round(overall_rate),
+        "baseline_games": len(series),   # my own games: a self-baseline
         "points": [_winrate_point(b["label"], b["items"]) for b in buckets],
     }]
     for mdef in queries.PERF_METRICS:
@@ -654,6 +808,7 @@ def trends(conn: sqlite3.Connection, scope: Scope, *, mode: str = "rolling",
             "higher_is_better": mdef["higher_is_better"],
             "tracked": reports(scope.game_mode, k),
             "baseline": _round(bmean, _METRIC_DP) if bmean is not None else None,
+            "baseline_games": base_overall.get("n", 0) if bmean is not None else 0,
             "points": [_metric_point(b["label"], b["items"], k) for b in buckets],
         })
 
@@ -742,7 +897,12 @@ def win_conditions(conn: sqlite3.Connection, scope: Scope,
     the signal; surfaced conditions sort by gap, biggest lever first.
 
     Honors hero_id by narrowing the rows to that hero's games, so a selected
-    hero re-splits on just its matches against just its field baseline."""
+    hero re-splits on just its matches against just its field baseline.
+
+    Ignores the comparison group: the field is only a dividing line here, and
+    moving it would change the win rates on both sides, which are personal numbers
+    (presentation-spec "Comparison group")."""
+    scope = dataclasses.replace(scope, compare_to=None, resolved_comparison=None)
     rows = queries.personal_laning_outcomes(conn, scope)
     if hero_id is not None:
         rows = [r for r in rows if r["hero_id"] == hero_id]

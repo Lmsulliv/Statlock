@@ -6,7 +6,29 @@ came from. Per CLAUDE.md, this document trumps assumptions in the other
 spec docs.
 
 Base URL: `https://api.deadlock-api.com`. All calls below succeeded
-unauthenticated at 1 request / 5 s; no 429 or `Retry-After` was ever seen.
+unauthenticated at 1 request / 5 s; no 429 was seen at the time (they are now:
+see "Rate-limit quotas").
+
+## Rate-limit quotas (observed 2026-12-23)
+
+From 429 bodies archived in `raw_api_responses`. Shape:
+
+```json
+{"status":429,"error":{"type":"IP","quota":{"limit":65000,"period":3600},
+ "requests":66071,"remaining":0,"next_request_in":1539}}
+```
+
+| Seen on | Quota (per IP) |
+| --- | --- |
+| `/v1/analytics/*` and `/v1/players/{id}/match-history` | 65,000 per 3600 s, one **shared** counter |
+| `/v1/matches/{id}/metadata` | 3 per 3600 s (probably only the Steam fallback) |
+
+- `next_request_in` counts down to a fixed window reset; rejected calls don't move it.
+- Metadata calls succeeded while the 65,000 quota was exhausted, and didn't move its counter.
+- **Inferred, not documented:** successful analytics calls cost far more than one
+  unit. The window opened as our baseline refresh began, and under 200 of our calls
+  took the counter to 65,971. Each rejected call added exactly 1, so nothing else on
+  the IP was adding to it at that point.
 
 ## Authentication header (choice, not yet verified — 2026-07-06)
 
@@ -789,8 +811,8 @@ Use Steam News as the primary source, big-days as a sanity cross-check.
 - Which team number is Amber vs. Sapphire (`data-model.md` says 0 = Amber);
   nothing in the responses names the teams.
 - Whether 322 history entries is truly the complete history or capped.
-- Published rate limits: nothing was throttled at 1 req/5 s; no limit
-  headers were observed on responses.
+- The cost of each endpoint against the 65,000-unit quota (see "Rate-limit
+  quotas"), and whether an API key raises it.
 
 ---
 
@@ -1059,6 +1081,9 @@ is a genuine 0.
 - The `stats[]` **gold breakdown** (`gold_*`, already recorded under "`stats[]`
   gold breakdown fields"), plus `neutral_damage` / `neutral_kills`, are all 0.
   `power_up_buffs[]` is empty. None of these are ingested.
+- **`average_badge_team0/1`.** 0 on every stored Brawl match, before and after
+  the Jul 30 2026 ranked launch (1,208/1,208 player rows, checked 2026-12-23 in
+  the local store, no live call). A Brawl match can't be placed in a rank bracket.
 
 **Consequence (ingestion-spec "Parsing notes"):** a stat the match's mode does
 not report is stored **NULL**, never the API's 0. That covers

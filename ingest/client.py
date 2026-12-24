@@ -6,6 +6,7 @@ Errors split into two shapes the drain loop cares about:
   response exists at all. The two are handled differently per the spec's
   failure-kind rules, so the type distinction matters.
 """
+import json
 import logging
 import socket
 import urllib.error
@@ -55,6 +56,19 @@ class Client:
             return e.code, dict(e.headers), e.read().decode("utf-8", errors="replace")
         except (urllib.error.URLError, socket.timeout, TimeoutError) as e:
             raise NetworkError(str(e)) from e
+
+
+def rate_limit_wait_s(headers: dict, body: str, *, default: float) -> float:
+    """How long a 429 asks us to wait: the Retry-After header if present, else the
+    body's error.next_request_in (deadlock-api's own countdown), else default."""
+    try:
+        return float(headers["Retry-After"])
+    except (KeyError, ValueError):
+        pass
+    try:
+        return float(json.loads(body)["error"]["next_request_in"])
+    except (KeyError, TypeError, ValueError):   # JSONDecodeError is a ValueError
+        return default
 
 
 def archive_response(conn, url: str, status: int, body: str, fetched_at: str) -> None:

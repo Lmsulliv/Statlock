@@ -14,7 +14,6 @@ from ingest.maintenance import (
     refresh_baselines,
     retry_failed_baselines,
     run_fast_maintenance,
-    run_maintenance,
 )
 from ingest.util import utcnow
 from tracker.paths import worker_heartbeat_path
@@ -69,19 +68,23 @@ def maintenance_due(conn, *, now=utcnow) -> bool:
 
 
 def run_once(conn, client, *, now=utcnow, sleep=None) -> dict:
-    """Maintenance (if due) -> discovery -> drain until nothing is eligible.
-    The simplest shape: run it when you play, it catches up and exits."""
+    """Fast maintenance (if due) -> discovery -> drain until nothing is eligible
+    -> baselines. The simplest shape: run it when you play, it catches up and exits.
+
+    Baselines go last because they can exhaust the hourly API quota they share with
+    match-history; run first, they left discovery nothing but 429s."""
     if maintenance_due(conn, now=now):
         log.info("run-once: maintenance is due")
-        run_maintenance(conn, client, now=now)
+        run_fast_maintenance(conn, client, now=now)
 
     # Discovery also writes each account's rank rows (ingest/ranks.py) from the
     # same match-history response -- no separate rank request.
     discovered = sum(discover_all(conn, client, now=now).values())
     worker = DrainWorker(conn, client, now=now, sleep=sleep)
     steps = worker.drain()
-    # Not tied to the nightly schedule: failed baseline calls carry their own
-    # backoff. Last, so user-facing fetches go first.
+    # Every run, not just when maintenance is due: spans and failed calls track
+    # their own due times, so a rebuild cut short by a 429 resumes on the next run.
+    refresh_baselines(conn, client, now=now)
     retry_failed_baselines(conn, client, now=now)
     log.info("run-once: discovered %d, drained %d", discovered, steps)
     return {"discovered": discovered, "drained": steps}

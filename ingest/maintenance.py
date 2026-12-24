@@ -19,7 +19,7 @@ from datetime import timedelta
 
 from api import auth
 from api.config import steam_api_key
-from ingest.client import BASE_URL, archive_response
+from ingest.client import BASE_URL, archive_response, rate_limit_wait_s
 from ingest.eras import detect_era_candidates
 from ingest.personas import build_steam_client, refresh_personas
 from ingest.util import iso_to_unix, utcnow
@@ -64,6 +64,14 @@ ITEM_ENDPOINT = "item-stats"
 # API times out on these heavy queries, and stale baselines aren't urgent.
 BASELINE_RETRY_BASE_S = 3600
 BASELINE_RETRY_CAP_S = DAY_S
+# Pause after a 429 that doesn't say how long to wait: the API's quota window.
+BASELINE_RATE_LIMIT_PAUSE_S = 3600
+
+
+class BaselineRateLimited(Exception):
+    """A baseline call got a 429. Not that call's failure but a stop signal for the
+    whole pass: the quota is shared with match-history, so pushing on would block
+    discovery of new matches."""
 
 
 def revive_unavailable(conn, *, now=utcnow) -> int:
@@ -236,7 +244,10 @@ def refresh_baselines(conn, client, *, now=utcnow, max_spans: int | None = None)
     means all due spans (the run-once / nightly shape). Chunked runs are
     resumable by construction: baseline_refresh_state records each era as it
     lands, so the next call picks up the next still-due span. Returns the number
-    of spans refreshed (0 = nothing was due)."""
+    of spans refreshed (0 = nothing was due, or a 429 has baselines paused). A 429
+    mid-span leaves that era due, so it restarts once the pause is over."""
+    if _baselines_paused(conn, now=now):
+        return 0
     fetched_at = now().isoformat()
     now_unix = iso_to_unix(fetched_at)
 
@@ -266,12 +277,15 @@ def refresh_baselines(conn, client, *, now=utcnow, max_spans: int | None = None)
         snapshot_id = cursor.lastrowid
         conn.commit()   # never hold the write lock into client.get()
 
-    for span in due:
+    for done, span in enumerate(due):
         # Failed calls keep their old rows and are retried individually, so the era
         # still counts as refreshed (see retry_failed_baselines).
         calls = _span_calls(span)
-        succeeded = sum(_fetch_baseline(conn, client, snapshot_id, call, now=now)
-                        for call in calls)
+        try:
+            succeeded = sum(_fetch_baseline(conn, client, snapshot_id, call, now=now)
+                            for call in calls)
+        except BaselineRateLimited:
+            return done
         conn.execute(
             "INSERT INTO baseline_refresh_state(era_id, last_refreshed_at) VALUES (?, ?)"
             " ON CONFLICT(era_id) DO UPDATE SET last_refreshed_at = excluded.last_refreshed_at",
@@ -340,10 +354,14 @@ def _span_calls(span: EraSpan) -> list[BaselineCall]:
 def _fetch_baseline(conn, client, snapshot_id: int, call: BaselineCall, *, now) -> bool:
     """Make one baseline call and, only if it succeeds, swap its bracket's rows.
     A failed call leaves the previous rows readable and schedules a retry.
-    Returns whether it succeeded."""
-    status, _headers, body = client.get(call.url)
+    Returns whether it succeeded; raises BaselineRateLimited on a 429."""
+    status, headers, body = client.get(call.url)
     fetched_at = now().isoformat()
     archive_response(conn, call.url, status, body, fetched_at)
+    if status == 429:
+        _pause_baselines(conn, rate_limit_wait_s(headers, body,
+                                                 default=BASELINE_RATE_LIMIT_PAUSE_S), now=now)
+        raise BaselineRateLimited
     if status == 200:
         rows = _parse_baseline_rows(body, call.url)
     else:
@@ -406,6 +424,25 @@ def _replace_rows(conn, snapshot_id: int, call: BaselineCall, rows: list,
         )
 
 
+def _pause_baselines(conn, wait_s: float, *, now) -> None:
+    """Stop all baseline calls for wait_s. Stored in the database so a restart
+    can't resume hammering an exhausted quota."""
+    until = (now() + timedelta(seconds=wait_s)).isoformat()
+    conn.execute(
+        "INSERT INTO worker_meta(key, value) VALUES('baselines_paused_until', ?)"
+        " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (until,),
+    )
+    conn.commit()
+    log.warning("baselines: HTTP 429, pausing baseline calls until %s", until)
+
+
+def _baselines_paused(conn, *, now) -> bool:
+    row = conn.execute(
+        "SELECT value FROM worker_meta WHERE key = 'baselines_paused_until'").fetchone()
+    return row is not None and now().isoformat() < row["value"]
+
+
 def _record_failure(conn, call: BaselineCall, *, now) -> None:
     """Schedule a retry with exponential backoff: each consecutive failure doubles
     the wait, up to a cap, so a query the server can't finish isn't hammered."""
@@ -427,7 +464,9 @@ def _record_failure(conn, call: BaselineCall, *, now) -> None:
 def retry_failed_baselines(conn, client, *, now=utcnow, max_calls: int | None = None) -> int:
     """Re-fetch the individual baseline calls that failed and whose backoff has
     elapsed, at most max_calls of them. Returns the number of calls made (0 =
-    nothing was due)."""
+    nothing was due, or a 429 has baselines paused)."""
+    if _baselines_paused(conn, now=now):
+        return 0
     snapshot_id = _latest_snapshot_id(conn)
     if snapshot_id is None:
         return 0
@@ -445,11 +484,16 @@ def retry_failed_baselines(conn, client, *, now=utcnow, max_calls: int | None = 
         (now().isoformat(), -1 if max_calls is None else max_calls),   # -1 = no limit
     ).fetchall()
     spans = {span.era_id: span for span in _era_spans(conn, int(now().timestamp()))}
-    recovered = 0
+    recovered = attempted = 0
     for row in due:
         call = BaselineCall(spans[row["era_id"]], row["endpoint"],
                             row["badge_min"], row["same_lane"])
-        if _fetch_baseline(conn, client, snapshot_id, call, now=now):
+        try:
+            succeeded = _fetch_baseline(conn, client, snapshot_id, call, now=now)
+        except BaselineRateLimited:
+            break
+        attempted += 1
+        if succeeded:
             recovered += 1
             # The API's baseline cache watches this stamp (queries.baseline_version).
             # last_refreshed_at must not move: it drives the whole era's cadence.
@@ -459,9 +503,9 @@ def retry_failed_baselines(conn, client, *, now=utcnow, max_calls: int | None = 
                 (now().isoformat(),),
             )
             conn.commit()
-    if due:
-        log.info("baselines: retried %d failed call(s), %d recovered", len(due), recovered)
-    return len(due)
+    if attempted:
+        log.info("baselines: retried %d failed call(s), %d recovered", attempted, recovered)
+    return attempted
 
 
 def refresh_assets(conn, client, *, now=utcnow) -> None:
@@ -607,13 +651,4 @@ def run_fast_maintenance(conn, client, *, now=utcnow) -> dict:
         counts.get("deferred", 0), counts.get("unavailable", 0), queue_depth,
         revived, revived_gave_up, candidates, personas, expired_sessions,
     )
-    return summary
-
-
-def run_maintenance(conn, client, *, now=utcnow) -> dict:
-    """The full nightly job: the fast part plus EVERY due baseline span. This is
-    the manual catch-up shape run_once uses; the daemon calls the two halves
-    separately."""
-    summary = run_fast_maintenance(conn, client, now=now)
-    refresh_baselines(conn, client, now=now)
     return summary

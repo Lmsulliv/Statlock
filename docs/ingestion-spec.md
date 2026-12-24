@@ -99,7 +99,8 @@ forever:
            else: status='failed', next_retry_at = backoff(attempts)
     429 ->                               # our fault: global, not per-match
            leave the row untouched entirely
-           sleep for Retry-After header if present, else 5 minutes
+           sleep for the Retry-After header, else the body's
+           error.next_request_in, else 5 minutes
     5xx or timeout ->                    # the world's fault
            do NOT increment attempts
            status='failed', next_retry_at = now() + 5 minutes
@@ -226,19 +227,26 @@ Per-span rules (unchanged in substance):
 - All spans evolve a single snapshot in place, replacing only the due eras'
   rows, so the latest snapshot stays complete for the read layer.
 - Rows are swapped **per call, and only on success**: the old bracket is deleted
-  in the same transaction that inserts its replacement. A failed call (non-200,
-  or a 200 whose body isn't a JSON list) leaves the previous rows readable. A
+  in the same transaction that inserts its replacement. A failed call (non-200
+  other than 429, or a 200 whose body isn't a JSON list) leaves the previous rows readable. A
   valid empty list is an answer ("no data"), not a failure.
 - A failed call is recorded in `baseline_fetch_failures` (v25) and retried **on
   its own**, not with its whole era: 1 h after the first failure, doubling to a
   24 h cap. The era still counts as refreshed. The daemon retries up to 12 due
   calls per idle pass when no span is due; `run-once` retries all due calls after
   draining, whether or not nightly maintenance was due.
+- A **429** is not that call's failure: it stops all baseline calls until the time
+  the server gives (`worker_meta.baselines_paused_until`, so it survives restarts).
+  The era stays due. Baselines share an hourly quota with match-history
+  (api-findings, "Rate-limit quotas"), so pushing on would block discovery.
 - A network error (no HTTP response) still aborts the span, which stays due and
   is refetched from the start.
 
-The manual `run-once` shape still performs the full catch-up: the fast nightly
-part, then **all** due spans, then discovery and drain.
+The manual `run-once` shape runs the fast nightly part (if due), then discovery and
+drain, and **only then** all due spans and failed-call retries. Baselines ran first
+until 2026-12-23, when a full rebuild used up the shared quota and discovery got
+nothing but a 429. They are checked on every run, so a rebuild cut short by a 429
+resumes on the next one.
 
 That nightly re-queue line is the entire automation story for your old match reports: every time Valve lets you unlock another batch, the tracker absorbs them within a day with zero manual steps.
 

@@ -8,9 +8,11 @@ are pinned here.
 from datetime import datetime, timedelta, timezone
 
 from stats.sessions import (
+    RETURN_GAP_S,
     SESSION_GAP_S,
     by_loss_streak,
     by_session_index,
+    current_run_start,
     group_sessions,
 )
 
@@ -120,3 +122,30 @@ def test_by_loss_streak_resets_each_session():
 
 def test_by_loss_streak_empty():
     assert by_loss_streak([]) == []
+
+
+# ── current_run_start (the "Since I came back" window) ───────────────────────
+
+DAY_MIN = 24 * 60
+
+
+def test_return_gap_is_thirty_days():
+    assert RETURN_GAP_S == 30 * 24 * 60 * 60
+
+
+def test_current_run_starts_after_the_most_recent_break():
+    matches = [at(0), at(60 * DAY_MIN), at(120 * DAY_MIN), at(121 * DAY_MIN)]
+    assert current_run_start(matches) == matches[2]["start_time"]
+
+
+def test_current_run_break_boundary_is_inclusive():
+    exactly = [at(0), at(30 * DAY_MIN)]
+    assert current_run_start(exactly) == exactly[1]["start_time"]
+    one_second_less = [at(0), at(30 * DAY_MIN - 1 / 60)]
+    assert current_run_start(one_second_less) is None
+
+
+def test_current_run_is_none_without_a_break():
+    assert current_run_start([]) is None
+    assert current_run_start([at(0)]) is None
+    assert current_run_start([at(0), at(10 * DAY_MIN), at(35 * DAY_MIN)]) is None

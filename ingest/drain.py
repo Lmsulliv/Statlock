@@ -27,7 +27,7 @@ import logging
 import random
 import sqlite3
 
-from ingest.client import BASE_URL, NetworkError, archive_response
+from ingest.client import BASE_URL, NetworkError, archive_response, rate_limit_wait_s
 from ingest.maintenance import GAVE_UP_ERROR, refresh_assets
 from ingest.parse import era_id_for, insert_match, parse_metadata
 from ingest.util import iso_to_unix, unix_to_iso, utcnow
@@ -195,7 +195,7 @@ class DrainWorker:
         if status == 200:
             return self._handle_success(row, url, body, fetched_at)
         if status == 429:
-            return self._handle_rate_limited(match_id, headers)
+            return self._handle_rate_limited(match_id, headers, body)
         if status >= 500:
             log.warning("match %s: HTTP %s -> transient", match_id, status)
             return self._handle_transient(match_id, fetched_at)
@@ -360,14 +360,10 @@ class DrainWorker:
         log.info("match %s -> deferred (not parsed yet, retry at %s)", match_id, next_retry)
         return "deferred"
 
-    def _handle_rate_limited(self, match_id: int, headers: dict) -> str:
+    def _handle_rate_limited(self, match_id: int, headers: dict, body: str) -> str:
         # 429 is our fault, global, not this match's: leave the row entirely
         # untouched (status, attempts, next_retry_at) and just slow down.
-        retry_after = headers.get("Retry-After")
-        try:
-            sleep_s = float(retry_after) if retry_after else DEFAULT_RATE_LIMIT_SLEEP_S
-        except ValueError:
-            sleep_s = DEFAULT_RATE_LIMIT_SLEEP_S
+        sleep_s = rate_limit_wait_s(headers, body, default=DEFAULT_RATE_LIMIT_SLEEP_S)
         log.warning("match %s: HTTP 429, sleeping %.0fs (row untouched)", match_id, sleep_s)
         self._sleep(sleep_s)
         return "rate_limited"

@@ -3,12 +3,14 @@ import { DemoProfileLink } from '../../components/DemoProfileLink'
 import { EmptyState } from '../../components/EmptyState'
 import { MetricScopeBlock } from '../../components/MetricScopeBlock'
 import { QueryBoundary } from '../../components/QueryBoundary'
+import { useBaselineGroup } from '../../scope/comparison'
 import type { Scope } from '../../scope/useScope'
 
 // The old Performance screen's body: continuous per-game metrics per hero and
 // overall, vs the live population baseline.
 export function OverallSection({ scope }: { scope: Scope }) {
   const performance = usePerformance(scope)
+  const { name } = useBaselineGroup(scope)
   return (
     <>
       <p className="screen-sub">
@@ -33,7 +35,11 @@ export function OverallSection({ scope }: { scope: Scope }) {
             <PerformanceEmpty />
           ) : (
             shown.map((row) => (
-              <MetricScopeBlock key={`${row.scope}-${row.hero_id ?? 'all'}`} row={row} />
+              <MetricScopeBlock
+                key={`${row.scope}-${row.hero_id ?? 'all'}`}
+                row={row}
+                baselineName={name}
+              />
             ))
           )
         }}

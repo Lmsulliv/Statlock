@@ -19,7 +19,6 @@ from ingest.maintenance import (
     revive_gave_up,
     revive_unavailable,
     run_fast_maintenance,
-    run_maintenance,
 )
 
 from tests.fakes import FakeClient, ManualNow, fixture_text, load_fixture, ok
@@ -490,7 +489,9 @@ def test_run_maintenance_does_all_jobs_and_stamps_meta(db):
     queue_unavailable(db, 42, "2026-06-09T00:00:00+00:00")
     now = ManualNow(NOW)
 
-    summary = run_maintenance(db, full_client(), now=now)
+    client = full_client()
+    summary = run_fast_maintenance(db, client, now=now)
+    refresh_baselines(db, client, now=now)
 
     assert summary["revived"] == 1
     assert db.execute("SELECT COUNT(*) FROM heroes").fetchone()[0] > 0

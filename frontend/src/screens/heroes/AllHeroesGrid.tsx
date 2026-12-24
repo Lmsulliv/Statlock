@@ -2,6 +2,7 @@ import { useMatchups, useSyncStatus } from '../../api/queries'
 import { AnalysisUnlockProgress } from '../../components/AnalysisUnlockProgress'
 import { EmptyState } from '../../components/EmptyState'
 import { QueryBoundary } from '../../components/QueryBoundary'
+import { useBaselineGroup } from '../../scope/comparison'
 import type { Scope } from '../../scope/useScope'
 import { MatchupTable } from './MatchupTable'
 
@@ -10,18 +11,19 @@ import { MatchupTable } from './MatchupTable'
 // deep link (redirected here) behaves exactly as it used to.
 export function AllHeroesGrid({ scope }: { scope: Scope }) {
   const matchups = useMatchups(scope)
+  const { name } = useBaselineGroup(scope)
   return (
     <div>
       <h2 className="card-title">Matchups across all heroes</h2>
       <p className="screen-sub">
         One row per enemy hero, sorted A→Z by default; click any header to
         re-sort. Win rate always shows as a 95% confidence interval (a bar with
-        whiskers), and the gold dashed line marks the global baseline when
+        whiskers), and the gold dashed line marks the baseline when
         available. Color marks a confirmed verdict, lighting up only when the
         interval clears the baseline.
       </p>
       <QueryBoundary query={matchups}>
-        {(rows) => (rows.length === 0 ? <MatchupsEmpty /> : <MatchupTable rows={rows} />)}
+        {(rows) => (rows.length === 0 ? <MatchupsEmpty /> : <MatchupTable rows={rows} baselineName={name} />)}
       </QueryBoundary>
     </div>
   )

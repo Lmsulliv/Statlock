@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { MetricField, PerformanceRow } from '../api/types'
+import { renderWithProviders } from '../test/renderWithProviders'
 import { MetricScopeBlock } from './MetricScopeBlock'
 
 const metric = (key: string, label: string, games: number): MetricField => ({
@@ -76,7 +77,9 @@ describe('MetricScopeBlock', () => {
       baseline_games: 12,
       verdict_reason: 'thin_baseline',
     }
-    render(<MetricScopeBlock row={row([thin], 200)} />)
+    renderWithProviders(<MetricScopeBlock row={row([thin], 200)} />, {
+      route: '/performance?badge_min=50&badge_max=59',
+    })
 
     const badge = screen.getByText('Thin baseline')
     expect(screen.queryByText('Need more games')).toBeNull()

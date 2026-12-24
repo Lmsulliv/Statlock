@@ -3,8 +3,9 @@ import { useImprovement } from '../../api/queries'
 import { HeroIcon } from '../../components/HeroIcon'
 import { VerdictBadge } from '../../components/VerdictBadge'
 import { useHref } from '../../player/PlayerContext'
+import { useBaselineGroup } from '../../scope/comparison'
 import { useScope } from '../../scope/useScope'
-import { iconUrl, lead } from '../Improvement'
+import { iconUrl, lead, versus } from '../Improvement'
 
 const pct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)}%`)
 
@@ -19,6 +20,7 @@ export function FocusAreas() {
   const { search } = useLocation()
   const href = useHref()
   const improvement = useImprovement(scope)
+  const { name } = useBaselineGroup(scope)
   if (!improvement.data) return null
   const entries = [
     ...improvement.data.confirmed_weaknesses,
@@ -46,7 +48,7 @@ export function FocusAreas() {
               <strong>{lead(e)}</strong>
             </span>
             <span className="focus-card-body">
-              You win {pct(e.winrate)} vs a global {pct(e.global_rate)} over{' '}
+              You win {pct(e.winrate)} {versus(e, name)} over{' '}
               {e.games} games [CI {pct(e.ci_low)}–{pct(e.ci_high)}].
             </span>
             <VerdictBadge verdict={e.verdict} games={e.games} />

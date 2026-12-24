@@ -35,6 +35,8 @@ BASELINE_FLOOR = 30
 
 # Why a row has no verdict, when the reason isn't the player's own sample.
 VERDICT_REASON_THIN_BASELINE = "thin_baseline"
+# The chosen comparison group (the bracket above) has no games for the row.
+VERDICT_REASON_NO_COMPARISON = "no_comparison"
 
 Z_CLEAR = 1.96    # 95% band -> a "clear" call
 # 70% band -> a "leaning" call. Looser than the old 80% band (1.2816): a wider

@@ -6,6 +6,24 @@
 export const gameModeLabel = (mode: string) =>
   mode === '1' ? 'Normal' : mode === '4' ? 'Street Brawl' : mode
 
+// A date as the UTC day it falls on. The server's date windows are UTC days, so
+// the viewer's timezone must not shift them to the day before.
+const utcDay = (iso: string, withYear: boolean) =>
+  new Date(iso).toLocaleDateString('en-US', {
+    month: 'short', day: 'numeric', timeZone: 'UTC',
+    ...(withYear ? { year: 'numeric' } : {}),
+  })
+
+// "Jul 10, 2026"
+export const fmtDay = (iso: string) => utcDay(iso, true)
+
+// "Nov 23 to Dec 23, 2026", with both years when they differ; a null end is now.
+export const fmtDayRange = (from: string, to: string | null) => {
+  if (to === null) return `${utcDay(from, true)} to now`
+  const sameYear = from.slice(0, 4) === to.slice(0, 4)
+  return `${utcDay(from, !sameYear)} to ${utcDay(to, true)}`
+}
+
 // In-match clock as m:ss — used for item buy times and the kill/death feed.
 export const fmtClock = (seconds: number | null) => {
   if (seconds === null || !Number.isFinite(seconds)) return '—'

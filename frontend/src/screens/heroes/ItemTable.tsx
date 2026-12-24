@@ -42,7 +42,7 @@ const COLUMNS: Column[] = [
       key: 'delta',
       label: 'Adj. Δ',
       title:
-        'Shrinkage-adjusted rate minus global; thin samples are pulled toward the baseline first. Shown at the end of the bar.',
+        'Shrinkage-adjusted rate minus the baseline; thin samples are pulled toward the baseline first. Shown at the end of the bar.',
     },
   },
   {
@@ -54,7 +54,7 @@ const COLUMNS: Column[] = [
     key: 'timing',
     label: 'Purchase timing',
     title:
-      'Your average purchase time minus the global average, capturing when you buy this item independent of its win rate.',
+      'Your average purchase time minus the baseline average, capturing when you buy this item independent of its win rate.',
   },
   {
     key: 'verdict',
@@ -65,10 +65,10 @@ const COLUMNS: Column[] = [
 ]
 
 // The plain global delta no longer has a column, so the bar's tooltip states it.
-const rawDeltaTip = (raw: number | null) =>
+const rawDeltaTip = (raw: number | null, baselineName: string) =>
   raw === null
-    ? 'No global baseline at this scope, so there is no plain difference to state.'
-    : `Global Δ ${raw > 0 ? '+' : ''}${Math.round(raw * 100)} pts (your rate minus the baseline, unadjusted).`
+    ? 'No baseline at this scope, so there is no plain difference to state.'
+    : `${baselineName} Δ ${raw > 0 ? '+' : ''}${Math.round(raw * 100)} pts (your rate minus the baseline, unadjusted).`
 
 function sortValue(r: ItemRow, key: SortKey): number | string | null {
   switch (key) {
@@ -94,7 +94,13 @@ function sortValue(r: ItemRow, key: SortKey): number | string | null {
 // The sortable per-hero item table, extracted from the old Items screen so the
 // hero detail view renders it as one section. Sort state lives inside, like
 // MatchupTable.
-export function ItemTable({ rows }: { rows: ItemRow[] }) {
+export function ItemTable({
+  rows,
+  baselineName = 'Global',
+}: {
+  rows: ItemRow[]
+  baselineName?: string // the comparison group, when it isn't the default
+}) {
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({
     key: 'name',
     dir: 'asc',
@@ -157,7 +163,7 @@ export function ItemTable({ rows }: { rows: ItemRow[] }) {
                 }
                 onClick={() => onHeader(c.key)}
               >
-                {c.label}
+                {c.key === 'global' ? `${baselineName} baseline` : c.label}
                 <span className="sort-caret">{active ? caret : ''}</span>
                 {/* Second sort key in the same cell, for the value drawn on the
                     bar. stopPropagation so it doesn't also trigger the th's own
@@ -201,7 +207,7 @@ export function ItemTable({ rows }: { rows: ItemRow[] }) {
                 globalRate={r.global_rate}
                 verdict={r.verdict}
                 deltaLabel={<DeltaCell value={r.delta} games={r.games} />}
-                extraTip={rawDeltaTip(r.raw_delta)}
+                extraTip={rawDeltaTip(r.raw_delta, baselineName)}
               />
             </td>
             <td>

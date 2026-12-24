@@ -10,6 +10,7 @@ import { HeroIcon } from '../components/HeroIcon'
 import { ModeNotice } from '../components/ModeNotice'
 import { QueryBoundary } from '../components/QueryBoundary'
 import { VerdictBadge } from '../components/VerdictBadge'
+import { useBaselineGroup, type BaselineGroup } from '../scope/comparison'
 import { GAME_MODE_NORMAL, useScope, type Scope } from '../scope/useScope'
 
 const pct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)}%`)
@@ -22,6 +23,10 @@ const signedPct = (x: number) => `${x >= 0 ? '+' : ''}${Math.round(x * 100)}%`
 // Exported for the Overview's Focus areas strip, which renders the same entries.
 export const lead = (e: ImprovementEntry) =>
   e.kind === 'matchup' ? `Against ${e.subject}` : `With ${e.subject}`
+
+// "vs Mystic 55% (500 games)": the baseline is never named without its sample.
+export const versus = (e: ImprovementEntry, baselineName?: string) =>
+  `vs ${baselineName ?? 'a global'} ${pct(e.global_rate)} (${e.global_matches.toLocaleString()} games)`
 
 // Each kind carries its own art field; HeroIcon falls back to the initial when
 // the URL is null, so the same icon component serves heroes and items.
@@ -45,6 +50,7 @@ export function Improvement() {
 
 function ImprovementBody({ scope }: { scope: Scope }) {
   const improvement = useImprovement(scope)
+  const group = useBaselineGroup(scope)
   // Reuse the played-heroes list the ScopeBar resolves names from (same query
   // key, so this is cached, not a new request) to name the selected hero.
   const heroesQuery = usePlayedHeroes(scope)
@@ -60,31 +66,43 @@ function ImprovementBody({ scope }: { scope: Scope }) {
       <p className="screen-sub">
         A short, honest digest of just the calls the data actually supports
         {heroName ? `, scoped to ${heroName}` : ''}. Confirmed weaknesses and
-        strengths have intervals that clear the global baseline; the watch list
+        strengths have intervals that clear the baseline; the watch list
         collects large gaps that are still short of confirmation, kept separate
         on purpose. Every rate is shown with its 95% interval.
       </p>
       <QueryBoundary query={improvement}>
         {(data) =>
-          isEmpty(data) ? (
+          isEmpty(data) && !group.unavailable ? (
             <ImprovementEmpty heroName={heroName} />
           ) : (
             <>
-              <WinConditions conditions={data.win_conditions} heroName={heroName} />
-              <div className="improve">
-                <KindDigest
-                  heading="Hero improvement"
-                  kind="matchup"
-                  data={data}
-                  heroName={heroName}
-                />
-                <KindDigest
-                  heading="Item improvement"
-                  kind="item"
-                  data={data}
-                  heroName={heroName}
-                />
-              </div>
+              <WinConditions
+                conditions={data.win_conditions}
+                heroName={heroName}
+                comparing={scope.compareTo !== null}
+              />
+              {group.unavailable ? (
+                <EmptyState title="No comparison to show.">
+                  <p>{group.unavailable}</p>
+                </EmptyState>
+              ) : (
+                <div className="improve">
+                  <KindDigest
+                    heading="Hero improvement"
+                    kind="matchup"
+                    data={data}
+                    heroName={heroName}
+                    baselineName={group.name}
+                  />
+                  <KindDigest
+                    heading="Item improvement"
+                    kind="item"
+                    data={data}
+                    heroName={heroName}
+                    baselineName={group.name}
+                  />
+                </div>
+              )}
             </>
           )
         }
@@ -102,11 +120,13 @@ function KindDigest({
   kind,
   data,
   heroName,
+  baselineName,
 }: {
   heading: string
   kind: ImprovementEntry['kind']
   data: ImprovementData
   heroName: string | null
+  baselineName: BaselineGroup['name']
 }) {
   const pick = (list: ImprovementEntry[]) => list.filter((e) => e.kind === kind)
   return (
@@ -117,18 +137,21 @@ function KindDigest({
         hint="Significant negative deltas, largest first; these are the priorities."
         entries={pick(data.confirmed_weaknesses)}
         heroName={heroName}
+        baselineName={baselineName}
       />
       <ImprovementSection
         title="Confirmed strengths"
         hint="Significant positive deltas to lean on."
         entries={pick(data.confirmed_strengths)}
         heroName={heroName}
+        baselineName={baselineName}
       />
       <ImprovementSection
         title="Watch list"
         hint="Large gaps whose intervals fall just short of clearing the baseline, worth keeping an eye on."
         entries={pick(data.watch_list)}
         heroName={heroName}
+        baselineName={baselineName}
         watch
       />
     </section>
@@ -144,9 +167,11 @@ function KindDigest({
 function WinConditions({
   conditions,
   heroName,
+  comparing,
 }: {
   conditions: WinCondition[]
   heroName: string | null
+  comparing: boolean // against the bracket above, which this card ignores
 }) {
   return (
     <section className="card improve-wins">
@@ -155,6 +180,9 @@ function WinConditions({
         Early-game conditions that, when they hold, lift your win rate — the
         biggest lever first. Each splits your{heroName ? ` ${heroName}` : ''}{' '}
         games and compares the two sides; only gaps the data supports are shown.
+        {comparing &&
+          ' “The field” here always means the players in your selected rank range,' +
+            ' not the bracket above.'}
       </p>
       {conditions.length === 0 ? (
         <p className="muted">
@@ -196,12 +224,14 @@ function ImprovementSection({
   hint,
   entries,
   heroName,
+  baselineName,
   watch = false,
 }: {
   title: string
   hint: string
   entries: ImprovementEntry[]
   heroName: string | null
+  baselineName: BaselineGroup['name']
   watch?: boolean
 }) {
   return (
@@ -222,8 +252,8 @@ function ImprovementSection({
             <li key={`${e.kind}-${e.subject}-${e.hero_id ?? ''}`} className="improve-item">
               <HeroIcon name={e.subject} url={iconUrl(e)} />
               <span>
-                <strong>{lead(e)}</strong> ({e.games} games) you win {pct(e.winrate)} vs a global{' '}
-                {pct(e.global_rate)} [CI {pct(e.ci_low)}–{pct(e.ci_high)}].
+                <strong>{lead(e)}</strong> ({e.games} games) you win {pct(e.winrate)}{' '}
+                {versus(e, baselineName)} [CI {pct(e.ci_low)}–{pct(e.ci_high)}].
                 {watch && <span className="muted"> Need more games to confirm.</span>}
               </span>{' '}
               <VerdictBadge verdict={e.verdict} games={e.games} />

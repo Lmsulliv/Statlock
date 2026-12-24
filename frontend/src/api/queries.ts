@@ -24,6 +24,8 @@ import type {
   Rank,
   RecurringPlayersResponse,
   RefreshResult,
+  ScopeComparison,
+  ScopeWindow,
   SyncStatus,
   TiltResponse,
   TrackedAccount,
@@ -240,6 +242,36 @@ export function useRequestRefresh(accountId: number) {
       )
       qc.invalidateQueries({ queryKey: key })
     },
+  })
+}
+
+// The dates the scope's preset means right now, for the printed scope. Only the
+// account, eras and preset affect it, so the key uses just those. The scope bar
+// never unmounts, so without the interval a tab left open would keep printing
+// yesterday's dates while newly opened screens fetch today's numbers.
+export function useScopeWindow(scope: Scope) {
+  const params = scopeParams(scope)
+  const key = {
+    account_id: params.account_id,
+    era_ids: params.era_ids,
+    date_window: params.date_window,
+  }
+  return useQuery({
+    queryKey: ['scope-window', key],
+    queryFn: () => fetchJson<ScopeWindow>('/api/scope-window', params),
+    enabled: scope.dateWindow !== null,
+    refetchInterval: 5 * 60 * 1000,
+  })
+}
+
+// Who the baselines describe when comparing with the bracket above, for the
+// printed scope and the baseline headings. Not requested at the default setting.
+export function useScopeComparison(scope: Scope) {
+  const params = scopeParams(scope)
+  return useQuery({
+    queryKey: ['scope-comparison', params],
+    queryFn: () => fetchJson<ScopeComparison>('/api/scope-comparison', params),
+    enabled: scope.compareTo !== null,
   })
 }
 

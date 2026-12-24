@@ -69,7 +69,7 @@ describe('Insights', () => {
     expect(
       await screen.findByText(
         'The baseline here is only 12 games, too few for a reliable comparison. ' +
-          'Try widening the rank range.',
+          'This scope is already at its widest, so it needs more recorded games.',
       ),
     ).toBeInTheDocument()
   })

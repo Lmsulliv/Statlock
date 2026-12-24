@@ -22,6 +22,8 @@ from api.scope import (
     FULL_BADGE_MAX,
     FULL_BADGE_MIN,
     GAME_MODE_NORMAL,
+    CompareTo,
+    DateWindow,
     Scope,
     make_scope,
 )
@@ -116,6 +118,8 @@ def get_scope(
     min_games: int = DEFAULT_MIN_GAMES,
     game_mode: str = GAME_MODE_NORMAL,
     in_lane: bool = False,
+    date_window: DateWindow | None = None,
+    compare_to: CompareTo | None = None,
     viewer_user_id: int | None = Depends(get_optional_user_id),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> Scope:
@@ -127,7 +131,7 @@ def get_scope(
     so we resolve it the same way here. The returned Scope is unchanged.
     (FastAPI caches get_conn per request, so this is the handler's connection.)"""
     scope = make_scope(account_id, era_ids, badge_min, badge_max, min_games,
-                       game_mode, in_lane)
+                       game_mode, in_lane, date_window, compare_to)
     effective = (scope.account_id if scope.account_id is not None
                  else queries.resolve_self_account_id(conn))
     _require_visible(conn, effective, viewer_user_id)
@@ -220,6 +224,22 @@ def get_death_patterns(scope: Scope = Depends(get_scope),
     games faced, no verdict) and how your deaths distribute over the game timeline
     (game-minute bins vs a live population baseline, lower-is-better verdicts)."""
     return service.death_patterns(conn, scope)
+
+
+@app.get("/api/scope-window")
+def get_scope_window(scope: Scope = Depends(get_scope),
+                     conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    """The scope's date window resolved to dates, plus the eras its population
+    baselines cover -- what the scope bar prints next to every screen's numbers."""
+    return service.scope_window(conn, scope)
+
+
+@app.get("/api/scope-comparison")
+def get_scope_comparison(scope: Scope = Depends(get_scope),
+                         conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    """Who the scope's population baselines describe when comparing with the
+    bracket above, or why there is no such bracket -- printed by the scope bar."""
+    return service.scope_comparison(conn, scope)
 
 
 @app.get("/api/ranks")

@@ -1,5 +1,15 @@
-import type { Era, PlayedHero, Rank, TrackedAccount } from '../api/types'
-import { FULL_BADGE_MAX, FULL_BADGE_MIN, type Scope } from './useScope'
+import type {
+  BaselineEra,
+  Era,
+  PlayedHero,
+  Rank,
+  ScopeComparison,
+  ScopeWindow,
+  TrackedAccount,
+} from '../api/types'
+import { fmtDayRange } from '../format'
+import { comparisonLabel } from './comparison'
+import { DATE_WINDOWS, FULL_BADGE_MAX, FULL_BADGE_MIN, type DateWindow, type Scope } from './useScope'
 
 // The active scope, written out in words. Presentation rule 4: scope is always
 // printed next to the numbers it produced, because a stat without its scope is
@@ -10,6 +20,8 @@ export function scopeLabel(
   heroes: PlayedHero[],
   ranks: Rank[],
   accounts: TrackedAccount[],
+  window?: ScopeWindow, // undefined until the server has resolved the dates
+  comparison?: ScopeComparison, // likewise, until it has resolved the bracket
 ): string {
   const parts: string[] = []
 
@@ -45,6 +57,8 @@ export function scopeLabel(
     parts.push(startLabel === endLabel ? startLabel : `${startLabel} to ${endLabel}`)
   }
 
+  if (scope.dateWindow !== null) parts.push(windowLabel(scope.dateWindow, window))
+
   const fullRange = scope.badgeMin <= FULL_BADGE_MIN && scope.badgeMax >= FULL_BADGE_MAX
   if (fullRange) {
     parts.push('All ranks')
@@ -56,9 +70,49 @@ export function scopeLabel(
     parts.push(lo === hi ? lo : `${lo}–${hi}`)
   }
 
+  parts.push(comparisonLabel(scope, comparison))
+
   parts.push(scope.inLane ? 'in-lane (same-lane baseline)' : 'overall')
   parts.push(`min ${scope.minGames} games`)
   parts.push(scope.gameMode === '4' ? 'Street Brawl' : 'Normal')
 
   return parts.join(' · ')
+}
+
+// The preset plus what it resolved to: "Last 30 days (Nov 23 to Dec 23, 2026)",
+// or why it filters nothing. Just the name while the dates are still loading.
+function windowLabel(preset: DateWindow, window?: ScopeWindow): string {
+  const name = DATE_WINDOWS[preset]
+  if (!window) return name
+  if (window.reason === 'no_break')
+    return `${name} (no break of ${window.gap_days}+ days found, showing all dates)`
+  if (window.reason === 'untracked')
+    return `${name} (this account's match history isn't tracked, showing all dates)`
+  if (window.date_from === null) return name
+  return `${name} (${fmtDayRange(window.date_from, window.date_to)})`
+}
+
+// Which dates the global baselines cover: whole eras, so wider than the window
+// itself (presentation-spec, "Date window"). null when no window is filtering,
+// because the era part of the label already says it.
+export function baselineLabel(window?: ScopeWindow): string | null {
+  if (!window || window.date_from === null) return null
+  if (window.baseline_all_time) return 'Global baselines cover all time.'
+  if (window.baseline_eras.length === 0)
+    return "The selected eras and dates don't overlap, so no games match this scope."
+  return `Global baselines cover whole eras: ${eraSpans(window.baseline_eras).join(', ')}.`
+}
+
+// Consecutive eras print as one span; a selection that skips an era prints apart.
+function eraSpans(eras: BaselineEra[]): string[] {
+  const spans: { first: BaselineEra; last: BaselineEra }[] = []
+  for (const era of eras) {
+    const current = spans[spans.length - 1]
+    if (current && current.last.ended_at === era.started_at) current.last = era
+    else spans.push({ first: era, last: era })
+  }
+  return spans.map(({ first, last }) => {
+    const names = first === last ? first.label : `${first.label} to ${last.label}`
+    return `${names} (${fmtDayRange(first.started_at, last.ended_at)})`
+  })
 }

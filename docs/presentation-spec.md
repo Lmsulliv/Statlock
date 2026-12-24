@@ -27,14 +27,46 @@ Every analytical screen shares one control cluster, and every API call carries i
 | Control | Options | Default |
 |---|---|---|
 | Account | any tracked account | your `is_self` account |
-| Era | current era / pick several / all time | current era |
+| Era | current era / pick several / all time | all time (see below) |
+| Dates | any time / last 30 days / last 90 days / since I came back | any time |
 | Rank range | full slider from lowest to highest badge | all ranks at first; tighten once you have volume |
+| Compare against | same rank range / one bracket above my rank | same rank range |
 | Min. games | threshold for showing a row at all | 3 |
 
 Two rules:
 
 1. Scope is encoded in the URL query string, so any view can be bookmarked or sent to a friend and renders identically.
-2. The active scope is always visibly labeled on screen ("Current era, all ranks, 134 games"), because a stat without its scope printed next to it is how misreadings happen.
+2. The active scope is always visibly labeled on screen ("All eras, all ranks, 134 games"), because a stat without its scope printed next to it is how misreadings happen.
+
+The era default is all time because an unanalyzed match has no era yet: with an era selected, a freshly imported account would open on empty screens (see "Provisional summaries"). The Dates control is the quick way to narrow to recent play.
+
+### Date window
+
+The **Dates** control narrows every analytical screen to a recent stretch of play, so habits and patches from before a break don't mix into today's numbers. It is the `date_window` scope param, with three presets: `last-30-days`, `last-90-days` and `since-return` ("Since I came back"). Omitted means any time.
+
+- **Resolved on the server, printed on screen.** The URL stores the preset, never the dates, so a bookmark means "the last 30 days when opened". `GET /api/scope-window` returns the dates in use and the scope label prints them. Every window starts at 00:00 UTC and runs to now, so every tab agrees through the day; the printed dates are UTC days.
+- **Since I came back** starts on the UTC day of the first match after the account's most recent break. A break is `RETURN_GAP_S` = 30 days or more between consecutive matches (data-model.md, "Session / tilt analysis"). Every known match counts as activity, in any mode and including unanalyzed summaries, whatever the other filters say, so the date is the same on every tab. A player who is away right now sees their last run; it moves only when they play again.
+- **No break found.** The current run then starts at the first match, so nothing is filtered, the numbers equal those with no window, and the label says no break was found. An untracked account (reachable at `/player/:id`) is only known from games shared with tracked players, so a break can't be told from missing data: nothing is filtered and the label says its match history isn't tracked.
+- **With an era selection, both apply.** Personal matches must fall in a selected era and in the window.
+- **Baselines use whole eras.** Every population baseline, stored or live, covers each era the window overlaps (and that is selected, when eras are selected), in full. Your games are compared with the field on the same patches, though over wider dates than yours, so the scope names those eras and their dates. The stored baselines exist only per era; the live ones follow the same rule so there is one rule to print, and because a 30-day population is often too small for a verdict. With no era selected, a window that starts before the first era uses the all-time baseline.
+- **Self-baselines stay in the window.** Tilt, Recurring players and hero records compare against your own record over the same windowed matches.
+- **On the command line,** every `python -m stats` command takes the same presets as `--date-window`, and its header prints the resolved dates and the era ids the baselines cover.
+- **Not windowed:** the rank chart, the last 10 matches, the hero picker and match detail, which ignore the era selection too.
+
+### Comparison group
+
+The **Compare against** control chooses who the population baselines describe. It is the `compare_to` scope param, with one value, `bracket-above` ("One bracket above my rank"). Omitted means **Same rank range**: the baseline covers the ranks in the rank range, as it always has.
+
+- **It moves only the baseline side.** Your games, wins, win rates, means, intervals, kills, purchase times and trend points stay exactly as the rest of the scope selects them. `adjusted_rate`, `delta` and `verdict` compare the two sides, so they do move.
+- **Which bracket.** Brackets are the decade brackets the baselines are stored in (one rank tier each). The bracket above is the tier after the account's `current_rank` (the rank timeline contract below), resolved on the server at request time. The rank range then filters only your own matches; the baseline ignores it.
+- **Where it applies.** Every population baseline: Matchups, Items, Performance (Overall, Laning and Over time), the Deaths timeline and the Improvement digest, including Overview's Focus areas. Eras, dates and In-lane narrow it exactly as they narrow the default baseline. Self-baselines (Tilt, Recurring players, hero records, Over time's win rate) are unaffected.
+- **"What wins your games" keeps its default split.** That card divides your own games by the field's lane averages, so moving the field would change personal numbers. It always uses the field at the selected rank range, and says so.
+- **When there is no bracket above, there is no comparison.** The personal side renders as usual, every baseline field is empty, and the scope bar gives the reason. It never falls back to the default baseline, which would put the wrong group behind the printed label. The reasons:
+  - **`top_bracket`**: the account's rank is already in the top tier (badge 110 and above).
+  - **`no_rank`**: the account has no rank point, or its latest one is from an earlier rank *system*, where the same badge names a different rank. A rank from an earlier season of the current system still counts.
+  - **`street_brawl`**: ranks come from Ranked Normal games, and Brawl matches carry no team rank (api-findings).
+- **Local games can be old.** Matchup and item baselines come from deadlock-api's analytics. The live ones (Performance, Laning, Over time, Deaths) come from matches recorded here, and match metadata has carried no team rank since the Jul 30 2026 ranked launch, so that group is made of older matches. The scope bar prints how many games it holds and the date of the newest, plus the bracket's old name when the newest predates the current rank system.
+- **On the command line,** every `python -m stats` command takes `--compare-to bracket-above`, and its header prints the bracket or the reason there is none.
 
 ## Navigation: five tabs and a management gear
 
@@ -156,7 +188,7 @@ Two honesty notes specific to this view:
 
 - **Verdict is good/bad, not above/below.** For a metric where lower is better (deaths), beating the field reads as a *strength*. The statistics layer stays value-neutral; the assembly layer flips the tier (data-model.md), so the frontend still just renders the verdict it's given.
 - **No baseline, no comparison.** A metric nobody else has data for — a hero only you have played, or an all-NULL column — shows personal-only and reads *not enough data* rather than comparing against nothing.
-- **Thin baseline, no verdict.** A population of fewer than `BASELINE_FLOOR` player-games (but more than zero) is shown with its mean and game count, but the metric gets no verdict: `verdict_reason: "thin_baseline"`, a **Thin baseline** badge, and a tooltip that names the count and suggests widening the rank range. Laning shares this rule.
+- **Thin baseline, no verdict.** A population of fewer than `BASELINE_FLOOR` player-games (but more than zero) is shown with its mean and game count, but the metric gets no verdict: `verdict_reason: "thin_baseline"`, a **Thin baseline** badge, and a tooltip that names the count and suggests what can still be widened (scenario 30). Laning shares this rule.
 
 #### Laning (early game)
 
@@ -183,7 +215,7 @@ Aggregates the per-kill `kill_events` table (and the `damage_taken_sources` tabl
 
 - **Who kills you.** A ranking of enemy heroes by how often they were the one that killed you, with the games you faced each for context. These are **raw counts with no verdict** — there is no stored per-matchup death baseline, so, exactly like the match-detail trades, the screen never fabricates one. Deaths off fewer than `VERDICT_FLOOR` games faced are muted (a count off one game means little). Tower/creep deaths (NULL killer) belong to no hero and are excluded from this ranking.
 - **Who damages you.** Beside the kill ranking, the enemy heroes that deal you the most damage, as **average gross damage per game** you faced them (from `damage_matrix`, materialized into `damage_taken_sources`; data-model.md, "Damage taken"). Also **raw, no verdict and no baseline** — this is pre-mitigation damage that doesn't reconcile with the net damage-taken total, so it's an honest *relative* ranking only. Environment/non-roster damage (NULL source) and your own damage are excluded, the same way the kill ranking drops tower/creep deaths.
-- **When you die.** Your deaths bucketed into game-minute bins (`stats.deaths`, the long tail folded into a trailing `30m+` bin), shown as a small bar chart of **deaths per game** in each minute against the **live population baseline** for that minute (everyone else at this scope, computed straight from `kill_events` — see data-model.md, "Continuous-metric baselines"). Fewer deaths is better, so the assembly layer flips the verdict tier (like the `deaths` metric on Performance): a minute clearly below the field reads as a *strength*, clearly above as a *weakness*. A minute with no population to compare against stays neutral (*not enough data*). When the field's games at this scope are fewer than `BASELINE_FLOOR`, every minute carries `verdict_reason: "thin_baseline"`, the bars stay neutral, and one line under the chart says the baseline is only N games and suggests widening the rank range. Untimed deaths can't be placed on the timeline and are dropped from it (they still count in the by-hero ranking).
+- **When you die.** Your deaths bucketed into game-minute bins (`stats.deaths`, the long tail folded into a trailing `30m+` bin), shown as a small bar chart of **deaths per game** in each minute against the **live population baseline** for that minute (everyone else at this scope, computed straight from `kill_events` — see data-model.md, "Continuous-metric baselines"). Fewer deaths is better, so the assembly layer flips the verdict tier (like the `deaths` metric on Performance): a minute clearly below the field reads as a *strength*, clearly above as a *weakness*. A minute with no population to compare against stays neutral (*not enough data*). When the field's games at this scope are fewer than `BASELINE_FLOOR`, every minute carries `verdict_reason: "thin_baseline"`, the bars stay neutral, and one line under the chart says the baseline is only N games and suggests what can still be widened (scenario 30). Untimed deaths can't be placed on the timeline and are dropped from it (they still count in the by-hero ranking).
 
 #### Do you tilt? (sessions)
 
@@ -253,7 +285,7 @@ Design stance: **the system proposes, you decide.** Confirming a candidate creat
 
 ## API contract sketch
 
-All endpoints are GET, all take the scope params (`account_id`, `era_ids`, `badge_min`, `badge_max`, `min_games`).
+All endpoints are GET, all take the scope params (`account_id`, `era_ids`, `date_window`, `badge_min`, `badge_max`, `compare_to`, `min_games`).
 
 ```
 GET /api/overview               (optional nudge=false skips the discovery-request write; last_matches[].analysis_state)
@@ -263,12 +295,14 @@ GET /api/hero-skill-order?hero_id=required   (your opening sequence + first-maxe
 GET /api/performance            (continuous metrics per hero + overall, population-baselined)
 GET /api/laning                 (net worth / last hits / denies at the lane-end mark, population-baselined)
 GET /api/death-patterns         (deaths by enemy hero [raw], + death timing per game-minute vs live population)
-GET /api/trends?hero_id=optional (win rate + metrics over time; own mode/granularity/window_games params; provisional-aware; metrics[].tracked=false for a stat the scope's game_mode doesn't report)
+GET /api/trends?hero_id=optional (win rate + metrics over time; own mode/granularity/window_games params; provisional-aware; metrics[].tracked=false for a stat the scope's game_mode doesn't report; metrics[].baseline_games is the sample behind `baseline`)
 GET /api/tilt                  (session-index + loss-streak buckets, self-baselined; provisional-aware)
 GET /api/improvement
 GET /api/recurring-players?hero_id=optional   (teammates + opponents, self-baselined)
 GET /api/hero-records          (per-hero games/wins/Wilson/verdict vs own overall; provisional-aware; backs the Heroes list, its most-played default, and the Overview hero cards)
 GET /api/heroes                (light played-hero picker — hero_id, name, image; backs the scope bar)
+GET /api/scope-window          (the resolved date window: date_window, date_from, date_to, reason, gap_days, baseline_all_time, baseline_eras[]; backs the printed scope)
+GET /api/scope-comparison      (the resolved comparison group: compare_to, reason, current_rank, bracket, local_games, local_newest_match_at, local_bracket_name; backs the printed scope)
 GET /api/ranks                 (scope-free rank-tier reference for the rank selector and MMR chart)
 GET /api/matches/{match_id}    (match detail drill-in; optional account_id sets the "you" perspective)
 GET /api/eras                  (+ POST confirm/dismiss for candidates)
@@ -282,6 +316,8 @@ PUT /api/accounts/{id}/privacy  (verified Steam owner only; body {"private": boo
 ```
 
 A private account (see Public profiles & sharing) answers every account-scoped call above with 404 `{"detail": "This profile isn't available."}` for anyone but its signed-in verified owner. `/api/auth/me` carries `profile_private` (bool, or null when the viewer has no verified Steam account).
+
+`/api/scope-window` returns `reason: null` for a window that filters by date. `reason` is `"no_break"` or `"untracked"` when `since-return` found nothing to filter on, and `date_from` is then `null`. `baseline_eras` lists the whole eras the population baselines cover, each `{era_id, label, started_at, ended_at}` with `ended_at: null` for the open era. When the baselines are not era-limited, `baseline_all_time` is `true` and the list is empty. `baseline_all_time: false` with an empty list means the selected eras and the window don't overlap. An unknown `date_window` is a 422 on every endpoint.
 
 Example response row for /api/matchups:
 
@@ -305,6 +341,10 @@ Example response row for /api/matchups:
 
 `verdict_reason` (additive, slice 0.5) is `"thin_baseline"` when the row's population baseline has more than zero but fewer than `BASELINE_FLOOR` games, and `null` otherwise. It is carried on matchup and item rows, on every Performance and Laning metric entry, and on every Deaths timeline bin. Self-baselined rows (Tilt, Recurring players, hero records) carry it too, always `null`. A thin-baseline row's verdict is always `not_enough_data`.
 
+With `compare_to=bracket-above`, a population-baselined row with **zero** baseline games carries `verdict_reason: "no_comparison"`, whether there is no bracket above or that bracket has no games for the row. Its badge reads **No comparison**. At the default setting such a row keeps `null`.
+
+`/api/scope-comparison` returns `reason: null` when the comparison is on, or `"top_bracket"`, `"no_rank"` or `"street_brawl"` when there is no bracket to compare with. `current_rank` is the rank timeline's current rank (also present when it is unusable), and `bracket` is `{tier, name, badge_min, badge_max}` in the current rank system, or `null`. `local_games` counts the player-games behind the live baselines across all heroes, `local_newest_match_at` is the newest one's start time, and `local_bracket_name` is what the bracket was called in that match's rank system, or `null` when that is the current system. All three are `null` without a bracket. With no `compare_to`, every field is `null`. An unknown `compare_to` is a 422 on every endpoint.
+
 Note the response carries everything the UI needs pre-computed, including the verdict. The frontend never recomputes statistics, which keeps the math in exactly one tested place.
 
 ## Presentation rules (the honesty contract)
@@ -314,7 +354,7 @@ Note the response carries everything the UI needs pre-computed, including the ve
 3. **Sample sizes are always visible**, on personal rows and on the global baselines alike.
 4. **Scope is always printed** next to any number it produced.
 5. **Empty states explain themselves.** A new user sees "3 matches ingested, 47 queued, come back in an hour," not a blank table.
-6. Baseline-backed fields are always era-scoped server-side via explicit date ranges (see ingestion spec, Loop 3); "all time" is a deliberately wide explicit range, never an omitted parameter.
+6. Baseline-backed fields are always era-scoped server-side via explicit date ranges (see ingestion spec, Loop 3); "all time" is a deliberately wide explicit range, never an omitted parameter. With a date window, a population baseline covers every whole era the window overlaps (and that is selected), and the printed scope names those eras and their dates.
 
 ## Provisional summaries (instant onboarding)
 
@@ -332,7 +372,7 @@ The anti-join is the no-double-count guarantee: the instant a match's metadata i
 **Two honesty rules fall out of the NULLs, not special-case code:**
 
 - **NULL input → NULL metric.** A metric whose source column is NULL yields NULL for that row (e.g. a summary row contributes its kills but not its damage-taken); the stats layer already drops non-finite values, so the metric reads its own honest sample size. A summary row with an unknown result (`won IS NULL`) is dropped from any win-rate stream — it can neither win nor lose a bucket.
-- **Narrowed scope drops summaries.** Era- and badge-narrowed scopes exclude summary rows automatically, because NULL fails both `era_id IN (…)` and the badge `BETWEEN`. At the default all-time, full-range scope (no era filter, badge predicate dropped) summaries are included. The population baseline on Performance/Trends is always `full`-only — a baseline must rest on real metadata, never another account's provisional guess.
+- **Narrowed scope drops summaries.** Era- and badge-narrowed scopes exclude summary rows automatically, because NULL fails both `era_id IN (…)` and the badge `BETWEEN`. At the default all-time, full-range scope (no era filter, badge predicate dropped) summaries are included. A date window alone keeps them too: a summary knows its start time, so it can honestly be placed inside or outside the window. The population baseline on Performance/Trends is always `full`-only — a baseline must rest on real metadata, never another account's provisional guess.
 
 **The `provisional` flag (contract).** Any response that can mix sources carries a top-level `"provisional": true|false`, true iff any contributing row is summary-backed, so the UI can badge the result "these numbers will improve" and re-poll. It appears on `/api/overview`, `/api/performance`, `/api/trends`, `/api/tilt`, and `/api/hero-records` (which also flags each hero row individually; Overview also carries per-row `source`). **Absent means always-full**: endpoints that never read summaries omit the flag entirely rather than hard-coding `false`. `/api/performance` returns `{"provisional": bool, "rows": [...]}` (the rows were a bare list before this contract).
 
@@ -428,9 +468,9 @@ Carried over from earlier discussion, the things the first hour of implementatio
 ## Acceptance scenarios
 
 1. A matchup with 2 games never displays a verdict, regardless of record.
-2. Changing the rank-range slider changes both personal stats and the global baseline consistently (baseline re-sums counts across the included brackets).
+2. With Compare against at "Same rank range", changing the rank range changes both personal stats and the baseline consistently (baseline re-sums counts across the included brackets). With "One bracket above my rank", changing the rank range changes only the personal stats; the baseline stays on the bracket above the account's current rank.
 3. Redrawing an era boundary recomputes every era-scoped stat correctly with no re-ingestion.
-4. A bookmarked URL with scope params renders the identical view on another machine.
+4. A bookmarked URL with scope params renders the identical view on another machine opened on the same UTC day over the same data. A relative date window is stored as its preset, so opened later it resolves to later dates, and the printed scope shows the dates in use.
 5. The improvement screen never shows an unconfirmed delta outside the watch list.
 6. With the database empty, every screen renders a helpful empty state, not an error.
 7. On Recurring players, a co-player you've shared only 2 games with is never listed; one you've shared 3–4 with is listed but shows no verdict (only ≥5 can), and an untracked player appears as `Account <id>`.
@@ -456,5 +496,18 @@ Carried over from earlier discussion, the things the first hour of implementatio
 27. The demo profile (`DEMO_ACCOUNT_ID`, not private) still works for an anonymous visitor: its profile, coverage, Overview (`nudge=false`) and link-preview tags are unchanged, and `/api/auth/me` returns its `demo_account_id`. If the demo account is private, `/api/auth/me` returns `demo_account_id: null` to everyone but its owner, so no demo button renders.
 28. A matchup with a large personal sample (150 wins of 200 against a ~0.5 global rate) returns `clear_strength` with `verdict_reason: null` when its baseline has `BASELINE_FLOOR` games. The same personal record against a baseline of `BASELINE_FLOOR − 1` games returns `not_enough_data` with `verdict_reason: "thin_baseline"`, and still reports `global_rate` and `global_matches`.
 29. The same holds for a continuous metric on Performance. A large personal sample against a population of `BASELINE_FLOOR − 1` player-games gets `not_enough_data` with `verdict_reason: "thin_baseline"`, with `baseline_mean` and `baseline_games` still present. Against `BASELINE_FLOOR` player-games it keeps its verdict and `verdict_reason: null`.
-30. In the UI, a thin-baseline row's verdict badge reads "Thin baseline" in neutral gray, never "Need more games". Its tooltip reads "The baseline here is only N games, too few for a reliable comparison. Try widening the rank range." The Deaths timeline shows one line under the chart saying the same, with the field's game count.
+30. In the UI, a thin-baseline row's verdict badge reads "Thin baseline" in neutral gray, never "Need more games". Its tooltip reads "The baseline here is only N games, too few for a reliable comparison." followed by the first advice that can still help, so it never suggests widening something already at its widest: "Try widening the rank range." while the rank range is narrowed; else "Try including more eras.", "Try setting Dates to Any time." or both in one sentence, for whichever is set; else "This scope is already at its widest, so it needs more recorded games." The Deaths timeline shows one line under the chart saying the same, with the field's game count. When comparing one bracket above, the advice never suggests the rank range, which doesn't move that baseline: it suggests eras or dates if set, else "Try setting Compare against to Same rank range."
 31. Self-baselined screens (Tilt, Recurring players, hero records) are unaffected by the baseline floor: their verdicts are unchanged and every row carries `verdict_reason: null`.
+32. With `date_window=last-30-days` on 2026-12-23, every analytical endpoint counts only the account's matches from 2026-11-23 00:00 UTC onward. A match one second earlier is excluded. `last-90-days` does the same from 2026-09-24.
+33. For an account with several breaks of 30 days or more, `since-return` starts on the UTC day of the first match after the most recent one. A gap of exactly 30 days counts; one second less does not. Street Brawl and unanalyzed matches count as activity.
+34. For an account with no 30-day break, `since-return` returns the same body as no window on every analytical endpoint, and the scope reads "Since I came back (no break of 30+ days found, showing all dates)". For an untracked account it also filters nothing, and the scope says that its match history isn't tracked.
+35. When a window starts partway through era A and runs into era B, personal numbers count only matches inside the window. Matchup, item, Performance, Laning, Over time and Deaths baselines cover all of A and B and nothing earlier. The scope names both eras and their full dates. A window starting exactly on B's boundary does not include A.
+36. With a window and selected eras, personal matches satisfy both, and baselines use only selected eras the window overlaps. If none overlap, every screen shows its empty state, not an error, and the scope says the selected eras and dates don't overlap.
+37. Choosing a preset prints its name and resolved dates on every tab, for example "Last 30 days (Nov 23 to Dec 23, 2026)". The preset survives tab changes, other scope changes and reload. With no window the URL, requests and numbers are unchanged. An unknown `date_window` is a 422 from the API and is ignored by the frontend.
+38. For an account whose current rank is badge 46, `compare_to=bracket-above` returns the same personal numbers as no `compare_to` on Matchups, Items, Performance, Laning, Over time and Deaths, while every population baseline covers only badges 50-59. On Improvement, every entry's personal numbers match its Matchups or Items row, and "What wins your games" is identical.
+39. For an account in the top bracket (badge 110 or above), `bracket-above` returns the personal numbers with no baseline, `not_enough_data` and `verdict_reason: "no_comparison"`. The scope bar says "You're already in the top bracket, so there is no bracket above to compare with."
+40. An account with no rank, or whose latest rank is from an earlier rank system, behaves as in 39. The scope bar says "No current rank is known for this account, so there is no bracket above to compare with."
+41. Under Street Brawl, `bracket-above` behaves as in 39 on Over time. The scope bar says "Street Brawl has no ranks, so there is no bracket above to compare with."
+42. When the bracket above has 1 to `BASELINE_FLOOR − 1` games for a row, the row keeps its baseline value and count and carries `verdict_reason: "thin_baseline"`. With zero games it carries `"no_comparison"`.
+43. The scope label names the comparison group on every tab, for example "vs Mystic (one bracket above Sentinel)". A line under it gives the locally recorded game count and newest match date, and the bracket's old name when those matches predate the current ladder. Every baseline number shows the group's name and its own game count.
+44. The setting survives tab changes, other scope changes and reload. At the default, the URL and requests are unchanged. An unknown `compare_to` is a 422 from the API and is ignored by the frontend.

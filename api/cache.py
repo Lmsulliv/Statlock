@@ -159,8 +159,8 @@ BASELINE_CACHE = BaselineCache()
 def cached_baseline_matchups(conn: sqlite3.Connection, scope: Scope,
                              snapshot_id: int) -> dict[tuple[int, int], dict]:
     """Cached `queries.baseline_matchups`. Same signature and return shape."""
-    key = ("matchups", snapshot_id, scope.era_ids,
-           scope.badge_min, scope.badge_max, bool(scope.in_lane))
+    key = ("matchups", snapshot_id, scope.baseline_era_ids,
+           scope.baseline_badges, bool(scope.in_lane))
     return BASELINE_CACHE.get_or_load(
         conn, key, lambda: queries.baseline_matchups(conn, scope, snapshot_id))
 
@@ -168,8 +168,8 @@ def cached_baseline_matchups(conn: sqlite3.Connection, scope: Scope,
 def cached_baseline_item_stats(conn: sqlite3.Connection, scope: Scope,
                                hero_id: int, snapshot_id: int) -> dict[int, dict]:
     """Cached `queries.baseline_item_stats`. Same signature and return shape."""
-    key = ("items", snapshot_id, hero_id, scope.era_ids,
-           scope.badge_min, scope.badge_max)
+    key = ("items", snapshot_id, hero_id, scope.baseline_era_ids,
+           scope.baseline_badges)
     return BASELINE_CACHE.get_or_load(
         conn, key, lambda: queries.baseline_item_stats(conn, scope, hero_id, snapshot_id))
 
@@ -189,10 +189,10 @@ def cached_baseline_performance(conn: sqlite3.Connection, scope: Scope,
 
     The key carries every field the query filters on: account_id (the baseline
     EXCLUDES the scoped account, so two accounts don't share an entry), game_mode,
-    era ids, badge range, and the hero-mix tuple (it drives the pooled `overall`
+    baseline era ids, baseline badge range, and the hero-mix tuple (it drives the pooled `overall`
     row's IN list). in_lane / min_games aren't filtered on, so they stay out."""
-    key = ("perf", scope.account_id, scope.game_mode, scope.era_ids,
-           scope.badge_min, scope.badge_max, tuple(my_hero_ids))
+    key = ("perf", scope.account_id, scope.game_mode, scope.baseline_era_ids,
+           scope.baseline_badges, tuple(my_hero_ids))
     return LIVE_BASELINE_CACHE.get_or_load(
         conn, key, lambda: queries.baseline_performance(conn, scope, my_hero_ids))
 
@@ -201,7 +201,7 @@ def cached_baseline_laning(conn: sqlite3.Connection, scope: Scope,
                            my_hero_ids: list[int]) -> dict:
     """Cached `queries.baseline_laning`. Same signature, key, and shape as
     cached_baseline_performance (different metric set, same scope fields)."""
-    key = ("laning", scope.account_id, scope.game_mode, scope.era_ids,
-           scope.badge_min, scope.badge_max, tuple(my_hero_ids))
+    key = ("laning", scope.account_id, scope.game_mode, scope.baseline_era_ids,
+           scope.baseline_badges, tuple(my_hero_ids))
     return LIVE_BASELINE_CACHE.get_or_load(
         conn, key, lambda: queries.baseline_laning(conn, scope, my_hero_ids))

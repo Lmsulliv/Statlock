@@ -63,6 +63,8 @@ export function scopeParams(scope: Scope): Record<string, string> {
   }
   if (scope.accountId !== null) params.account_id = String(scope.accountId)
   if (scope.eraIds.length > 0) params.era_ids = scope.eraIds.join(',')
+  if (scope.dateWindow !== null) params.date_window = scope.dateWindow
+  if (scope.compareTo !== null) params.compare_to = scope.compareTo
   if (scope.heroId !== null) params.hero_id = String(scope.heroId)
   if (scope.inLane) params.in_lane = 'true'
   return params

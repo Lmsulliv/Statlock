@@ -16,7 +16,9 @@ export type Verdict =
 // fewer than stats.BASELINE_FLOOR games. The API always sends the field (null
 // when there is no such reason); it is optional here only so older mock payloads
 // stay valid.
-export type VerdictReason = 'thin_baseline' | null
+// 'no_comparison' (slice 1.3): comparing with the bracket above, which has no
+// games for this row (or doesn't exist).
+export type VerdictReason = 'thin_baseline' | 'no_comparison' | null
 
 /** The shared statistics block on every matchup/item row (_stat_fields). */
 export interface StatFields {
@@ -173,6 +175,7 @@ export interface TrendMetric {
   // denies): the card says "not tracked" instead of showing a number or a dash.
   tracked: boolean
   baseline: number | null
+  baseline_games?: number // the sample behind `baseline`
   points: TrendPoint[]
 }
 
@@ -452,6 +455,38 @@ export interface Era {
   era_id: number
   label: string
   started_at: string
+}
+
+// The scope's date window as the server resolved it. Dates are UTC days
+// ("2026-11-23"). date_from is null when nothing is filtered: no preset, or
+// "since I came back" with nothing to start from (reason says why).
+export interface ScopeWindow {
+  date_window: string | null
+  date_from: string | null
+  date_to: string | null
+  reason: 'no_break' | 'untracked' | null
+  gap_days: number
+  baseline_all_time: boolean
+  baseline_eras: BaselineEra[] // whole eras the population baselines cover
+}
+
+export type ComparisonReason = 'top_bracket' | 'no_rank' | 'street_brawl'
+
+// Who the population baselines describe when comparing with the bracket above.
+// `bracket` is null when there is none (reason says why). The local_* fields
+// size and date the matches recorded here, which back the live baselines.
+export interface ScopeComparison {
+  compare_to: string | null
+  reason: ComparisonReason | null
+  current_rank: { name: string | null; badge: number } | null
+  bracket: { tier: number; name: string; badge_min: number; badge_max: number } | null
+  local_games: number | null
+  local_newest_match_at: string | null
+  local_bracket_name: string | null // the bracket's old name, if the newest match predates the ladder
+}
+
+export interface BaselineEra extends Era {
+  ended_at: string | null // null -> the current era, still open
 }
 
 export interface EraCandidate {

@@ -5,6 +5,7 @@ import { DemoProfileLink } from '../../components/DemoProfileLink'
 import { EmptyState } from '../../components/EmptyState'
 import { ProvisionalBadge } from '../../components/ProvisionalBadge'
 import { QueryBoundary } from '../../components/QueryBoundary'
+import { useBaselineGroup } from '../../scope/comparison'
 import type { Scope } from '../../scope/useScope'
 
 const DEFAULT_WINDOW = 20 // mirrors stats.trends.TRENDS_WINDOW_DEFAULT
@@ -24,6 +25,7 @@ export function TrendsSection({ scope }: { scope: Scope }) {
     windowGames: DEFAULT_WINDOW,
   })
   const trends = useTrends(scope, opts)
+  const { name } = useBaselineGroup(scope)
 
   return (
     <>
@@ -49,7 +51,7 @@ export function TrendsSection({ scope }: { scope: Scope }) {
               </div>
               <div className="trend-grid">
                 {data.metrics.map((m) => (
-                  <MetricCard key={m.key} metric={m} />
+                  <MetricCard key={m.key} metric={m} baselineName={name} />
                 ))}
               </div>
             </>
@@ -155,7 +157,7 @@ function tone(value: number | null, baseline: number | null, higherIsBetter: boo
   return (higherIsBetter ? above : !above) ? 'pos' : 'neg'
 }
 
-function MetricCard({ metric }: { metric: TrendMetric }) {
+function MetricCard({ metric, baselineName }: { metric: TrendMetric; baselineName?: string }) {
   // A stat this mode never measures gets a plain note, not a number or a dash
   // (presentation-spec, "Stats a mode does not report"). Only Street Brawl has
   // untracked stats today. `=== false` keeps an older response without the field
@@ -174,6 +176,11 @@ function MetricCard({ metric }: { metric: TrendMetric }) {
   const isRate = metric.key === 'win_rate'
   const fmt = isRate ? fmtPct : fmtNum
 
+  // Win rate is measured against your own games, whatever the comparison group.
+  const reference = isRate ? 'your overall' : baselineName ? `${baselineName} baseline` : 'baseline'
+  const sample =
+    metric.baseline_games === undefined ? '' : ` (${metric.baseline_games.toLocaleString()} games)`
+
   // The latest point with an actual value is the headline "where you are now".
   const valued = metric.points.filter((p) => p.value !== null)
   const latest = valued.length > 0 ? valued[valued.length - 1] : null
@@ -191,7 +198,9 @@ function MetricCard({ metric }: { metric: TrendMetric }) {
       </div>
       <Sparkline metric={metric} />
       <div className="trend-card-foot">
-        <span>{metric.baseline === null ? 'no baseline' : `baseline ${fmt(metric.baseline)}`}</span>
+        <span>{metric.baseline === null
+            ? 'no baseline'
+            : `${reference} ${fmt(metric.baseline)}${sample}`}</span>
         <span>{metric.points.length} pts</span>
       </div>
     </div>

@@ -4,12 +4,14 @@ import { DemoProfileLink } from '../../components/DemoProfileLink'
 import { EmptyState } from '../../components/EmptyState'
 import { MetricScopeBlock } from '../../components/MetricScopeBlock'
 import { QueryBoundary } from '../../components/QueryBoundary'
+import { useBaselineGroup } from '../../scope/comparison'
 import type { Scope } from '../../scope/useScope'
 
 // The old Laning screen's body: early-game numbers at the lane-end mark per
 // hero and overall, vs the live population baseline.
 export function LaningSection({ scope }: { scope: Scope }) {
   const laning = useLaning(scope)
+  const { name } = useBaselineGroup(scope)
   return (
     <>
       <p className="screen-sub">
@@ -45,6 +47,7 @@ export function LaningSection({ scope }: { scope: Scope }) {
                 row={row}
                 qualifier="@ lane end"
                 showSample={false}
+                baselineName={name}
               />
             ))
           )

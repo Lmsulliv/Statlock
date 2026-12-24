@@ -6,6 +6,7 @@ import pytest
 
 from api import queries
 from ingest import runner
+from ingest.client import rate_limit_wait_s
 from ingest.maintenance import (
     BASELINE_RETRY_BASE_S,
     BASELINE_RETRY_CAP_S,
@@ -60,7 +61,7 @@ def item_wins(db, era_id, badge_min=50):
 
 
 @pytest.mark.parametrize("bad", [
-    GATEWAY_TIMEOUT, (429, {}, "slow down"), (200, {}, ""), (200, {}, "not json"),
+    GATEWAY_TIMEOUT, (200, {}, ""), (200, {}, "not json"),
     (200, {}, '{"error": "x"}'),
 ])
 def test_failed_call_keeps_old_rows_and_is_recorded(db, one_era, bad):
@@ -130,6 +131,56 @@ def test_retry_respects_max_calls(db, one_era):
 
     assert retry_failed_baselines(db, client_with(ok(item_rows())), now=now, max_calls=1) == 1
     assert len(failures(db)) == 1
+
+
+# ── A 429 stops the whole pass (the quota is shared with match-history) ──────
+
+# Real body shape (archived 2026-12-23).
+QUOTA_EXHAUSTED = (429, {}, '{"status":429,"error":{"type":"IP","quota":{"limit":65000,'
+                            '"period":3600},"requests":66071,"remaining":0,'
+                            '"next_request_in":1539}}')
+
+
+def test_429_stops_refresh_until_the_server_says_so(db, one_era):
+    now = ManualNow(NOW)
+    refresh_baselines(db, client_with(ok(item_rows(5))), now=now)
+    now.advance(DAY_S)
+    limited = client_with(QUOTA_EXHAUSTED)
+
+    assert refresh_baselines(db, limited, now=now) == 0
+    assert "min_average_badge=50" in limited.calls[-1]    # nothing after the 429
+    assert item_wins(db, one_era) == [5]                   # old rows kept
+    assert failures(db) == []                              # not that call's fault
+
+    healthy = client_with(ok(item_rows(9)))
+    now.advance(1538)
+    assert refresh_baselines(db, healthy, now=now) == 0
+    assert healthy.calls == []
+    now.advance(1)
+    assert refresh_baselines(db, healthy, now=now) == 1    # the era stayed due
+    assert item_wins(db, one_era) == [9]
+
+
+def test_429_stops_retries_without_counting_an_attempt(db, one_era):
+    now = ManualNow(NOW)
+    refresh_baselines(db, client_with(GATEWAY_TIMEOUT), now=now)
+    now.advance(BASELINE_RETRY_BASE_S)
+    limited = client_with(QUOTA_EXHAUSTED)
+
+    assert retry_failed_baselines(db, limited, now=now) == 0
+    assert len(limited.calls) == 1
+    assert [f["attempts"] for f in failures(db)] == [1, 1]
+    assert retry_failed_baselines(db, limited, now=now) == 0
+    assert len(limited.calls) == 1                         # paused
+
+
+@pytest.mark.parametrize("headers, body, expected", [
+    ({"Retry-After": "120"}, QUOTA_EXHAUSTED[2], 120),
+    ({}, QUOTA_EXHAUSTED[2], 1539),
+    ({}, "", 7), ({}, "[]", 7), ({"Retry-After": "soon"}, "{}", 7),
+])
+def test_rate_limit_wait(headers, body, expected):
+    assert rate_limit_wait_s(headers, body, default=7) == expected
 
 
 def test_same_lane_failure_is_tracked_separately(db, one_era):
