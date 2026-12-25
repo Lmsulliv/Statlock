@@ -79,6 +79,14 @@ def shrunk_rate(wins: int, n: int, global_rate: float, k: float = 10.0) -> float
     return (wins + k * global_rate) / (n + k)
 
 
+def games_to_floor(n: int) -> int:
+    """How many more games a sample of n needs before a verdict is possible.
+
+    0 once it has VERDICT_FLOOR games. Possible, not certain: at the floor the
+    interval can still include the baseline."""
+    return max(0, VERDICT_FLOOR - n)
+
+
 def baseline_is_thin(baseline_n: int) -> bool:
     """True when a population baseline exists but is below BASELINE_FLOOR.
 
@@ -266,3 +274,42 @@ def mean_verdict(values: Sequence[float], baseline_mean: float,
     if lean_high < baseline_mean:
         return VERDICT_LEANING_WEAKNESS
     return VERDICT_NOT_ENOUGH_DATA
+
+
+# ── Digest priority ───────────────────────────────────────────────────────────
+# The improvement digest ranks gaps measured in different units (win-rate points,
+# deaths per game, net worth per minute). Both functions below return the same
+# unit-free number: how far the baseline sits from the nearest edge of the 95%
+# interval, in spreads of a single game. Above 0 the interval clears the baseline;
+# at or below 0 it doesn't. It only orders entries, it never makes a verdict, and
+# it is no fair contest BETWEEN kinds: win rates are far noisier per game, so
+# habits outrank them almost everywhere. Limits: docs/data-model.md, "Digest priority".
+
+def _near_edge_gap(estimate: float, low: float, high: float, baseline: float) -> float:
+    """Signed distance from the baseline to the interval edge facing it: positive
+    when the interval excludes the baseline, whichever side it lies on."""
+    return low - baseline if estimate >= baseline else baseline - high
+
+
+def mean_priority(values: Sequence[float], baseline_mean: float) -> float | None:
+    """Digest priority of a continuous metric: the near-edge gap over the sample's
+    own standard deviation. None when there is no spread to divide by (fewer than
+    two values, or all of them equal)."""
+    if len(values) < 2:
+        return None
+    spread = stdev(values)
+    if spread == 0:
+        return None
+    mean, low, high = mean_interval(values, 0.95)
+    return _near_edge_gap(mean, low, high, baseline_mean) / spread
+
+
+def rate_priority(wins: int, n: int, global_rate: float) -> float | None:
+    """Digest priority of a win rate: the near-edge gap of its Wilson interval over
+    the spread of one game at the baseline rate, sqrt(p * (1 - p)). None with no
+    games, or with a baseline of exactly 0 or 1 (no spread)."""
+    spread = math.sqrt(global_rate * (1 - global_rate))
+    if n == 0 or spread == 0:
+        return None
+    low, high = wilson_interval(wins, n, Z_CLEAR)
+    return _near_edge_gap(wins / n, low, high, global_rate) / spread

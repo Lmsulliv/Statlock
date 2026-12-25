@@ -205,3 +205,13 @@ def cached_baseline_laning(conn: sqlite3.Connection, scope: Scope,
            scope.baseline_badges, tuple(my_hero_ids))
     return LIVE_BASELINE_CACHE.get_or_load(
         conn, key, lambda: queries.baseline_laning(conn, scope, my_hero_ids))
+
+
+def cached_baseline_early_deaths(conn: sqlite3.Connection, scope: Scope,
+                                 my_hero_ids: list[int]) -> dict:
+    """Cached `queries.baseline_early_deaths`. Same signature, key, and shape as
+    cached_baseline_performance (one share instead of a metric set)."""
+    key = ("early_deaths", scope.account_id, scope.game_mode, scope.baseline_era_ids,
+           scope.baseline_badges, tuple(my_hero_ids))
+    return LIVE_BASELINE_CACHE.get_or_load(
+        conn, key, lambda: queries.baseline_early_deaths(conn, scope, my_hero_ids))

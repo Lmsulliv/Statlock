@@ -508,6 +508,30 @@ a.btn {
   font-weight: 400;
 }
 
+.metric-direction {
+  display: block;
+  font-weight: 400;
+}
+
+/* Above/below the baseline. Always the text color: a shape, never a verdict.
+   Positioned so its .sr-only text stays inside the table's scroll area instead of
+   widening the page. */
+.direction {
+  position: relative;
+  margin-right: 4px;
+  color: var(--text);
+}
+
+/* Read out by screen readers, not drawn. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* Segmented toggle (Overall / In-lane) */
 .toggle {
   display: inline-flex;
@@ -724,6 +748,16 @@ a.btn {
   border-color: var(--border);
 }
 
+/* The gray labels are the long ones ("Not enough games yet: 2 of 5"). In a table they
+   take two lines at a fixed width rather than widening the column into a scroll. */
+.data-table .badge.tone-neutral {
+  width: max-content;
+  max-width: 124px;
+  white-space: normal;
+  line-height: 1.3;
+  border-radius: 12px;
+}
+
 .badge.tone-pos {
   color: var(--pos);
   border-color: var(--pos-dim);
@@ -804,6 +838,11 @@ a.btn {
   display: block;
   margin-bottom: 4px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.infotip-summary > span {
+  display: block;
 }
 
 /* A figure that no longer has a column of its own, stated between the numeric
@@ -1716,6 +1755,30 @@ a.btn {
   line-height: 1.5;
 }
 
+/* Habits: one collapsible card per hero, with its watch list collapsed inside. */
+.habit-hint {
+  margin: -6px 0 0;
+}
+
+.habit-hero > summary,
+.habit-watch > summary {
+  cursor: pointer;
+}
+
+.habit-hero > summary > * {
+  margin-right: 8px;
+  vertical-align: middle;
+}
+
+.habit-hero > .card-title,
+.habit-watch {
+  margin-top: 16px;
+}
+
+.habit-hero > .provisional-badge {
+  margin-top: 10px;
+}
+
 /* "What wins your games" sits above the two-column digest; give it room. */
 .improve-wins {
   margin-bottom: 18px;
@@ -2243,6 +2306,30 @@ a.btn {
   border-radius: var(--radius);
 }
 
+.glossary-panel {
+  width: min(340px, calc(100vw - 32px));
+  padding: 14px 16px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.glossary-panel dl,
+.glossary-panel dd {
+  margin: 0;
+}
+
+.glossary-panel dl > div + div {
+  margin-top: 12px;
+}
+
+.glossary-panel dt {
+  font-weight: 600;
+}
+
+.glossary-panel dd {
+  color: var(--text-muted);
+}
+
 .menu-item {
   padding: 7px 10px;
   border-radius: var(--radius);
@@ -2357,10 +2444,70 @@ a.toggle-opt.active {
   color: var(--text);
 }
 
-/* Focus areas: the top improvement calls as compact clickable cards. */
+/* The digest summary (Improvement and Overview): up to three things to work on,
+   with up to two strengths beside them, stacking on narrow screens. */
+.digest-summary {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 24px;
+}
+
+@media (max-width: 900px) {
+  .digest-summary {
+    grid-template-columns: 1fr;
+  }
+}
+
+.digest-count,
+.digest-note {
+  font-size: 12.5px;
+}
+
+.digest-count {
+  margin: 4px 0 10px;
+}
+
+.digest-note {
+  margin: 14px 0 0;
+}
+
+.improve-heading + .digest-summary {
+  margin-top: 14px;
+}
+
+/* The pooled block opens Improvement; Overview's own grid already spaces it there. */
+.across-heroes {
+  margin-bottom: 18px;
+}
+
+.overview > .across-heroes {
+  margin-bottom: 0;
+}
+
+/* Its bars and their labels need more room than the strip's text cards, so it goes
+   to one column sooner. */
+.across-heroes .focus-strip {
+  grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
+}
+
+.across-heroes .interval {
+  width: 100%;
+  min-width: 0;
+}
+
+.across-heroes > .provisional-badge {
+  margin-top: 12px;
+}
+
+/* The provisional chip is one long line; inside a narrow card it has to wrap. */
+.focus-card .provisional-badge {
+  white-space: normal;
+}
+
+/* The summary's entries as compact cards (links on Overview). */
 .focus-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: var(--gap);
 }
 
@@ -2377,7 +2524,7 @@ a.toggle-opt.active {
   text-decoration: none;
 }
 
-.focus-card:hover {
+a.focus-card:hover {
   border-color: var(--text-muted);
 }
 

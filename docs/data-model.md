@@ -548,6 +548,32 @@ A t-interval is the small-sample form of `x̄ ± z·SE`; the wider `t` multiplie
 
 There is deliberately **no shrinkage for means**. A principled normal-normal pull toward the baseline needs a prior-variance knob that is arbitrary and different per metric — complexity without clear benefit. And the one simple pull that would mirror the Beta shrinkage, `(n·x̄ + k·μ) / (n + k)`, is just a weighted average of `x̄` and the baseline `μ`, so it always lands on `x̄`'s side of `μ`; the "shrinkage agrees on direction" guard that earns the proportion verdict its *leaning* tier would be vacuous here and change no verdict. Shrinkage stays with win rate.
 
+**Early-death share** is the share of a player's games with at least one death at or before `LANE_END_S` (600 s, the same `<=` that lane deaths use). It is a rate, one yes or no per game, so it takes the Wilson interval and the proportion verdict above, not the t-interval. Fewer is better, so the assembly layer flips the tier, as it does for deaths. Each game is one of three things:
+
+- **Yes:** `kill_events` has a timed death of that player at or before the mark. How many there were makes no difference.
+- **No:** none is that early, and every death in `match_players.deaths` has a timed `kill_events` row.
+- **Unknown, left out:** none is known to be early, but some death records are missing or untimed. A game that ended before the mark is left out too, like Laning's "no mark, no row".
+
+It reads full metadata only: a provisional summary has no death times, so it is never counted as a "no". The baseline is the same share over the field's games on the heroes the player played, computed live with the predicates of the overall Performance baseline, and it is subject to the baseline sample floor. Like that baseline, it weights those heroes by how often the *field* plays them, not by how often the player does. Early deaths vary by hero (38% to 79% of games on the dev DB, 2026-12), so a player who mostly plays one of them is compared with a slightly different mix.
+
+**Games needed** (`stats.games_to_floor`) is how many more games a sample needs to reach `VERDICT_FLOOR`, and 0 once it has. Reaching the floor makes a verdict possible, never certain. The service reports it as `null` when more of the player's games could not lead to a verdict, because the baseline is missing or thin.
+
+**Digest priority** (`stats.mean_priority`, `stats.rate_priority`) orders digest entries whose units differ: a win rate is in points, deaths are per game, net worth is per minute. It is the distance from the baseline to the *nearest edge* of the 95% interval, divided by the spread of a single game, so it has no unit:
+
+```
+mean:      (|x̄ − μ| − t(n−1, 95%) · s/√n) / s            s = your own standard deviation
+win rate:  (low − p₀) or (p₀ − high), over √(p₀(1−p₀))    low, high = Wilson 95% bounds
+```
+
+Above 0 means the interval clears the baseline (a clear verdict, given the floors); at or below 0 means it doesn't, and closer to 0 is closer to confirmation. Using the near edge instead of the mean is what stops a wild five-game sample from outranking a steady fifty-game one. It is `null`, sorted last, when there is no spread to divide by. It orders entries that already have a verdict and never creates one.
+
+Its limits:
+
+- **It measures how unusual a gap is for you, not how much it matters.** Nothing here says a death costs more than a missed deny.
+- **Consistency inflates it.** `s` is your own spread, because the live baselines hold only means, so a very steady player scores higher for the same gap.
+- **It does not mix kinds fairly.** A single win or loss is far noisier than a per-game count, so habits swamp win rates: on the dev DB (2026-12) all of the top 20 merged confirmed weaknesses were habits. Ranking by plain effect size or by the t value put habits in the whole top 10 too. The digest therefore uses it only *within* habits; matchups and items keep their `delta` order. A summary across kinds should take the best of each kind instead of merging by this number.
+- **Related metrics each count.** Last hits and net worth move together, so one underlying habit can hold several places.
+
 ### Session / tilt analysis
 
 A separate, time-aware slice (the Tilt screen). The API exposes no session id, so a **session** is inferred from the gaps between an account's consecutive matches: a gap of `SESSION_GAP_S` seconds or more starts a new session. `SESSION_GAP_S = 3 hours` is the one knob, defined in `stats/sessions.py` (a pure module, like the rest of `stats/`).

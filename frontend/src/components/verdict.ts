@@ -1,5 +1,6 @@
 import type { Verdict, VerdictReason } from '../api/types'
 import { isFullRankRange, type Scope } from '../scope/useScope'
+import { GLOSSARY } from './glossaryTerms'
 
 // Display label, color tone, and a sort rank for each of the five verdict
 // tiers. Tone drives CSS only (significance, never magnitude): "clear" tiers are
@@ -7,36 +8,38 @@ import { isFullRankRange, type Scope } from '../scope/useScope'
 
 export const VERDICT_LABEL: Record<Verdict, string> = {
   clear_strength: 'Strength',
-  leaning_strength: 'Leaning strength',
-  not_enough_data: 'Neutral',
-  leaning_weakness: 'Leaning weakness',
+  leaning_strength: 'Possible strength',
+  not_enough_data: 'Too close to call',
+  leaning_weakness: 'Possible weakness',
   clear_weakness: 'Weakness',
 }
 
-// Mirror of stats/__init__.py VERDICT_FLOOR — used only to choose the neutral
-// label (not to compute anything; the stat is decided server-side).
+// Mirror of stats/__init__.py VERDICT_FLOOR — used only to choose and word the
+// neutral label (not to compute anything; the stat is decided server-side).
 export const VERDICT_FLOOR = 5
 
-// The neutral tier means three different things, so it reads three ways: a
-// baseline that is itself too small a sample (the server's verdict_reason says
-// so; thinBaselineNote says what helps), a genuinely thin personal sample ("need
-// more games"), or a real sample whose rate just sits too close to the baseline
-// to call ("inconclusive"). The thin baseline wins when both apply, since a wider
-// scope grows both samples.
+// The neutral tier means four different things, so it reads four ways: a baseline
+// that is itself too small a sample (the server's verdict_reason says so;
+// thinBaselineNote says what helps), no baseline at all, a genuinely thin personal
+// sample, or a real sample that just sits too close to the baseline to call. A
+// baseline problem wins over a thin personal sample, because more games would not
+// fix it. `gamesNeeded` is the server's games_needed, where a row has one: null
+// means exactly that no number of games would help.
 export function verdictLabel(
   verdict: Verdict,
   games: number,
   reason: VerdictReason = null,
+  gamesNeeded?: number | null,
 ): string {
-  if (reason === 'thin_baseline') return 'Thin baseline'
-  if (reason === 'no_comparison') return 'No comparison'
-  if (verdict === 'not_enough_data') {
-    return games < VERDICT_FLOOR ? 'Need more games' : 'Neutral'
-  }
+  if (reason === 'thin_baseline') return 'Too few baseline games'
+  if (reason === 'no_comparison' || gamesNeeded === null) return 'No comparison'
+  if (verdict === 'not_enough_data' && games < VERDICT_FLOOR)
+    return `Not enough games yet: ${games} of ${VERDICT_FLOOR}`
   return VERDICT_LABEL[verdict]
 }
 
-// The scope bar says why when there is no bracket above at all.
+// For a row with no baseline games at all. When that is because there is no bracket
+// above, the scope bar says why.
 export const NO_COMPARISON_TIP =
   'The comparison group has no recorded games here, so there is nothing to compare with.'
 
@@ -65,29 +68,34 @@ function wideningAdvice(scope: Scope): string {
 // Plain-language explainers for the shared info tooltips (no formulas). The bar
 // tip describes what the interval means; the verdict tip explains why a given
 // tier reads the way it does.
-export const INTERVAL_TIP =
-  "The bar shows the range we're 95% confident your true rate falls in. " +
-  'The tick marks the typical rate for comparable players — where your range ' +
-  'sits relative to it is what earns a verdict.'
+export const INTERVAL_TIP = `${GLOSSARY.interval.meaning} The dashed line marks the baseline.`
 
-// `games` defaults to Infinity so a caller without a sample count (the
-// IntervalBar) still gets a sensible sentence and never claims "too few games".
-// A thin baseline is explained by thinBaselineNote instead.
+// `games` defaults to Infinity so a caller without a sample count still gets a
+// sensible sentence and never claims "too few games". A thin or missing baseline is
+// explained by thinBaselineNote or NO_COMPARISON_TIP instead. `gamesNeeded` is the
+// server's count, for rows that have one, and `sample` says which games count ("on
+// Haze", "against Lash").
 export function verdictTip(
   verdict: Verdict,
   games: number = Infinity,
+  gamesNeeded?: number | null,
+  sample?: string,
 ): string {
   switch (verdict) {
     case 'clear_strength':
     case 'clear_weakness':
-      return 'Clear: the whole range sits on one side of the baseline, so the difference is real, not noise.'
+      return 'The whole range sits on one side of the baseline, so luck alone is unlikely to explain the gap.'
     case 'leaning_strength':
     case 'leaning_weakness':
-      return 'Leaning: your rate is off the baseline, but the range still touches it — a hint, not a firm call.'
+      return 'Your number is off the baseline, but the range still touches it: a hint, not a firm call.'
     default:
-      return games < VERDICT_FLOOR
-        ? 'Not enough data: too few games, so the range is too wide to say anything honest yet.'
-        : 'Not enough data: your range still includes the baseline, so we can’t call it either way.'
+      if (games < VERDICT_FLOOR)
+        return (
+          `Too few games${sample ? ` ${sample}` : ''} to say anything honest yet. ` +
+          `${gamesNeeded ? `After ${gamesNeeded} more` : `At ${VERDICT_FLOOR} games`}, ` +
+          'a verdict becomes possible, but not certain.'
+        )
+      return 'Your range still includes the baseline, so we can’t call it either way.'
   }
 }
 

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { MatchupRow } from '../../api/types'
 import { BaselineCell, DeltaCell, KillCountCell } from '../../components/cells'
+import { DirectionMarker } from '../../components/DirectionMarker'
 import { HeroIcon } from '../../components/HeroIcon'
 import { IntervalBar } from '../../components/IntervalBar'
 import { SampleSize } from '../../components/SampleSize'
@@ -57,7 +58,7 @@ const COLUMNS: Column[] = [
       key: 'delta',
       label: 'Adj. Δ',
       title:
-        'Shrinkage-adjusted rate minus the baseline; thin samples are pulled toward the baseline first. Shown at the end of the bar.',
+        'Shrinkage-adjusted rate minus the baseline; thin samples are pulled toward the baseline first. Shown at the end of the bar, with an arrow for which side of the baseline your rate is on.',
     },
   },
   {
@@ -69,7 +70,7 @@ const COLUMNS: Column[] = [
     key: 'verdict',
     label: 'Verdict',
     title:
-      'Weighs sample size and confidence, so a thin sample reads as inconclusive until a well-supported gap earns a verdict.',
+      'Weighs sample size and confidence, so a gap earns a verdict only when there are enough games behind it.',
   },
 ]
 
@@ -222,8 +223,15 @@ export function MatchupTable({
                 ciLow={r.ci_low}
                 ciHigh={r.ci_high}
                 globalRate={r.global_rate}
+                games={r.games}
+                baselineGames={r.global_matches}
                 verdict={r.verdict}
-                deltaLabel={<DeltaCell value={r.delta} games={r.games} />}
+                deltaLabel={
+                  <>
+                    <DirectionMarker delta={r.delta} games={r.games} />
+                    <DeltaCell value={r.delta} games={r.games} />
+                  </>
+                }
                 extraTip={rawDeltaTip(r.raw_delta, baselineName)}
               />
             </td>
@@ -236,6 +244,7 @@ export function MatchupTable({
                 games={r.games}
                 reason={r.verdict_reason}
                 baselineGames={r.global_matches}
+                sample={`against ${r.enemy_hero_name}`}
               />
             </td>
           </tr>

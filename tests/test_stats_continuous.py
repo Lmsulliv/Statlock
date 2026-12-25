@@ -21,6 +21,7 @@ from stats import (
     VERDICT_NOT_ENOUGH_DATA,
     Z_CLEAR,
     mean_interval,
+    mean_priority,
     mean_verdict,
 )
 
@@ -230,3 +231,37 @@ def test_property_healthy_baseline_never_changes_the_mean_verdict(values, baseli
        st.integers(min_value=1, max_value=BASELINE_FLOOR - 1))
 def test_property_thin_baseline_never_earns_a_mean_verdict(values, baseline, baseline_n):
     assert mean_verdict(values, baseline, baseline_n=baseline_n) == VERDICT_NOT_ENOUGH_DATA
+
+
+# ── Digest priority: ordering gaps measured in different units ───────────────
+
+def test_mean_priority_worked_example():
+    # mean 2, n = 9, t(8 df, 95%) = 2.306: (|2 - 5| - t * s / sqrt(9)) / s
+    values = [1, 1, 1, 2, 2, 2, 3, 3, 3]
+    s = stdev(values)
+    expected = (3 - 2.306 * s / 3) / s
+    assert mean_priority(values, 5) == pytest.approx(expected)
+
+
+def test_mean_priority_ignores_the_unit_and_the_direction():
+    values = [4, 6, 5, 7, 3]
+    assert mean_priority([v * 1000 for v in values], 9000) == pytest.approx(
+        mean_priority(values, 9))
+    assert mean_priority(values, 9) == pytest.approx(mean_priority(values, 1))   # mean 5
+
+
+def test_mean_priority_prefers_the_better_supported_of_two_equal_gaps():
+    assert mean_priority([4, 6] * 25, 7) > mean_priority([4, 6] * 3, 7)
+
+
+@pytest.mark.parametrize("values", [[], [3], [3, 3, 3, 3, 3]])
+def test_mean_priority_without_a_spread_is_unknown(values):
+    assert mean_priority(values, 10) is None
+
+
+@given(metric_samples(min_size=VERDICT_FLOOR), any_baseline)
+def test_property_mean_priority_is_positive_only_for_clear_verdicts(values, baseline):
+    priority = mean_priority(values, baseline)
+    assume(priority is not None and abs(priority) > 1e-6)
+    clear = mean_verdict(values, baseline) in (VERDICT_CLEAR_STRENGTH, VERDICT_CLEAR_WEAKNESS)
+    assert (priority > 0) == clear

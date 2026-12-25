@@ -8,6 +8,10 @@ interface Props {
   ciLow: number | null
   ciHigh: number | null
   globalRate: number | null
+  // The samples behind the rate and the baseline, stated in the tooltip. Required, so
+  // no bar can leave them out.
+  games: number
+  baselineGames: number
   verdict: Verdict
   // Win rates live on 0..1 and render as percentages. Continuous metrics (net
   // worth/min, KDA, ...) don't, so an optional linear `domain` maps raw values
@@ -24,6 +28,9 @@ interface Props {
 }
 
 const clamp = (x: number) => Math.max(0, Math.min(1, x))
+// The tooltip's win rates carry one more digit than the label on the bar.
+const pctExact = (x: number | null) => (x === null ? '—' : `${(x * 100).toFixed(1)}%`)
+const overGames = (n: number) => `over ${n.toLocaleString()} ${n === 1 ? 'game' : 'games'}`
 const pctLabel = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)}%`)
 
 // Win rate (or a continuous metric) rendered as a 95% confidence interval: a bar
@@ -39,6 +46,8 @@ export function IntervalBar({
   ciLow,
   ciHigh,
   globalRate,
+  games,
+  baselineGames,
   verdict,
   domain,
   format,
@@ -47,6 +56,7 @@ export function IntervalBar({
 }: Props) {
   const tone = VERDICT_TONE[verdict]
   const fmt = format ?? pctLabel
+  const exact = format ?? pctExact
 
   // Map a raw value to its 0..1 position on the bar: identity for win rates,
   // linear within [min, max] for a continuous domain.
@@ -55,15 +65,24 @@ export function IntervalBar({
   const left = (x: number) => `${(clamp(posOf(x)) * 100).toFixed(2)}%`
   const hasInterval = ciLow !== null && ciHigh !== null
 
-  const summary =
-    `${fmt(winrate)} · 95% CI ${fmt(ciLow)}–${fmt(ciHigh)}` +
-    (globalRate !== null ? ` · baseline ${fmt(globalRate)}` : ' · no baseline')
-  // The numeric summary leads the tip; the plain-language explainer follows.
+  // The exact numbers lead the tip; the plain-language explainer follows.
   // `extraTip` sits between them — it carries a figure that used to have its own
   // column, so it has to be readable, not merely implied.
   const tip = (
     <>
-      <strong className="infotip-summary">{summary}</strong>
+      <strong className="infotip-summary">
+        <span>{`You: ${exact(winrate)} ${overGames(games)}`}</span>
+        <span>
+          {hasInterval
+            ? `95% interval: ${exact(ciLow)} to ${exact(ciHigh)}`
+            : '95% interval: not enough games for one'}
+        </span>
+        <span>
+          {globalRate !== null
+            ? `Baseline: ${exact(globalRate)} ${overGames(baselineGames)}`
+            : 'Baseline: none at this scope'}
+        </span>
+      </strong>
       {extraTip && <span className="infotip-extra">{extraTip}</span>}
       {INTERVAL_TIP}
     </>

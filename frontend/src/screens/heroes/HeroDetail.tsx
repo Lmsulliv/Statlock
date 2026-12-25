@@ -188,15 +188,22 @@ function RecordBody({ record }: HeroCtx) {
           ciLow={record.ci_low}
           ciHigh={record.ci_high}
           globalRate={record.global_rate}
+          games={record.games}
+          baselineGames={record.global_matches}
           verdict={record.verdict}
         />
       </div>
       <div className={`hero-verdict tone-${VERDICT_TONE[record.verdict]}`}>
         <span className="hero-verdict-label">
-          {verdictLabel(record.verdict, record.games)}
+          {verdictLabel(record.verdict, record.games, null, record.games_needed)}
         </span>
         <span className="hero-verdict-why">
-          {verdictTip(record.verdict, record.games)}
+          {verdictTip(
+            record.verdict,
+            record.games,
+            record.games_needed,
+            `on ${record.hero_name}`,
+          )}
         </span>
       </div>
       {record.provisional && (

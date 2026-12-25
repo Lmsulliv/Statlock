@@ -69,6 +69,8 @@ export function HeroList({
               ciLow={h.ci_low}
               ciHigh={h.ci_high}
               globalRate={h.global_rate}
+              games={h.games}
+              baselineGames={h.global_matches}
               verdict={h.verdict}
             />
           </Link>

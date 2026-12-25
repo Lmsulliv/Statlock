@@ -382,7 +382,7 @@ def get_player_coverage(account_id: int = Depends(get_visible_account_id),
 @app.get("/api/improvement")
 def get_improvement(hero_id: int | None = None, scope: Scope = Depends(get_scope),
                     conn: sqlite3.Connection = Depends(get_conn)) -> dict:
-    return service.improvement(conn, scope, hero_id=hero_id)
+    return service.improvement_with_summary(conn, scope, hero_id=hero_id)
 
 
 @app.get("/api/tilt")

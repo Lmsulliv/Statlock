@@ -59,6 +59,10 @@ describe('Overview', () => {
         confirmed_strengths: [],
         watch_list: [],
         win_conditions: [],
+        summary: {
+          work_on: { entries: [{ ...focusEntry, association: null }], confirmed: 1, leaning: 0 },
+          strengths: { entries: [], confirmed: 0, leaning: 0 },
+        },
       },
       '/api/hero-records': heroRecords,
     })

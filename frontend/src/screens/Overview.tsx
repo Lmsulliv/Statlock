@@ -11,6 +11,7 @@ import type {
   SyncStatus,
 } from '../api/types'
 import { AccountProgressCard } from '../components/AccountProgressCard'
+import { AcrossHeroes } from '../components/AcrossHeroes'
 import { STATE_HELP, STATE_LABEL, UnavailableFix } from '../components/analysisState'
 import { CurrentRankBadge } from '../components/CurrentRankBadge'
 import { DemoProfileLink } from '../components/DemoProfileLink'
@@ -79,6 +80,9 @@ function OverviewBody({ data }: { data: OverviewData }) {
           once caught up — skipped on a public profile so an anonymous visitor
           never triggers that side effect. */}
       {!pin && <AccountProgressCard accountId={data.account_id} />}
+
+      {/* Leads for a player with too few games on every hero; nothing otherwise. */}
+      {normal && <AcrossHeroes />}
 
       {/* The 30-second hook: the digest's top calls, linking into Improvement. */}
       {normal && <FocusAreas />}

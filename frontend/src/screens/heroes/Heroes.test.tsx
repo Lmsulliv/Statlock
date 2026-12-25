@@ -73,10 +73,29 @@ describe('Heroes', () => {
     expect(within(section).getAllByText('Fixation').length).toBeGreaterThan(0)
     expect(within(section).getByText('7 of 12 games')).toBeInTheDocument()
     // Descriptive: never a verdict badge.
-    expect(within(section).queryByText(/Strength|Weakness|Neutral|Need more games/)).toBeNull()
+    expect(within(section).queryByText(/strength|weakness|too close|not enough games/i)).toBeNull()
   })
 
-  it('labels a matchup against a thin baseline "Thin baseline", not "Need more games"', async () => {
+  it('says how many games a thin hero has and needs', async () => {
+    // Scenario 61.
+    mockFetch({
+      ...baseRoutes,
+      '/api/hero-records': {
+        provisional: false,
+        heroes: [{ ...heroRecord(5, 'Haze', 2), games_needed: 3 }],
+      },
+      '/api/matchups': [],
+      '/api/items': [],
+      '/api/laning': [],
+      '/api/performance': emptyPerformance,
+    })
+    renderWithProviders(<Heroes />, { route: '/heroes' })
+
+    const label = await screen.findByText('Not enough games yet: 2 of 5')
+    expect(label.parentElement).toHaveTextContent('Too few games on Haze')
+  })
+
+  it('labels a matchup against a thin baseline as such, not as a thin personal sample', async () => {
     // Scenario 30: 200 personal games, but the global baseline is only 12 games.
     mockFetch({
       ...baseRoutes,
@@ -108,8 +127,8 @@ describe('Heroes', () => {
     renderWithProviders(<Heroes />, { route: '/heroes' })
 
     const lash = (await screen.findByText('Lash')).closest('tr') as HTMLElement
-    expect(within(lash).getByText('Thin baseline')).toBeInTheDocument()
-    expect(within(lash).queryByText(/Need more games|Neutral/)).toBeNull()
+    expect(within(lash).getByText('Too few baseline games')).toBeInTheDocument()
+    expect(within(lash).queryByText(/Not enough games|Too close/)).toBeNull()
   })
 
   it('hides the wins/losses split below the sample floor', async () => {
@@ -155,14 +174,14 @@ describe('Heroes', () => {
 
     const list = await screen.findByRole('navigation', { name: 'Played heroes' })
     // No verdict chip and no provisional chip anywhere in the selector.
-    expect(within(list).queryByText(/Need more games|Neutral|Strength|Weakness/)).toBeNull()
+    expect(within(list).queryByText(/not enough games|too close|strength|weakness/i)).toBeNull()
     expect(within(list).queryByText(/deepening as matches are analyzed/)).toBeNull()
     // A long name can be ellipsised, and the full name stays reachable.
     expect(within(list).getByTitle('Mo & Krill')).toHaveTextContent('Mo & Krill')
 
     // The verdict moved to the detail panel, stated in full rather than as a chip.
     const record = document.getElementById('hero-record') as HTMLElement
-    expect(within(record).getByText('Neutral')).toBeInTheDocument()
+    expect(within(record).getByText('Too close to call')).toBeInTheDocument()
     expect(within(record).getByText(/still includes the baseline/)).toBeInTheDocument()
     expect(within(record).getByText(/deepening as matches are analyzed/)).toBeInTheDocument()
   })

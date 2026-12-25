@@ -10,7 +10,7 @@ const fmtDelta = (x: number | null) =>
 
 // Below the stats floor a delta is just noise (a 3-0 record reads as +50 pts),
 // so we show a placeholder. At or above the floor the delta is real context
-// even when the verdict is still "Inconclusive" — so we always show the number
+// even when the verdict is still "Too close to call" — so we always show the number
 // there, and let the verdict column carry the significance call.
 export function DeltaCell({ value, games }: { value: number | null; games: number }) {
   if (games < VERDICT_FLOOR) {

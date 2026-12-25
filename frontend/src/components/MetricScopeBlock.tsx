@@ -1,5 +1,6 @@
 import type { MetricField, PerformanceRow } from '../api/types'
 import { MetricBaselineCell, NumberDeltaCell } from './cells'
+import { DirectionMarker } from './DirectionMarker'
 import { HeroIcon } from './HeroIcon'
 import { IntervalBar } from './IntervalBar'
 import { SampleSize } from './SampleSize'
@@ -12,7 +13,7 @@ const fmtNum = (x: number | null) =>
 // the row. Pure layout (the API owns the statistics): padded so whiskers don't
 // touch the edges, with a unit window fallback when everything collapses to one
 // value (e.g. a single game, or zero variance).
-function domainFor(m: MetricField): { min: number; max: number } {
+export function domainFor(m: MetricField): { min: number; max: number } {
   const xs = [m.mean, m.ci_low, m.ci_high, m.baseline_mean].filter(
     (x): x is number => x !== null && Number.isFinite(x),
   )
@@ -83,7 +84,9 @@ export function MetricScopeBlock({
             {showSample && <th>Sample</th>}
             <th className="col-interval">Mean &amp; 95% CI</th>
             <th>{baselineName ? `${baselineName} baseline` : 'Baseline'}</th>
-            <th className="col-delta">Δ vs baseline</th>
+            <th className="col-delta" title="The arrow shows which side of the baseline your number is on.">
+              Δ vs baseline
+            </th>
             <th>Verdict</th>
           </tr>
         </thead>
@@ -95,6 +98,7 @@ export function MetricScopeBlock({
               label={labelOf(m)}
               showSample={showSample}
               rowGames={row.games}
+              sample={row.scope === 'overall' ? 'across all your heroes' : `on ${row.hero_name}`}
             />
           ))}
         </tbody>
@@ -109,11 +113,13 @@ function MetricRow({
   label,
   showSample,
   rowGames,
+  sample,
 }: {
   m: MetricField
   label: string
   showSample: boolean
   rowGames: number
+  sample: string // whose games these are, for the verdict's explanation
 }) {
   // With the column hidden, a metric whose sample is SMALLER than the block's
   // game count (a sparse metric the API honestly reports its own n for) still
@@ -125,6 +131,8 @@ function MetricRow({
       <td title={m.higher_is_better ? 'Higher is better' : 'Lower is better'}>
         {label}
         {oddSample && <span className="muted metric-odd-sample"> {m.games} games</span>}
+        {/* The arrow says above or below, so the row has to say which is good. */}
+        {!m.higher_is_better && <span className="muted metric-direction">lower is better</span>}
       </td>
       {showSample && (
         <td>
@@ -137,6 +145,8 @@ function MetricRow({
           ciLow={m.ci_low}
           ciHigh={m.ci_high}
           globalRate={m.baseline_mean}
+          games={m.games}
+          baselineGames={m.baseline_games}
           verdict={m.verdict}
           domain={domainFor(m)}
           format={fmtNum}
@@ -146,6 +156,7 @@ function MetricRow({
         <MetricBaselineCell mean={m.baseline_mean} games={m.baseline_games} />
       </td>
       <td className="col-delta">
+        <DirectionMarker delta={m.delta} games={m.games} />
         <NumberDeltaCell value={m.delta} games={m.games} />
       </td>
       <td>
@@ -154,6 +165,8 @@ function MetricRow({
           games={m.games}
           reason={m.verdict_reason}
           baselineGames={m.baseline_games}
+          gamesNeeded={m.games_needed}
+          sample={sample}
         />
       </td>
     </tr>

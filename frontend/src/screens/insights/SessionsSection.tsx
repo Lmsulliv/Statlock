@@ -26,7 +26,7 @@ export function SessionsSection({ scope }: { scope: Scope }) {
         losses came right before it. Each group is judged against{' '}
         <strong>your own overall win rate</strong>, so a verdict means a real shift
         from how you usually play. Every rate shows its 95% interval, and thin
-        groups stay marked “not enough data.”
+        groups stay marked “not enough games yet.”
       </p>
       <QueryBoundary query={tilt}>
         {(data) => (data.overall.games === 0 ? <TiltEmpty /> : <TiltBody data={data} />)}
@@ -90,7 +90,7 @@ function TiltTable({ rows, firstHeader }: { rows: TiltBucket[]; firstHeader: str
           <th title="Shrinkage-adjusted rate minus your overall; thin samples are pulled toward your baseline first.">
             Adj. Δ
           </th>
-          <th title="Weighs sample size and confidence, so a thin bucket reads as inconclusive.">
+          <th title="Weighs sample size and confidence, so a gap earns a verdict only when there are enough games behind it.">
             Verdict
           </th>
         </tr>
@@ -108,6 +108,8 @@ function TiltTable({ rows, firstHeader }: { rows: TiltBucket[]; firstHeader: str
                 ciLow={r.ci_low}
                 ciHigh={r.ci_high}
                 globalRate={r.global_rate}
+                games={r.games}
+                baselineGames={r.global_matches}
                 verdict={r.verdict}
               />
             </td>

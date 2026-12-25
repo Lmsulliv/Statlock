@@ -81,13 +81,21 @@ describe('MetricScopeBlock', () => {
       route: '/performance?badge_min=50&badge_max=59',
     })
 
-    const badge = screen.getByText('Thin baseline')
-    expect(screen.queryByText('Need more games')).toBeNull()
+    const badge = screen.getByText('Too few baseline games')
+    expect(screen.queryByText(/Not enough games/)).toBeNull()
     await userEvent.setup().hover(badge)
     expect(screen.getByRole('tooltip')).toHaveTextContent(
       'The baseline here is only 12 games, too few for a reliable comparison. ' +
         'Try widening the rank range.',
     )
+  })
+
+  it('says how many games on the hero a thin metric has and needs', async () => {
+    // Scenario 61.
+    const thin: MetricField = { ...metric('deaths', 'Deaths', 2), games_needed: 3 }
+    render(<MetricScopeBlock row={row([thin], 2)} />)
+    await userEvent.setup().hover(screen.getByText('Not enough games yet: 2 of 5'))
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Too few games on Haze')
   })
 
   it('keeps the sample column by default', () => {

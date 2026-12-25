@@ -1,41 +1,30 @@
 import { useImprovement, usePlayedHeroes, useSyncStatus } from '../api/queries'
 import type {
+  HabitEntry,
+  HabitGroup,
   Improvement as ImprovementData,
   ImprovementEntry,
   WinCondition,
 } from '../api/types'
+import { AcrossHeroes } from '../components/AcrossHeroes'
 import { DemoProfileLink } from '../components/DemoProfileLink'
+import { iconUrl, lead, num, pct, versus } from '../components/digest'
+import { DigestSummary } from '../components/DigestSummary'
 import { EmptyState } from '../components/EmptyState'
 import { HeroIcon } from '../components/HeroIcon'
 import { ModeNotice } from '../components/ModeNotice'
+import { ProvisionalBadge } from '../components/ProvisionalBadge'
 import { QueryBoundary } from '../components/QueryBoundary'
 import { VerdictBadge } from '../components/VerdictBadge'
 import { useBaselineGroup, type BaselineGroup } from '../scope/comparison'
 import { GAME_MODE_NORMAL, useScope, type Scope } from '../scope/useScope'
 
-const pct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)}%`)
-
 // Signed percentage for the gap readout, e.g. +32% / -8%.
 const signedPct = (x: number) => `${x >= 0 ? '+' : ''}${Math.round(x * 100)}%`
 
-// "Against Haze" for a matchup, "With Soul Shredder" for an item — the entry's
-// kind picks the preposition; `subject` is the display name the server chose.
-// Exported for the Overview's Focus areas strip, which renders the same entries.
-export const lead = (e: ImprovementEntry) =>
-  e.kind === 'matchup' ? `Against ${e.subject}` : `With ${e.subject}`
-
-// "vs Mystic 55% (500 games)": the baseline is never named without its sample.
-export const versus = (e: ImprovementEntry, baselineName?: string) =>
-  `vs ${baselineName ?? 'a global'} ${pct(e.global_rate)} (${e.global_matches.toLocaleString()} games)`
-
-// Each kind carries its own art field; HeroIcon falls back to the initial when
-// the URL is null, so the same icon component serves heroes and items.
-export const iconUrl = (e: ImprovementEntry) =>
-  e.kind === 'matchup' ? (e.enemy_hero_image_url ?? null) : (e.item_image_url ?? null)
-
 export function Improvement() {
   const { scope } = useScope()
-  // The digest is built from matchup + item deltas, both Normal-only, so the
+  // The digest is built from matchups, items and habits, all Normal-only, so the
   // whole screen stays Normal-only.
   if (scope.gameMode !== GAME_MODE_NORMAL) {
     return (
@@ -68,14 +57,26 @@ function ImprovementBody({ scope }: { scope: Scope }) {
         {heroName ? `, scoped to ${heroName}` : ''}. Confirmed weaknesses and
         strengths have intervals that clear the baseline; the watch list
         collects large gaps that are still short of confirmation, kept separate
-        on purpose. Every rate is shown with its 95% interval.
+        on purpose. Every number is shown with its 95% interval.
       </p>
+      <AcrossHeroes />
       <QueryBoundary query={improvement}>
         {(data) =>
           isEmpty(data) && !group.unavailable ? (
-            <ImprovementEmpty heroName={heroName} />
+            <ImprovementEmpty heroName={heroName} pooled={Boolean(data.across_heroes)} />
           ) : (
             <>
+              {data.summary && !group.unavailable && (
+                <section className="card improve-wins">
+                  <h2 className="improve-heading">Start here</h2>
+                  <DigestSummary
+                    summary={data.summary}
+                    baselineName={group.name}
+                    allHeroes={scope.heroId === null}
+                    comparing={scope.compareTo !== null}
+                  />
+                </section>
+              )}
               <WinConditions
                 conditions={data.win_conditions}
                 heroName={heroName}
@@ -98,6 +99,11 @@ function ImprovementBody({ scope }: { scope: Scope }) {
                     heading="Item improvement"
                     kind="item"
                     data={data}
+                    heroName={heroName}
+                    baselineName={group.name}
+                  />
+                  <Habits
+                    groups={data.habits ?? []}
                     heroName={heroName}
                     baselineName={group.name}
                   />
@@ -177,8 +183,8 @@ function WinConditions({
     <section className="card improve-wins">
       <h2 className="improve-heading">What wins your games</h2>
       <p className="muted improve-hint">
-        Early-game conditions that, when they hold, lift your win rate — the
-        biggest lever first. Each splits your{heroName ? ` ${heroName}` : ''}{' '}
+        Early-game conditions that go with winning more of your games, largest
+        gap first. Each splits your{heroName ? ` ${heroName}` : ''}{' '}
         games and compares the two sides; only gaps the data supports are shown.
         {comparing &&
           ' “The field” here always means the players in your selected rank range,' +
@@ -202,7 +208,7 @@ function WinConditions({
                 <strong>{signedPct(c.gap)}</strong> swing.
               </span>{' '}
               <span className={`badge tone-${tierTone(c)}`}>
-                {c.tier === 'clear' ? 'Clear' : 'Leaning'}
+                {c.tier === 'clear' ? 'Clear' : 'Possible'}
               </span>
             </li>
           ))}
@@ -265,24 +271,131 @@ function ImprovementSection({
   )
 }
 
+// The digest's third part: per-hero metrics from Performance and Laning. One
+// collapsible card per hero, because a regular player has dozens of these. The
+// order of heroes and entries is the server's.
+function Habits({
+  groups,
+  heroName,
+  baselineName,
+}: {
+  groups: HabitGroup[]
+  heroName: string | null
+  baselineName: BaselineGroup['name']
+}) {
+  return (
+    <section className="improve-half">
+      <h2 className="improve-heading">Habits by hero</h2>
+      <p className="muted improve-hint habit-hint">
+        Your per-game and lane-end numbers on each hero, next to other players of
+        that same hero. Full-game numbers are partly a result of winning or losing,
+        not only a cause; the lane-end ones are less affected.
+      </p>
+      {groups.length === 0 ? (
+        <p className="muted">
+          {heroName
+            ? `No habit on ${heroName} stands out yet at this scope.`
+            : 'No habit stands out at the current scope.'}
+        </p>
+      ) : (
+        groups.map((g, i) => (
+          <HabitHero key={g.hero_id} group={g} open={i === 0} baselineName={baselineName} />
+        ))
+      )}
+    </section>
+  )
+}
+
+function HabitHero({
+  group,
+  open,
+  baselineName,
+}: {
+  group: HabitGroup
+  open: boolean
+  baselineName: BaselineGroup['name']
+}) {
+  const { confirmed_weaknesses: weak, confirmed_strengths: strong, watch_list: watch } = group
+  const counts = [
+    weak.length > 0 && `${weak.length} ${weak.length === 1 ? 'weakness' : 'weaknesses'}`,
+    strong.length > 0 && `${strong.length} ${strong.length === 1 ? 'strength' : 'strengths'}`,
+    watch.length > 0 && `${watch.length} to watch`,
+  ].filter(Boolean)
+  return (
+    <details className="card habit-hero" open={open}>
+      <summary>
+        <HeroIcon name={group.hero_name} url={group.hero_image_url} />
+        <strong>{group.hero_name}</strong>
+        <span className="muted">{counts.join(' · ')}</span>
+      </summary>
+      {group.provisional && <ProvisionalBadge show />}
+      {weak.length > 0 && (
+        <>
+          <h3 className="card-title">Confirmed weaknesses</h3>
+          <HabitList entries={weak} baselineName={baselineName} />
+        </>
+      )}
+      {strong.length > 0 && (
+        <>
+          <h3 className="card-title">Confirmed strengths</h3>
+          <HabitList entries={strong} baselineName={baselineName} />
+        </>
+      )}
+      {watch.length > 0 && (
+        <details className="habit-watch">
+          <summary>Watch list ({watch.length})</summary>
+          <p className="muted">Not confirmed: many of these fade with more games.</p>
+          <HabitList entries={watch} baselineName={baselineName} watch />
+        </details>
+      )}
+    </details>
+  )
+}
+
+function HabitList({
+  entries,
+  baselineName,
+  watch = false,
+}: {
+  entries: HabitEntry[]
+  baselineName: BaselineGroup['name']
+  watch?: boolean
+}) {
+  return (
+    <ul className="improve-list">
+      {entries.map((e) => (
+        <li key={`${e.report}-${e.key}`} className="improve-item">
+          <span>
+            <strong>{lead(e)}</strong> ({e.games} games): you average {num(e.mean)}{' '}
+            {versus(e, baselineName)} [CI {num(e.ci_low)}–{num(e.ci_high)}].
+            {watch && <span className="muted"> Need more games to confirm.</span>}
+          </span>{' '}
+          <VerdictBadge verdict={e.verdict} games={e.games} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 const isEmpty = (d: ImprovementData) =>
   d.confirmed_weaknesses.length === 0 &&
   d.confirmed_strengths.length === 0 &&
   d.watch_list.length === 0 &&
-  d.win_conditions.length === 0
+  d.win_conditions.length === 0 &&
+  (d.habits ?? []).length === 0
 
 // Nothing confirmed yet: explain why with live sync counts rather than a blank
 // screen (presentation rule 5 / scenario 6).
-function ImprovementEmpty({ heroName }: { heroName: string | null }) {
+// `pooled`: the across-all-heroes block above does have something to report.
+function ImprovementEmpty({ heroName, pooled }: { heroName: string | null; pooled: boolean }) {
   const sync = useSyncStatus()
+  const nothing = pooled ? 'Nothing to report hero by hero yet.' : 'Nothing to report yet.'
   return (
-    <EmptyState
-      title={heroName ? `Nothing to report for ${heroName} yet.` : 'Nothing to report yet.'}
-    >
+    <EmptyState title={heroName ? `Nothing to report for ${heroName} yet.` : nothing}>
       <p>
         Your confirmed strengths and weaknesses — the matchups and items where
-        your win rate clearly departs from the baseline, plus what tends to win
-        your games — will appear here.
+        your win rate clearly departs from the baseline, your habits on each hero,
+        plus what tends to win your games — will appear here.
       </p>
       <QueryBoundary query={sync}>
         {(s) => (
@@ -301,8 +414,8 @@ function ImprovementEmpty({ heroName }: { heroName: string | null }) {
             ) : (
               <p>
                 {heroName
-                  ? `No matchup or item on ${heroName} has enough evidence to call yet. `
-                  : 'No matchup or item has enough evidence to call yet. '}
+                  ? `No matchup, item or habit on ${heroName} has enough evidence to call yet. `
+                  : 'No matchup, item or habit has enough evidence to call yet. '}
                 Keep playing, or lower <strong>Min games</strong> / widen the rank
                 range to see softer signals.
               </p>

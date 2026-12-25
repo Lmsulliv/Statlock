@@ -32,6 +32,8 @@ from stats import (
     Z_CLEAR,
     Z_LEAN,
     baseline_is_thin,
+    games_to_floor,
+    rate_priority,
     shrunk_rate,
     split_tier,
     verdict,
@@ -355,3 +357,45 @@ def _disjoint(wins_a, n_a, wins_b, n_b, z):
     low_a, high_a = wilson_interval(wins_a, n_a, z)
     low_b, high_b = wilson_interval(wins_b, n_b, z)
     return low_a >= high_b or low_b >= high_a
+
+
+# ── Digest priority: the win-rate half ───────────────────────────────────────
+# The continuous half, and what the number means, is in test_stats_continuous.py.
+
+def test_rate_priority_is_the_near_edge_in_single_game_spreads():
+    # At a 50% baseline one game's spread is 0.5.
+    low, _ = wilson_interval(40, 50)
+    _, high = wilson_interval(10, 50)
+    assert rate_priority(40, 50, 0.5) == pytest.approx((low - 0.5) / 0.5)
+    assert rate_priority(10, 50, 0.5) == pytest.approx((0.5 - high) / 0.5)
+
+
+def test_rate_priority_prefers_the_better_supported_of_two_equal_gaps():
+    assert rate_priority(40, 50, 0.5) > rate_priority(8, 10, 0.5)
+
+
+@pytest.mark.parametrize("wins, n, global_rate", [(0, 0, 0.5), (3, 10, 0.0), (3, 10, 1.0)])
+def test_rate_priority_without_games_or_spread_is_unknown(wins, n, global_rate):
+    assert rate_priority(wins, n, global_rate) is None
+
+
+@given(wins_and_n(min_n=VERDICT_FLOOR), st.floats(min_value=0.01, max_value=0.99))
+def test_property_rate_priority_is_positive_only_for_clear_verdicts(wins_n, global_rate):
+    wins, n = wins_n
+    clear = verdict(wins, n, global_rate) in (VERDICT_CLEAR_STRENGTH, VERDICT_CLEAR_WEAKNESS)
+    assert (rate_priority(wins, n, global_rate) > 0) == clear
+
+
+# ── Games still missing before a verdict is possible (scenario 61) ───────────
+
+@pytest.mark.parametrize("n, missing", [
+    (0, VERDICT_FLOOR), (2, VERDICT_FLOOR - 2), (VERDICT_FLOOR - 1, 1),
+    (VERDICT_FLOOR, 0), (VERDICT_FLOOR + 40, 0)])
+def test_games_to_floor_counts_down_and_stops_at_zero(n, missing):
+    assert games_to_floor(n) == missing
+
+
+def test_a_lopsided_record_can_earn_a_verdict_exactly_when_none_are_missing():
+    for n in range(1, 2 * VERDICT_FLOOR):
+        earned = verdict(n, n, 0.05) != VERDICT_NOT_ENOUGH_DATA
+        assert earned == (games_to_floor(n) == 0)

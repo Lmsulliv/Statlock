@@ -30,7 +30,7 @@ export function PlayersSection({ scope }: { scope: Scope }) {
         judged against <strong>your own win rate</strong> over the same matches, so
         a verdict means you do better or worse with (or against) that player than
         you usually do. Every rate shows its 95% interval, and players you've only
-        met a few times stay “not enough data.” Switching to <strong>in-lane</strong>{' '}
+        met a few times stay “not enough games yet.” Switching to <strong>in-lane</strong>{' '}
         keeps only the teammates and opponents who shared your lane pairing, so a
         co-player's shared-game count drops accordingly.
       </p>
@@ -51,7 +51,7 @@ function RecurringBody({ data }: { data: RecurringPlayersResponse }) {
         {data.overall.games.toLocaleString()} games · baseline is {baseline},{' '}
         {pct(data.overall.winrate)} · a player is listed once you've shared at
         least {data.min_co_occurrence} games; thinner than that and they're left
-        off, and under the verdict floor they read “not enough data.”
+        off, and under the verdict floor they read “not enough games yet.”
       </p>
 
       <div className="team-cols">
@@ -102,7 +102,7 @@ function RecurringTable({ rows, firstHeader }: { rows: RecurringPlayer[]; firstH
           <th title="Shrinkage-adjusted rate minus your overall; thin samples are pulled toward your baseline first.">
             Adj. Δ
           </th>
-          <th title="Weighs sample size and confidence, so a thin record reads as inconclusive.">
+          <th title="Weighs sample size and confidence, so a gap earns a verdict only when there are enough games behind it.">
             Verdict
           </th>
         </tr>
@@ -125,6 +125,8 @@ function RecurringTable({ rows, firstHeader }: { rows: RecurringPlayer[]; firstH
                 ciLow={r.ci_low}
                 ciHigh={r.ci_high}
                 globalRate={r.global_rate}
+                games={r.games}
+                baselineGames={r.global_matches}
                 verdict={r.verdict}
               />
             </td>

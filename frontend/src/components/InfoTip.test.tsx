@@ -50,13 +50,13 @@ describe('VerdictBadge with InfoTip', () => {
     expect(container.querySelector('[title]')).toBeNull()
 
     await user.tab()
-    expect(screen.getByRole('tooltip')).toHaveTextContent(/Clear:/)
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/whole range sits on one side/)
   })
 
   it('explains the small-sample neutral case in plain words', async () => {
     const user = userEvent.setup()
     render(<VerdictBadge verdict="not_enough_data" games={2} />)
     await user.tab()
-    expect(screen.getByRole('tooltip')).toHaveTextContent(/too few games/)
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/Too few games/)
   })
 })

@@ -916,6 +916,55 @@ def baseline_laning(conn: sqlite3.Connection, scope: Scope,
     return out
 
 
+# ── Early deaths (share of games with a death before the lane-end mark) ───────
+
+# One player-game's answer to "did they die by the lane-end mark?": 1, 0, or NULL
+# when the death records can't say. It is only 0 when every recorded death has a
+# time and none is early, so a missing or untimed one never passes for a "no".
+# LANE_END_S is inlined for the same reason as in LANING_METRICS.
+_EARLY_DEATH_EXPR = (
+    "(SELECT CASE WHEN COUNT(CASE WHEN ke.game_time_s"
+    f" <= {LANE_END_S} THEN 1 END) > 0 THEN 1"
+    "             WHEN COUNT(ke.game_time_s) >= mp.deaths THEN 0 END"
+    "   FROM kill_events ke"
+    "  WHERE ke.match_id = mp.match_id AND ke.victim_slot = mp.player_slot)")
+
+# Both sides count the same way: COUNT and SUM skip the NULL (unknown) games, and a
+# match that ended before the mark is left out. Reading match_players directly keeps
+# provisional summaries, which have no death times, out of it.
+_EARLY_DEATH_COUNTS = (
+    f"SELECT COUNT({_EARLY_DEATH_EXPR}) AS games,"
+    f" COALESCE(SUM({_EARLY_DEATH_EXPR}), 0) AS games_with"
+    " FROM match_players mp"
+    " JOIN matches m ON m.match_id = mp.match_id"
+    f" WHERE m.game_mode = ? AND m.duration_s >= {LANE_END_S}")
+
+
+def personal_early_deaths(conn: sqlite3.Connection, scope: Scope) -> dict:
+    """{games, games_with}: the account's scoped games that can be judged, and those
+    with at least one death at or before the lane-end mark. Same era/badge/game-mode
+    predicates as personal_laning."""
+    era_sql, era_params = _time_clause(scope, "m")
+    badge_sql, badge_params = _badge_clause(scope, "mp.team")
+    return dict(conn.execute(
+        _EARLY_DEATH_COUNTS + " AND mp.account_id = ?" + era_sql + badge_sql,
+        [scope.game_mode, scope.account_id] + era_params + badge_params).fetchone())
+
+
+def baseline_early_deaths(conn: sqlite3.Connection, scope: Scope,
+                          my_hero_ids: list[int]) -> dict:
+    """The same two counts over everyone else's games on the heroes you played:
+    the rate twin of baseline_performance's pooled "overall" entry."""
+    era_sql, era_params = _baseline_time_clause(scope, "m")
+    badge_sql, badge_params = _baseline_badge_clause(scope, "mp.team")
+    hero_ph = ",".join("?" for _ in my_hero_ids)
+    return dict(conn.execute(
+        _EARLY_DEATH_COUNTS + f" AND mp.account_id != ? AND mp.hero_id IN ({hero_ph})"
+        + era_sql + badge_sql,
+        [scope.game_mode, scope.account_id, *my_hero_ids] + era_params + badge_params
+    ).fetchone())
+
+
 # ── Reference name lookups ───────────────────────────────────────────────────
 
 def hero_names(conn: sqlite3.Connection) -> dict[int, str]:

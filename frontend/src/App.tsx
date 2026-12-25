@@ -1,6 +1,7 @@
 import { NavLink, Route, Routes, matchPath, useLocation } from 'react-router-dom'
 import { useCanManage } from './api/useCanManage'
 import { AuthControls } from './components/AuthControls'
+import { Glossary } from './components/Glossary'
 import { HeaderMenu } from './components/HeaderMenu'
 import { RedirectWithScope } from './components/RedirectWithScope'
 import { SyncIndicator } from './components/SyncIndicator'
@@ -80,6 +81,7 @@ function AppChrome({ pinned }: { pinned: boolean }) {
         </nav>
         <div className="header-tools">
           <SyncIndicator />
+          <Glossary />
           {/* No management surfaces on a public profile: the gear menu and login
               controls stay off under a pin (the API enforces writes regardless). */}
           {!pinned && <HeaderMenu />}

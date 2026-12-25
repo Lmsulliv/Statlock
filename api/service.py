@@ -9,6 +9,7 @@ Imports stats, tracker, and ingest (to reuse account registration) only; never
 FastAPI, so the CLI stays lightweight.
 """
 import dataclasses
+import itertools
 import json
 import logging
 import math
@@ -25,7 +26,9 @@ from stats import (
     VERDICT_REASON_NO_COMPARISON,
     VERDICT_REASON_THIN_BASELINE,
     baseline_is_thin,
+    games_to_floor,
     mean_interval,
+    mean_priority,
     mean_verdict,
     shrunk_rate,
     split_tier,
@@ -245,6 +248,15 @@ def _empty_reason(scope: Scope) -> str | None:
     """verdict_reason for a population-baselined row with no baseline games: named
     only when the viewer chose the comparison group that turned out empty."""
     return VERDICT_REASON_NO_COMPARISON if scope.compare_to else None
+
+
+def _games_needed(games: int, baseline_n: int) -> int | None:
+    """How many more of the player's games before a population-baselined row can
+    earn a verdict. None when no number of them would do it: the baseline itself is
+    missing or thin."""
+    if baseline_n == 0 or baseline_is_thin(baseline_n):
+        return None
+    return games_to_floor(games)
 
 
 def _stat_fields(wins: int, games: int, global_wins: int, global_matches: int,
@@ -567,7 +579,9 @@ def _metric_fields(values: list[float], baseline_mean: float | None,
     marked not_enough_data, so the screen never compares against nothing. Every
     caller's baseline is a population sample, so a thin one (below the baseline
     floor) withholds the verdict and is reported as verdict_reason="thin_baseline".
-    empty_reason is the verdict_reason when there is no baseline (_empty_reason)."""
+    empty_reason is the verdict_reason when there is no baseline (_empty_reason).
+    `priority` is the digest's sort key (stats.mean_priority), None when unknown.
+    `games_needed` is how many games are missing before a verdict is possible."""
     n = len(values)
     raw_mean = ci_low = ci_high = None
     if n:
@@ -591,11 +605,14 @@ def _metric_fields(values: list[float], baseline_mean: float | None,
             "delta": _round(raw_mean - baseline_mean, _METRIC_DP) if raw_mean is not None else None,
             "verdict": tier,
             "verdict_reason": _thin_reason(baseline_n),
+            "priority": _round(mean_priority(values, baseline_mean)),
+            "games_needed": _games_needed(n, baseline_n),
         })
     else:
         fields.update({"baseline_mean": None, "baseline_games": 0,
                        "delta": None, "verdict": VERDICT_NOT_ENOUGH_DATA,
-                       "verdict_reason": empty_reason})
+                       "verdict_reason": empty_reason, "priority": None,
+                       "games_needed": None})
     return fields
 
 
@@ -866,14 +883,16 @@ def _last_hit_lead(row: dict, base: dict | None) -> bool | None:
     return row["last_hits"] > base["last_hits"]
 
 
+# `metric` is the LANING_METRICS key the condition splits on: the digest summary
+# cites a condition beside a lane-end habit about that same stat.
 WIN_CONDITIONS = [
-    {"key": "won_lane", "label": "Won the lane",
+    {"key": "won_lane", "metric": "net_worth", "label": "Won the lane",
      "description": "Net worth at lane end at or above the field baseline",
      "predict": _won_lane},
-    {"key": "clean_laning", "label": "Clean laning",
+    {"key": "clean_laning", "metric": "lane_deaths", "label": "Clean laning",
      "description": f"At most {CLEAN_LANE_MAX_DEATHS} lane death(s) before lane end",
      "predict": _clean_laning},
-    {"key": "last_hit_lead", "label": "Last-hit lead",
+    {"key": "last_hit_lead", "metric": "last_hits", "label": "Last-hit lead",
      "description": "Last hits at lane end above the field baseline",
      "predict": _last_hit_lead},
 ]
@@ -939,18 +958,164 @@ def win_conditions(conn: sqlite3.Connection, scope: Scope,
     return out
 
 
+# Which digest list a verdict belongs in. A verdict not named here (not enough
+# data) is in none, and only a confirmed one can leave the watch list (scenario 5).
+_DIGEST_LIST = {
+    VERDICT_CLEAR_WEAKNESS: "confirmed_weaknesses",
+    VERDICT_CLEAR_STRENGTH: "confirmed_strengths",
+    VERDICT_LEANING_WEAKNESS: "watch_list",
+    VERDICT_LEANING_STRENGTH: "watch_list",
+}
+
+
+def _priority_order(entry: dict) -> tuple:
+    """Sort key: highest priority first, unknown (None) last."""
+    p = entry["priority"]
+    return (p is None, -(p or 0.0))
+
+
+def _habit_group_order(group: dict) -> tuple:
+    """Sort key: heroes with a confirmed weakness first, by their top one (the
+    lists are already sorted); the rest A->Z."""
+    weaknesses = group["confirmed_weaknesses"]
+    top = _priority_order(weaknesses[0]) if weaknesses else ()
+    return (not weaknesses, top, group["hero_name"].lower())
+
+
+def _summary_hero_ids(conn: sqlite3.Connection, scope: Scope) -> set[int]:
+    """Heroes with at least one scoped match still awaiting full metadata."""
+    return {r["hero_id"] for r in queries.personal_performance(conn, scope)
+            if _is_provisional([r])}
+
+
+def _habits(conn: sqlite3.Connection, scope: Scope, hero_id: int | None) -> list[dict]:
+    """The digest's third entry kind: per-hero metrics from Performance and Laning
+    that earned a verdict there, one group per hero. Nothing is recomputed: each
+    entry IS that screen's metric row, tagged with its hero and `report`. The
+    pooled overall row is left out, since a habit is always about one hero.
+
+    A group is provisional when it has a Performance entry and any of that hero's
+    matches is a discovery summary; Laning only ever reads full metadata."""
+    perf = performance(conn, scope)
+    summary_heroes = _summary_hero_ids(conn, scope) if perf["provisional"] else set()
+
+    groups: dict[int, dict] = {}
+    for report, rows in (("performance", perf["rows"]), ("laning", laning(conn, scope))):
+        for row in rows:
+            hid = row["hero_id"]
+            if hid is None or hero_id not in (None, hid):
+                continue
+            hero = {k: row[k] for k in ("hero_id", "hero_name", "hero_image_url")}
+            for metric in row["metrics"]:
+                target = _DIGEST_LIST.get(metric["verdict"])
+                if target is None or metric["games"] < scope.min_games:
+                    continue
+                group = groups.setdefault(hid, {
+                    **hero, "provisional": False,
+                    "confirmed_weaknesses": [], "confirmed_strengths": [], "watch_list": []})
+                group[target].append({**metric, "kind": "habit", "report": report, **hero})
+                if report == "performance" and hid in summary_heroes:
+                    group["provisional"] = True
+
+    for group in groups.values():
+        for name in ("confirmed_weaknesses", "confirmed_strengths", "watch_list"):
+            group[name].sort(key=_priority_order)
+    return sorted(groups.values(), key=_habit_group_order)
+
+
+# ── Digest summary (what the digest leads with) ───────────────────────────────
+
+_WORK_ON_LIMIT = 3
+_STRENGTHS_LIMIT = 2
+
+# Lane-end metrics whose full-game version has another key (denies and last hits
+# share theirs). One stat on one hero takes one place in the summary.
+_FULL_GAME_KEY = {"net_worth": "net_worth_per_min", "lane_deaths": "deaths"}
+
+
+def _one_per_stat(habits: list[dict]) -> list[dict]:
+    """Drop a habit that repeats an earlier one's stat on the same hero."""
+    seen, kept = set(), []
+    for h in habits:
+        stat = (h["hero_id"], _FULL_GAME_KEY.get(h["key"], h["key"]))
+        if stat not in seen:
+            seen.add(stat)
+            kept.append(h)
+    return kept
+
+
+def _take_turns(*ranked_lists: list[dict]) -> list[dict]:
+    """The first of each list, then the second of each, and so on."""
+    return [e for turn in itertools.zip_longest(*ranked_lists) for e in turn if e is not None]
+
+
+def _summary_side(digest: dict, confirmed_list: str, confirmed: str, leaning: str,
+                  limit: int) -> dict:
+    """One side of the summary: confirmed entries first, then the watch-list entries
+    leaning the same way. Within each tier the kinds take turns, each in its own
+    order, because no single number ranks them fairly (docs/data-model.md, "Digest
+    priority"). The counts cover every digest entry, not only the ones shown."""
+    def of(list_name: str, verdict_: str) -> tuple[list[dict], list[dict]]:
+        rates = [e for e in digest[list_name] if e["verdict"] == verdict_]
+        habits = [{**e, "provisional": g["provisional"] and e["report"] == "performance"}
+                  for g in digest["habits"] for e in g[list_name] if e["verdict"] == verdict_]
+        return rates, sorted(habits, key=_priority_order)
+
+    tiers = [of(confirmed_list, confirmed), of("watch_list", leaning)]
+    # Across both tiers, so a leaning lane-end stat can't repeat a confirmed one.
+    kept = _one_per_stat([h for _, habits in tiers for h in habits])
+    entries = []
+    for (rates, _), verdict_ in zip(tiers, (confirmed, leaning)):
+        entries += _take_turns([h for h in kept if h["verdict"] == verdict_],
+                               [e for e in rates if e["kind"] == "matchup"],
+                               [e for e in rates if e["kind"] == "item"])
+    n_confirmed, n_leaning = (len(rates) + len(habits) for rates, habits in tiers)
+    return {"entries": entries[:limit], "confirmed": n_confirmed, "leaning": n_leaning}
+
+
+def _association(entry: dict, conditions: list[dict]) -> dict | None:
+    """The surfaced win condition about this lane-end habit's stat, when holding it
+    goes with winning more of the player's games. An association, never an effect."""
+    if entry["kind"] != "habit" or entry["report"] != "laning":
+        return None
+    keys = {c["key"] for c in WIN_CONDITIONS if c["metric"] == entry["key"]}
+    return next((c for c in conditions if c["key"] in keys and c["gap"] > 0), None)
+
+
+def _summary(digest: dict, hero_names: dict[int, str]) -> dict:
+    """The digest's opening: a few things to work on and a few strengths, picked from
+    its own lists so that no screen has to choose."""
+    summary = {
+        "work_on": _summary_side(digest, "confirmed_weaknesses", VERDICT_CLEAR_WEAKNESS,
+                                 VERDICT_LEANING_WEAKNESS, _WORK_ON_LIMIT),
+        "strengths": _summary_side(digest, "confirmed_strengths", VERDICT_CLEAR_STRENGTH,
+                                   VERDICT_LEANING_STRENGTH, _STRENGTHS_LIMIT),
+    }
+    for side in summary.values():
+        side["entries"] = [
+            {**e, "association": _association(e, digest["win_conditions"]),
+             **({"hero_name": hero_names.get(e["hero_id"], str(e["hero_id"]))}
+                if e["kind"] == "item" else {})}
+            for e in side["entries"]]
+    return summary
+
+
 def improvement(conn: sqlite3.Connection, scope: Scope,
                 hero_id: int | None = None) -> dict:
     """A short ranked digest across matchups and items: confirmed weaknesses,
     confirmed strengths, and a watch list of large-but-unconfirmed deltas.
     An unconfirmed delta never appears outside the watch list (scenario 5).
 
+    `habits` holds the third kind, per-hero metrics, in its own groups with the
+    same three lists each (_habits). improvement_with_summary adds the short opening
+    picked from all of these.
+
     When hero_id is given, the whole digest is scoped to that one hero: only its
-    matchups and item rows feed the digest. When it is None, the input is the
+    matchups, item rows and habits feed the digest. When it is None, the input is the
     across-all-heroes set (matchups aggregated over every played hero, item rows
     from each played hero)."""
     empty = {"confirmed_weaknesses": [], "confirmed_strengths": [],
-             "watch_list": [], "win_conditions": []}
+             "watch_list": [], "win_conditions": [], "habits": []}
     resolved = _resolved(conn, scope)
     if resolved is None:
         return empty
@@ -982,7 +1147,68 @@ def improvement(conn: sqlite3.Connection, scope: Scope,
     return {"confirmed_weaknesses": weaknesses,
             "confirmed_strengths": strengths,
             "watch_list": watch,
-            "win_conditions": win_conditions(conn, resolved, hero_id)}
+            "win_conditions": win_conditions(conn, resolved, hero_id),
+            "habits": _habits(conn, resolved, hero_id)}
+
+
+# ── Across all your heroes (for a player with few games on every one) ─────────
+
+# The overall row's metrics the block leads with, in display order. The rest stay on
+# Performance.
+_ACROSS_HEROES_METRICS = ("deaths", "net_worth_per_min")
+
+
+def _early_deaths(conn: sqlite3.Connection, scope: Scope, hero_ids: list[int]) -> dict | None:
+    """The share of the player's games with a death before the lane-end mark, against
+    the field on the same heroes. A rate, so _stat_fields does the math; dying early is
+    bad, so the tier is flipped as it is for deaths. None when no game can be judged
+    (none analyzed yet), because an unknown share is not a share of zero."""
+    mine = queries.personal_early_deaths(conn, scope)
+    if mine["games"] == 0:
+        return None
+    field = cache.cached_baseline_early_deaths(conn, scope, hero_ids)
+    stat = _stat_fields(mine["games_with"], mine["games"], field["games_with"],
+                        field["games"], population=True, empty_reason=_empty_reason(scope))
+    return {
+        **mine,
+        "rate": stat["winrate"], "ci_low": stat["ci_low"], "ci_high": stat["ci_high"],
+        "baseline_rate": stat["global_rate"], "baseline_games": stat["global_matches"],
+        "verdict": _VERDICT_FLIP[stat["verdict"]],
+        "verdict_reason": stat["verdict_reason"],
+        "games_needed": _games_needed(mine["games"], field["games"]),
+    }
+
+
+def _across_heroes(conn: sqlite3.Connection, scope: Scope) -> dict | None:
+    """What the digest leads with when no single hero has enough games to judge: a few
+    numbers pooled over all of them. None once any hero reaches the verdict floor, or
+    with no games at all. The pooled metrics ARE Performance's overall row."""
+    resolved = _resolved(conn, scope)
+    if resolved is None:
+        return None
+    perf = performance(conn, resolved)
+    heroes = [r for r in perf["rows"] if r["scope"] == "hero"]
+    if not heroes or any(games_to_floor(r["games"]) == 0 for r in heroes):
+        return None
+    overall = next(r for r in perf["rows"] if r["scope"] == "overall")
+    metrics = {m["key"]: m for m in overall["metrics"]}
+    return {
+        "games": overall["games"],
+        "heroes": len(heroes),
+        "provisional": perf["provisional"],
+        "metrics": [metrics[key] for key in _ACROSS_HEROES_METRICS],
+        "early_deaths": _early_deaths(conn, resolved, sorted(r["hero_id"] for r in heroes)),
+    }
+
+
+def improvement_with_summary(conn: sqlite3.Connection, scope: Scope,
+                             hero_id: int | None = None) -> dict:
+    """The /api/improvement response: the complete digest, plus what the screens open
+    with: the short summary and, for a player with few games on every hero, the
+    pooled block (which hero_id does not narrow)."""
+    digest = improvement(conn, scope, hero_id=hero_id)
+    return {**digest, "summary": _summary(digest, queries.hero_names(conn)),
+            "across_heroes": _across_heroes(conn, scope)}
 
 
 # ── Tilt (session-index and loss-streak performance) ─────────────────────────
@@ -1158,6 +1384,7 @@ def hero_records(conn: sqlite3.Connection, scope: Scope) -> dict:
             "provisional": bool(r["provisional"]),
         }
         row.update(_stat_fields(wins, r["games"], overall_wins, overall_games))
+        row["games_needed"] = games_to_floor(r["games"])
         heroes.append(row)
 
     heroes.sort(key=lambda h: h["hero_name"].lower())

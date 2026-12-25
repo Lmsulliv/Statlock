@@ -55,9 +55,14 @@ const winCondition = {
   not_met: { n: 10, wins: 2, rate: 0.2, ci_low: 0.1, ci_high: 0.5 },
   gap: 0.6, tier: 'clear',
 }
+const digestEntry = { ...matchupRow, kind: 'matchup', subject: 'Lash' }
 const digest = {
-  confirmed_weaknesses: [{ ...matchupRow, kind: 'matchup', subject: 'Lash' }],
+  confirmed_weaknesses: [digestEntry],
   confirmed_strengths: [], watch_list: [], win_conditions: [winCondition],
+}
+const summary = {
+  work_on: { entries: [{ ...digestEntry, association: null }], confirmed: 1, leaning: 0 },
+  strengths: { entries: [], confirmed: 0, leaning: 0 },
 }
 const trends = {
   ...emptyTrends,
@@ -218,6 +223,7 @@ describe('the group beside every baseline number', () => {
     const improvement = open('/improvement')
     expect(await screen.findByText(/vs Mystic 55% \(500 games\)/)).toBeInTheDocument()
     improvement.unmount()
+    stub(group(), { '/api/improvement': { ...digest, summary } })
     open('/')
     expect(await screen.findByText(/vs Mystic 55% \(500 games\)/)).toBeInTheDocument()
   })
@@ -237,7 +243,7 @@ describe('no bracket to compare with', () => {
     open('/heroes/all')
     expect(await screen.findByText('No comparison')).toBeInTheDocument()
     expect(screen.getByText('no baseline')).toBeInTheDocument()
-    expect(screen.queryByText('Neutral')).not.toBeInTheDocument()
+    expect(screen.queryByText('Too close to call')).not.toBeInTheDocument()
   })
 
   it('swaps the digest for the reason and keeps "What wins your games"', async () => {

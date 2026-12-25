@@ -20,6 +20,10 @@ export type Verdict =
 // games for this row (or doesn't exist).
 export type VerdictReason = 'thin_baseline' | 'no_comparison' | null
 
+// How many more games before a verdict is possible: 0 once there are enough, null when
+// more games would not help (the baseline is missing or thin).
+export type GamesNeeded = number | null
+
 /** The shared statistics block on every matchup/item row (_stat_fields). */
 export interface StatFields {
   winrate: number | null // wins/games, or null when games == 0
@@ -67,6 +71,9 @@ export interface MetricField {
   delta: number | null // mean - baseline_mean, in metric units
   verdict: Verdict
   verdict_reason?: VerdictReason
+  // The server's sort key for the digest's habits; never a number to display.
+  priority?: number | null
+  games_needed?: GamesNeeded
 }
 
 // One scope row: the "overall" row (hero_id null) or one hero. The metrics list
@@ -257,6 +264,7 @@ export interface HeroRecord extends StatFields {
   games: number
   wins: number
   provisional: boolean
+  games_needed?: GamesNeeded
 }
 
 export interface HeroRecordsResponse {
@@ -396,6 +404,7 @@ export interface ImprovementEntry extends StatFields {
   item_name?: string
   item_image_url?: string | null
   hero_id?: number
+  hero_name?: string // on the summary's items only
   avg_purchase_s?: number | null
   global_avg_purchase_s?: number | null
   purchase_timing_delta_s?: number | null
@@ -425,11 +434,84 @@ export interface WinCondition {
   tier: 'clear' | 'leaning'
 }
 
+// A per-hero metric that earned a verdict on Performance or Laning, as the digest
+// carries it: that screen's metric entry plus its hero. `report` says which one,
+// since both have a `denies` and a `last_hits`.
+export interface HabitEntry extends MetricField {
+  kind: 'habit'
+  report: 'performance' | 'laning'
+  hero_id: number
+  hero_name: string
+  hero_image_url: string | null
+}
+
+// One hero's habits, in the same three lists as the digest itself. Groups and
+// entries arrive in the order to render them. `provisional`: some of the matches
+// behind this group are not analyzed yet.
+export interface HabitGroup {
+  hero_id: number
+  hero_name: string
+  hero_image_url: string | null
+  provisional: boolean
+  confirmed_weaknesses: HabitEntry[]
+  confirmed_strengths: HabitEntry[]
+  watch_list: HabitEntry[]
+}
+
 export interface Improvement {
   confirmed_weaknesses: ImprovementEntry[]
   confirmed_strengths: ImprovementEntry[]
   watch_list: ImprovementEntry[]
   win_conditions: WinCondition[]
+  habits?: HabitGroup[] // absent from responses older than slice 2.1
+  summary?: DigestSummary // absent from responses older than slice 2.2
+  across_heroes?: AcrossHeroes | null // absent from responses older than slice 2.3
+}
+
+// The share of the player's games with a death before the lane-end mark. `games`
+// counts only the games whose death times are known.
+export interface EarlyDeaths {
+  games: number
+  games_with: number
+  rate: number
+  ci_low: number
+  ci_high: number
+  baseline_rate: number | null
+  baseline_games: number
+  verdict: Verdict
+  verdict_reason: VerdictReason
+  games_needed: GamesNeeded
+}
+
+// What the digest leads with when no hero has enough games to judge; null otherwise.
+// Always covers every hero, whatever hero_id was asked for.
+export interface AcrossHeroes {
+  games: number
+  heroes: number
+  provisional: boolean
+  metrics: MetricField[] // two entries of Performance's overall row
+  early_deaths: EarlyDeaths | null // null = not known, never zero
+}
+
+// A digest entry as the summary carries it. `association` is the win condition
+// about the same lane-end stat, when holding it goes with winning more of the
+// player's own games; null for everything else.
+export type SummaryEntry = (ImprovementEntry | (HabitEntry & { provisional: boolean })) & {
+  association: WinCondition | null
+}
+
+// One side of the summary. `entries` are chosen and ordered by the server; the
+// counts cover the whole digest in that direction, not only these entries.
+export interface SummarySide {
+  entries: SummaryEntry[]
+  confirmed: number
+  leaning: number
+}
+
+// The digest's short opening, rendered by both Improvement and Overview.
+export interface DigestSummary {
+  work_on: SummarySide // at most 3 entries
+  strengths: SummarySide // at most 2 entries
 }
 
 export interface QueueCounts {
