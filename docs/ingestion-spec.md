@@ -204,11 +204,11 @@ once per day (e.g. 4 a.m.):
 
 ### Baseline refresh: off the nightly critical path
 
-Baselines (one call per era span x decade bracket x endpoint — roughly 470
+Baselines (one call per era span x decade bracket x endpoint — roughly 480
 rate-limited calls when everything is due, as on a fresh database) are NOT part
 of the nightly job above. They refresh **incrementally in the daemon's idle
 gaps**: only when a drain step finds nothing eligible, the daemon refreshes **at
-most one due era span** (~36 calls), then re-enters the loop immediately — so
+most one due era span** (~37 calls), then re-enters the loop immediately — so
 new drain work is noticed right away and user-facing fetches always go first. A
 fresh database converges to fully-built baselines over its idle time instead of
 making its first user wait an hour before their first match ingests.
@@ -219,6 +219,11 @@ Per-span rules (unchanged in substance):
   with min/max date params set to that era's boundaries. NEVER omit the date
   params: the endpoint defaults to a trailing 30-day window, which would
   silently store recent-meta numbers under an older era's label.
+- Per bracket: matchups overall (`same_lane_filter=false`), matchups same-lane
+  (`true`), and items. The filter is always sent, because the API defaults it to true. Plus **one**
+  `hero-stats?bucket=avg_badge` call per span for the hero totals (v26), which covers
+  every bracket at once, so its failure and its retry do too. It is recorded with
+  `badge_min` 0.
 - Due-ness is staggered by mutability and tracked per era in
   `baseline_refresh_state` (which is also what makes the chunked refresh
   resumable by construction): the open era refreshes **nightly** (not on every
@@ -303,3 +308,10 @@ Worth writing down now, because these become your test suite and the acceptance 
 17. Discovery stores a Street Brawl match-history row's summary `denies` as NULL, while a Normal row whose `denies` is 0 keeps 0.
 18. `reprocess-archive` on a database holding Street Brawl rows with a stored `denies` of 0 sets them NULL (in `match_players` and `account_match_summaries`), leaves Normal rows untouched, and changes nothing on a second run.
 19. A failed baseline call keeps that bracket's previous rows, records one failure, and is retried alone once its backoff elapses; success clears the record and invalidates the API's baseline cache.
+20. Loading items stores `cost`, `is_active`, `is_disabled` and `details_json`. A field the response leaves out is NULL (an absent `disabled` means the item is live), and an item with no text keeps its stats.
+21. Stored item text contains no markup. Words shown only as an image's `alt` text survive, and are not repeated when the text already says them.
+22. Components are stored as item ids. An unknown component is logged and left out, and reloading leaves no stale or duplicate rows.
+23. Hero totals are stored per era and decade bracket from one call per span. A failed call keeps the old rows and is retried alone.
+24. A bracket with hero totals but no item rows is left out of both sides of the buy rate and reported as skipped.
+25. After migrating to v26, every era already marked refreshed has its hero-totals call queued, without refetching the rest of the era.
+26. The overall matchup call sends `same_lane_filter=false` and the same-lane call sends `true`. After migrating to v27, every stored overall bracket is queued for refetching, and same-lane rows are untouched.

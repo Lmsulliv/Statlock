@@ -1,0 +1,813 @@
+[
+ {
+  "id": 1548066885,
+  "class_name": "upgrade_clip_size",
+  "name": "Extended Magazine",
+  "type": "upgrade",
+  "item_slot_type": "weapon",
+  "item_tier": 1,
+  "cost": 800,
+  "is_active_item": false,
+  "shopable": true,
+  "shop_image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/weapon/basic_magazine.png",
+  "image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/mods_weapon/clip_size.png",
+  "description": {},
+  "tooltip_sections": [
+   {
+    "section_type": "innate",
+    "section_attributes": [
+     {
+      "properties": [
+       "BaseAttackDamagePercent"
+      ],
+      "elevated_properties": [
+       "BonusClipSizePercent"
+      ]
+     }
+    ]
+   }
+  ],
+  "properties": {
+   "BonusClipSizePercent": {
+    "value": "30",
+    "label": "Max Ammo",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "BaseAttackDamagePercent": {
+    "value": "8",
+    "label": "Weapon Damage",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   }
+  }
+ },
+ {
+  "id": 2407781327,
+  "class_name": "upgrade_colossus",
+  "name": "Colossus",
+  "type": "upgrade",
+  "item_slot_type": "vitality",
+  "item_tier": 4,
+  "cost": 6400,
+  "is_active_item": true,
+  "shopable": true,
+  "shop_image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/vitality/colossus.png",
+  "image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/mods_armor/colossus.png",
+  "component_items": [
+   "upgrade_health"
+  ],
+  "description": {
+   "desc": "Grow <span class=\"highlight\">larger in size</span>, gaining <img src=\"https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/property_bullet_armor.png\" class=\"inline-attribute BulletResist\" alt=\"bullet resist\"/><span class=\"inline-attribute-label BulletResist\" style=\"color: #EC9719;\">bullet resist</span>, <img src=\"https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/property_tech_armor.png\" class=\"inline-attribute SpiritResist\" alt=\"spirit resist\"/><span class=\"inline-attribute-label SpiritResist\" style=\"color: #CE90FF;\">spirit resist</span>, and <img src=\"https://assets-bucket.deadlock-api.com/assets-api-res/images/hud/core/icon_damage_melee.png\" class=\"inline-attribute MeleeDamage\" alt=\"melee damage\"/><span class=\"inline-attribute-label MeleeDamage\" style=\"color: #EC9719;\">melee damage</span>. <br><br>Nearby enemies suffer from <img src=\"https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/property_slow_large.png\" class=\"inline-attribute Slow\" alt=\"slow\"/><span class=\"inline-attribute-label Slow\">slow</span> and have reduced <span class=\"highlight\">dash speed</span>."
+  },
+  "tooltip_sections": [
+   {
+    "section_type": "innate",
+    "section_attributes": [
+     {
+      "properties": [
+       "BaseAttackDamagePercent"
+      ],
+      "elevated_properties": [
+       "BonusBaseHealth"
+      ]
+     }
+    ]
+   },
+   {
+    "section_type": "active",
+    "section_attributes": [
+     {
+      "loc_string": "Grow <span class=\"highlight\">larger in size</span>, gaining <img src=\"https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/property_bullet_armor.png\" class=\"inline-attribute BulletResist\" alt=\"bullet resist\"/><span class=\"inline-attribute-label BulletResist\" style=\"color: #EC9719;\">bullet resist</span>, <img src=\"https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/property_tech_armor.png\" class=\"inline-attribute SpiritResist\" alt=\"spirit resist\"/><span class=\"inline-attribute-label SpiritResist\" style=\"color: #CE90FF;\">spirit resist</span>, and <img src=\"https://assets-bucket.deadlock-api.com/assets-api-res/images/hud/core/icon_damage_melee.png\" class=\"inline-attribute MeleeDamage\" alt=\"melee damage\"/><span class=\"inline-attribute-label MeleeDamage\" style=\"color: #EC9719;\">melee damage</span>. <br><br>Nearby enemies suffer from <img src=\"https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/property_slow_large.png\" class=\"inline-attribute Slow\" alt=\"slow\"/><span class=\"inline-attribute-label Slow\">slow</span> and have reduced <span class=\"highlight\">dash speed</span>.",
+      "properties": [
+       "Radius",
+       "AbilityDuration",
+       "AbilityCooldown",
+       "ModelScaleGrowthTooltip"
+      ],
+      "important_properties": [
+       "BuffBulletResist",
+       "BuffTechResist",
+       "BonusMeleeDamagePercent",
+       "SlowPercent"
+      ]
+     }
+    ]
+   }
+  ],
+  "properties": {
+   "AbilityCooldown": {
+    "value": 37.0,
+    "label": "Cooldown",
+    "postfix": "s",
+    "disable_value": "0"
+   },
+   "AbilityDuration": {
+    "value": "7",
+    "label": "Duration",
+    "postfix": "s",
+    "disable_value": "0"
+   },
+   "BonusBaseHealth": {
+    "value": "25",
+    "label": "Base Health",
+    "prefix": "+",
+    "postfix": "%"
+   },
+   "BaseAttackDamagePercent": {
+    "value": "15",
+    "label": "Weapon Damage",
+    "prefix": "{s:sign}",
+    "postfix": "%",
+    "disable_value": ""
+   },
+   "BuffBulletResist": {
+    "value": "35",
+    "label": "Bullet Resist",
+    "postfix": "%"
+   },
+   "BuffTechResist": {
+    "value": "35",
+    "label": "Spirit Resist",
+    "postfix": "%"
+   },
+   "SlowPercent": {
+    "value": "24",
+    "label": "Move Speed",
+    "prefix": "-",
+    "postfix": "%"
+   },
+   "Radius": {
+    "value": "14m",
+    "label": "Radius",
+    "postfix": "m"
+   },
+   "ModelScaleGrowthTooltip": {
+    "value": "20",
+    "label": "Model Scale",
+    "postfix": "%"
+   },
+   "BonusMeleeDamagePercent": {
+    "value": "30",
+    "label": "Melee Damage",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   }
+  }
+ },
+ {
+  "id": 3361811174,
+  "class_name": "upgrade_cheat_death",
+  "name": "Cheat Death",
+  "type": "upgrade",
+  "item_slot_type": "vitality",
+  "item_tier": 4,
+  "cost": 6400,
+  "is_active_item": false,
+  "shopable": true,
+  "disabled": false,
+  "shop_image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/vitality/cheat_death.png",
+  "image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/mods_tech/torment_aura.png",
+  "description": {},
+  "tooltip_sections": [
+   {
+    "section_type": "innate",
+    "section_attributes": [
+     {
+      "properties": [
+       "BonusHealth",
+       "BulletResist"
+      ],
+      "elevated_properties": []
+     }
+    ]
+   },
+   {
+    "section_type": "passive",
+    "section_attributes": [
+     {
+      "loc_string": "When you would take lethal damage, instead become <span class=\"highlight\">temporarily death immune</span> and <span class=\"highlight\">remove all non-stun debuffs</span>. <br><br>While death immune, you deal <span class=\"highlight\">reduced damage</span> and have <span class=\"highlight\">reduced healing</span>.",
+      "properties": [
+       "AbilityCooldown",
+       "DeathImmunityDamageReduction",
+       "HealAmpReceivePenaltyPercent"
+      ],
+      "important_properties": [
+       "DeathImmunityDuration"
+      ]
+     }
+    ]
+   }
+  ],
+  "properties": {
+   "AbilityCooldown": {
+    "value": 105.0,
+    "label": "Cooldown",
+    "postfix": "s",
+    "disable_value": "0"
+   },
+   "DeathImmunityDuration": {
+    "value": "4.5",
+    "label": "Death Immunity Duration",
+    "postfix": "s"
+   },
+   "BonusHealth": {
+    "value": "200",
+    "label": "Bonus Health",
+    "prefix": "{s:sign}"
+   },
+   "BulletResist": {
+    "value": "15",
+    "label": "Bullet Resist",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "DeathImmunityDamageReduction": {
+    "value": "-60",
+    "label": "Damage Reduction",
+    "postfix": "%"
+   },
+   "HealAmpReceivePenaltyPercent": {
+    "value": "-60",
+    "label": "Incoming Healing",
+    "prefix": "",
+    "postfix": "%"
+   }
+  }
+ },
+ {
+  "id": 865846625,
+  "class_name": "upgrade_damage_recycler",
+  "name": "Leech",
+  "type": "upgrade",
+  "item_slot_type": "vitality",
+  "item_tier": 4,
+  "cost": 6400,
+  "is_active_item": false,
+  "shopable": true,
+  "shop_image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/vitality/leech.png",
+  "image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/mods_armor/leech.png",
+  "component_items": [
+   "upgrade_vampire",
+   "upgrade_health_stealing_magic"
+  ],
+  "description": {
+   "desc": "Reduces the effect of enemy applied <span class=\"highlight\">healing reduction</span>."
+  },
+  "tooltip_sections": [
+   {
+    "section_type": "innate",
+    "section_attributes": [
+     {
+      "properties": [
+       "BonusHealth",
+       "BaseAttackDamagePercent",
+       "TechPower"
+      ],
+      "elevated_properties": [
+       "AbilityLifestealPercentHero",
+       "BulletLifestealPercent"
+      ]
+     }
+    ]
+   }
+  ],
+  "properties": {
+   "TechPower": {
+    "value": "12",
+    "label": "Spirit Power",
+    "prefix": "{s:sign}",
+    "postfix": "",
+    "disable_value": "0"
+   },
+   "AbilityLifestealPercentHero": {
+    "value": "30",
+    "label": "Spirit Lifesteal",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "BulletLifestealPercent": {
+    "value": "30",
+    "label": "Bullet Lifesteal",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "BaseAttackDamagePercent": {
+    "value": "12",
+    "label": "Weapon Damage",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "BonusHealth": {
+    "value": "180",
+    "label": "Bonus Health",
+    "prefix": "{s:sign}"
+   }
+  }
+ },
+ {
+  "id": 1414025773,
+  "class_name": "upgrade_counterspell",
+  "name": "Counterspell",
+  "type": "upgrade",
+  "item_slot_type": "vitality",
+  "item_tier": 3,
+  "cost": 3200,
+  "is_active_item": false,
+  "shopable": true,
+  "shop_image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/vitality/counterspell.png",
+  "image": "https://assets-bucket.deadlock-api.com/assets-api-res/icons/hud/modifiers/icon_parry.svg",
+  "description": {
+   "desc": "Your next parry <span class=\"highlight\">protects you from the damage and effects of enemy abilities and items</span>. On a successful spell parry <svg width=\"128\" height=\"128\" viewBox=\"0 0 128 128\" fill=\"#0F9\" xmlns=\"http://www.w3.org/2000/svg\">\n<path d=\"M92.0059 9C1\" fill=\"#0F9\"/>\n<path d=\"M69 46H84V56\" fill=\"#0F9\"/>\n</svg>\n<span class=\"inline-attribute-label Heal\" style=\"color: #0F9;\">heal</span> and gain <svg width=\"128\" height=\"128\" viewBox=\"0 0 128 128\" fill=\"#0F9\" xmlns=\"http://www.w3.org/2000/svg\">\n<path d=\"M81.5143 72.\" fill=\"#0F9\"/>\n</svg>\n<span class=\"inline-attribute-label MoveSpeed\" style=\"color: #0F9;\">move speed</span> and <svg width=\"128\" height=\"128\" viewBox=\"0 0 128 128\" fill=\"#CE90FF\" xmlns=\"http://www.w3.org/2000/svg\">\n<path fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M66.2532 6.3\" fill=\"#CE90FF\"/>\n</svg>\n<span class=\"inline-attribute-label Spirit\" style=\"color: #CE90FF;\">Spirit</span>."
+  },
+  "tooltip_sections": [
+   {
+    "section_type": "innate",
+    "section_attributes": [
+     {
+      "properties": [
+       "BonusHealth",
+       "SpiritPowerInnate"
+      ],
+      "elevated_properties": []
+     }
+    ]
+   },
+   {
+    "section_type": "passive",
+    "section_attributes": [
+     {
+      "loc_string": "Your next parry <span class=\"highlight\">protects you from the damage and effects of enemy abilities and items</span>. On a successful spell parry <svg width=\"128\" height=\"128\" viewBox=\"0 0 128 128\" fill=\"#0F9\" xmlns=\"http://www.w3.org/2000/svg\">\n<path d=\"M92.0059 9C1\" fill=\"#0F9\"/>\n<path d=\"M69 46H84V56\" fill=\"#0F9\"/>\n</svg>\n<span class=\"inline-attribute-label Heal\" style=\"color: #0F9;\">heal</span> and gain <svg width=\"128\" height=\"128\" viewBox=\"0 0 128 128\" fill=\"#0F9\" xmlns=\"http://www.w3.org/2000/svg\">\n<path d=\"M81.5143 72.\" fill=\"#0F9\"/>\n</svg>\n<span class=\"inline-attribute-label MoveSpeed\" style=\"color: #0F9;\">move speed</span> and <svg width=\"128\" height=\"128\" viewBox=\"0 0 128 128\" fill=\"#CE90FF\" xmlns=\"http://www.w3.org/2000/svg\">\n<path fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M66.2532 6.3\" fill=\"#CE90FF\"/>\n</svg>\n<span class=\"inline-attribute-label Spirit\" style=\"color: #CE90FF;\">Spirit</span>.",
+      "properties": [
+       "BuffDuration",
+       "AbilityCooldown",
+       "SpellParryDuration"
+      ],
+      "important_properties": [
+       "HealOnSuccess",
+       "SpiritPower",
+       "BonusMoveSpeed"
+      ]
+     }
+    ]
+   }
+  ],
+  "properties": {
+   "AbilityCooldown": {
+    "value": 23.0,
+    "label": "Cooldown",
+    "postfix": "s",
+    "disable_value": "0"
+   },
+   "SpiritPower": {
+    "value": "20",
+    "label": "Spirit Power",
+    "prefix": "+"
+   },
+   "BonusMoveSpeed": {
+    "value": "1.75m",
+    "label": "Move Speed",
+    "prefix": "{s:sign}",
+    "postfix": " m"
+   },
+   "BuffDuration": {
+    "value": "6",
+    "label": "Buff Duration",
+    "postfix": "s"
+   },
+   "SpellParryDuration": {
+    "value": "0.8",
+    "label": "Spell Parry Duration",
+    "postfix": "s"
+   },
+   "BonusHealth": {
+    "value": "50",
+    "label": "Bonus Health",
+    "prefix": "{s:sign}"
+   },
+   "SpiritPowerInnate": {
+    "value": "5",
+    "label": "Spirit Power",
+    "prefix": "{s:sign}"
+   },
+   "HealOnSuccess": {
+    "value": "150",
+    "label": "Healing"
+   }
+  }
+ },
+ {
+  "id": 1200177229,
+  "class_name": "upgrade_spellshield",
+  "name": "Hexafoil Ward",
+  "type": "upgrade",
+  "item_slot_type": "vitality",
+  "item_tier": 3,
+  "cost": 3200,
+  "is_active_item": false,
+  "shopable": false,
+  "disabled": true,
+  "image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/mods_armor/debuff_remover.png",
+  "description": {
+   "desc": "Block the next <svg width=\"128\" height=\"128\" viewBox=\"0 0 128 128\" fill=\"white\" xmlns=\"http://www.w3.org/2000/svg\">\n<path d=\"M53.7875 20.\" fill=\"white\"/>\n<path d=\"M79.7015 79L\" fill=\"white\"/>\n<path fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M101.901 35.\" fill=\"white\"/>\n<path d=\"M67 57C68.10\" fill=\"white\"/>\n</svg>\n<span class=\"inline-attribute-label SpiritDamage\">spirit damage</span> or <span class=\"highlight\">Debuff</span>, preventing its effects. Only regenerates outside of combat."
+  },
+  "tooltip_sections": [
+   {
+    "section_type": "innate",
+    "section_attributes": [
+     {
+      "properties": [],
+      "elevated_properties": [
+       "SpellShieldFlavorText"
+      ]
+     }
+    ]
+   },
+   {
+    "section_type": "passive",
+    "section_attributes": [
+     {
+      "loc_string": "Block the next <svg width=\"128\" height=\"128\" viewBox=\"0 0 128 128\" fill=\"white\" xmlns=\"http://www.w3.org/2000/svg\">\n<path d=\"M53.7875 20.\" fill=\"white\"/>\n<path d=\"M79.7015 79L\" fill=\"white\"/>\n<path fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M101.901 35.\" fill=\"white\"/>\n<path d=\"M67 57C68.10\" fill=\"white\"/>\n</svg>\n<span class=\"inline-attribute-label SpiritDamage\">spirit damage</span> or <span class=\"highlight\">Debuff</span>, preventing its effects. Only regenerates outside of combat.",
+      "properties": [
+       "AbilityCooldown"
+      ],
+      "elevated_properties": [],
+      "important_properties": [
+       "TechResist"
+      ]
+     }
+    ]
+   }
+  ],
+  "properties": {
+   "AbilityCooldown": {
+    "value": "12",
+    "label": "Cooldown",
+    "postfix": "s",
+    "disable_value": "0"
+   },
+   "TechResist": {
+    "value": "15",
+    "label": "Spirit Resist",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "SpellShieldFlavorText": {
+    "value": "asdasd",
+    "label": "Label!"
+   }
+  }
+ },
+ {
+  "id": 2152872419,
+  "class_name": "upgrade_sharpshooter",
+  "name": "Sharpshooter",
+  "type": "upgrade",
+  "item_slot_type": "weapon",
+  "item_tier": 3,
+  "cost": 3200,
+  "is_active_item": false,
+  "shopable": true,
+  "shop_image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/weapon/sharp_shooter.png",
+  "image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/mods_weapon/longshot.png",
+  "component_items": [
+   "upgrade_long_range",
+   "upgrade_high_velocity_mag"
+  ],
+  "description": {
+   "desc": "Deal additional <span class=\"highlight\">Weapon Damage</span> when <span class=\"highlight\">beyond a minimum distance</span> from your target."
+  },
+  "tooltip_sections": [
+   {
+    "section_type": "innate",
+    "section_attributes": [
+     {
+      "properties": [
+       "BonusBulletSpeedPercent",
+       "BaseAttackDamagePercent",
+       "BonusSprintSpeed",
+       "BonusMoveSpeed"
+      ],
+      "elevated_properties": [
+       "BonusAttackRangePercent",
+       "BonusZoomPercent"
+      ]
+     }
+    ]
+   },
+   {
+    "section_type": "passive",
+    "section_attributes": [
+     {
+      "loc_string": "Deal additional <span class=\"highlight\">Weapon Damage</span> when <span class=\"highlight\">beyond a minimum distance</span> from your target.",
+      "properties": [
+       "LongRangeBonusWeaponPowerMinRange"
+      ],
+      "important_properties": [
+       "LongRangeBonusWeaponPower"
+      ]
+     }
+    ]
+   }
+  ],
+  "properties": {
+   "BaseAttackDamagePercent": {
+    "value": "10",
+    "label": "Weapon Damage",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "LongRangeBonusWeaponPower": {
+    "value": "60",
+    "label": "Weapon Damage",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "LongRangeBonusWeaponPowerMinRange": {
+    "value": "15m",
+    "label": "Min. Distance",
+    "postfix": "m"
+   },
+   "BonusAttackRangePercent": {
+    "value": "18",
+    "label": "Weapon Fall-off Range",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "BonusZoomPercent": {
+    "value": "25",
+    "label": "Weapon Zoom",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "BonusMoveSpeed": {
+    "value": "-0.7m",
+    "label": "Move Speed",
+    "prefix": "{s:sign}",
+    "postfix": " m"
+   },
+   "BonusSprintSpeed": {
+    "value": "1.0m",
+    "label": "Sprint Speed",
+    "prefix": "{s:sign}",
+    "postfix": "m"
+   },
+   "BonusBulletSpeedPercent": {
+    "value": "60",
+    "label": "Bullet Velocity",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   }
+  }
+ },
+ {
+  "id": 3633614685,
+  "class_name": "upgrade_health",
+  "name": "Extra Health",
+  "type": "upgrade",
+  "item_slot_type": "vitality",
+  "item_tier": 1,
+  "cost": 800,
+  "is_active_item": false,
+  "shopable": true,
+  "shop_image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/vitality/extra_health.png",
+  "image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/mods_armor/health.png",
+  "description": {},
+  "tooltip_sections": [
+   {
+    "section_type": "innate",
+    "section_attributes": [
+     {
+      "elevated_properties": [
+       "BonusHealth"
+      ]
+     }
+    ]
+   }
+  ],
+  "properties": {
+   "BonusHealth": {
+    "value": "210",
+    "label": "Bonus Health",
+    "prefix": "{s:sign}"
+   }
+  }
+ },
+ {
+  "id": 499683006,
+  "class_name": "upgrade_vampire",
+  "name": "Bullet Lifesteal",
+  "type": "upgrade",
+  "item_slot_type": "vitality",
+  "item_tier": 2,
+  "cost": 1600,
+  "is_active_item": false,
+  "shopable": true,
+  "shop_image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/vitality/bullet_lifesteal.png",
+  "image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/mods_armor/health_stealing_bullets.png",
+  "description": {},
+  "tooltip_sections": [
+   {
+    "section_type": "innate",
+    "section_attributes": [
+     {
+      "properties": [
+       "BonusHealth",
+       "BaseAttackDamagePercent"
+      ],
+      "elevated_properties": [
+       "BulletLifestealPercent"
+      ]
+     }
+    ]
+   }
+  ],
+  "properties": {
+   "BulletLifestealPercent": {
+    "value": "15",
+    "label": "Bullet Lifesteal",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "BonusHealth": {
+    "value": "90",
+    "label": "Bonus Health",
+    "prefix": "{s:sign}"
+   },
+   "BaseAttackDamagePercent": {
+    "value": "10",
+    "label": "Weapon Damage",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   }
+  }
+ },
+ {
+  "id": 876563814,
+  "class_name": "upgrade_health_stealing_magic",
+  "name": "Spirit Lifesteal",
+  "type": "upgrade",
+  "item_slot_type": "vitality",
+  "item_tier": 2,
+  "cost": 1600,
+  "is_active_item": false,
+  "shopable": true,
+  "shop_image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/vitality/spirit_lifesteal.png",
+  "image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/mods_tech/health_stealing_tech.png",
+  "description": {},
+  "tooltip_sections": [
+   {
+    "section_type": "innate",
+    "section_attributes": [
+     {
+      "properties": [
+       "BonusHealth",
+       "TechPower"
+      ],
+      "elevated_properties": [
+       "AbilityLifestealPercentHero"
+      ]
+     }
+    ]
+   }
+  ],
+  "properties": {
+   "TechPower": {
+    "value": "8",
+    "label": "Spirit Power",
+    "prefix": "{s:sign}",
+    "postfix": "",
+    "disable_value": "0"
+   },
+   "AbilityLifestealPercentHero": {
+    "value": "15",
+    "label": "Spirit Lifesteal",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "BonusHealth": {
+    "value": "90",
+    "label": "Bonus Health",
+    "prefix": "{s:sign}"
+   }
+  }
+ },
+ {
+  "id": 3331811235,
+  "class_name": "upgrade_long_range",
+  "name": "Long Range",
+  "type": "upgrade",
+  "item_slot_type": "weapon",
+  "item_tier": 2,
+  "cost": 1600,
+  "is_active_item": false,
+  "shopable": true,
+  "shop_image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/weapon/long_range.png",
+  "image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/mods_weapon/long_range.png",
+  "description": {
+   "desc": "Deal additional <span class=\"highlight\">Weapon Damage</span> when <span class=\"highlight\">beyond a minimum distance</span> from your target."
+  },
+  "tooltip_sections": [
+   {
+    "section_type": "innate",
+    "section_attributes": [
+     {
+      "properties": [
+       "BonusAttackRangePercent",
+       "BonusSprintSpeed"
+      ],
+      "elevated_properties": []
+     }
+    ]
+   },
+   {
+    "section_type": "passive",
+    "section_attributes": [
+     {
+      "loc_string": "Deal additional <span class=\"highlight\">Weapon Damage</span> when <span class=\"highlight\">beyond a minimum distance</span> from your target.",
+      "properties": [
+       "LongRangeBonusWeaponPowerMinRange"
+      ],
+      "important_properties": [
+       "LongRangeBonusWeaponPower"
+      ]
+     }
+    ]
+   }
+  ],
+  "properties": {
+   "LongRangeBonusWeaponPower": {
+    "value": "40",
+    "label": "Weapon Damage",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "LongRangeBonusWeaponPowerMinRange": {
+    "value": "15m",
+    "label": "Min. Distance",
+    "postfix": "m"
+   },
+   "BonusSprintSpeed": {
+    "value": "0.75m",
+    "label": "Sprint Speed",
+    "prefix": "{s:sign}",
+    "postfix": "m"
+   },
+   "BonusAttackRangePercent": {
+    "value": "8",
+    "label": "Weapon Fall-off Range",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   }
+  }
+ },
+ {
+  "id": 3077079169,
+  "class_name": "upgrade_high_velocity_mag",
+  "name": "High-Velocity Rounds",
+  "type": "upgrade",
+  "item_slot_type": "weapon",
+  "item_tier": 1,
+  "cost": 800,
+  "is_active_item": false,
+  "shopable": true,
+  "shop_image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/items/weapon/high_velocity_rounds.png",
+  "image": "https://assets-bucket.deadlock-api.com/assets-api-res/images/upgrades/mods_weapon/high_velocity_mag.png",
+  "description": {},
+  "tooltip_sections": [
+   {
+    "section_type": "innate",
+    "section_attributes": [
+     {
+      "properties": [
+       "BaseAttackDamagePercent"
+      ],
+      "elevated_properties": [
+       "BonusBulletSpeedPercent"
+      ]
+     }
+    ]
+   }
+  ],
+  "properties": {
+   "BonusBulletSpeedPercent": {
+    "value": "45",
+    "label": "Bullet Velocity",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   },
+   "BaseAttackDamagePercent": {
+    "value": "8",
+    "label": "Weapon Damage",
+    "prefix": "{s:sign}",
+    "postfix": "%"
+   }
+  }
+ },
+ {
+  "id": 1,
+  "class_name": "fixture_ability",
+  "name": "An ability",
+  "type": "ability"
+ }
+]

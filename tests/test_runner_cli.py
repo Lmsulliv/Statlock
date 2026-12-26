@@ -37,6 +37,7 @@ def full_client() -> FakeClient:
         client.add(f"/v1/matches/{match_id}/metadata", ok(json.dumps(meta)))
     client.add("hero-counter-stats", ok(fixture_text("counter_stats.json")))
     client.add("item-stats", ok(fixture_text("item_stats_bucket_hero.json")))
+    client.add("hero-stats", ok([]))
     client.add("/v1/assets/heroes", ok(fixture_text("assets_heroes_match.json")))
     client.add("/v1/assets/items", ok(fixture_text("assets_items_match.json")))
     client.add("/v1/assets/ranks", ok(fixture_text("assets_ranks.json")))
@@ -191,7 +192,7 @@ def test_daemon_keyboard_interrupt_still_exits(db, monkeypatch):
 
 # ── Baselines off the critical path ──────────────────────────────────────────
 #
-# The daemon no longer front-loads the ~470-call baseline rebuild. The nightly
+# The daemon no longer front-loads the ~480-call baseline rebuild. The nightly
 # maintenance's FAST part (revive, assets, personas, era candidates) still runs
 # when due, but baselines refresh incrementally: only when a drain step found
 # nothing eligible, one due era span at a time, continuing the loop (not
@@ -236,12 +237,13 @@ def test_daemon_idle_refreshes_one_real_span_per_pass(db):
     client = FakeClient()
     client.add("hero-counter-stats", ok(fixture_text("counter_stats.json")))
     client.add("item-stats", ok(fixture_text("item_stats_bucket_hero.json")))
+    client.add("hero-stats", ok([]))
     sleep = FakeSleep(now)
 
     run_daemon(db, client, now=now, sleep=sleep, max_iterations=2)
 
     # Two idle passes -> exactly two spans' worth of calls, and no idle sleep.
-    assert len(client.calls) == 2 * 3 * N_BRACKETS
+    assert len(client.calls) == 2 * (3 * N_BRACKETS + 1)
     assert IDLE_SLEEP_S not in sleep.calls
     assert db.execute(
         "SELECT COUNT(*) FROM baseline_refresh_state").fetchone()[0] == 2
@@ -288,6 +290,7 @@ def test_fresh_import_drains_all_prioritized_before_any_baseline_span(db):
         client.add(f"/v1/matches/{1000 + i}/metadata", ok(json.dumps(meta)))
     client.add("hero-counter-stats", ok(fixture_text("counter_stats.json")))
     client.add("item-stats", ok(fixture_text("item_stats_bucket_hero.json")))
+    client.add("hero-stats", ok([]))
     client.add("/v1/assets/heroes", ok(fixture_text("assets_heroes_match.json")))
     client.add("/v1/assets/items", ok(fixture_text("assets_items_match.json")))
     client.add("/v1/assets/ranks", ok(fixture_text("assets_ranks.json")))

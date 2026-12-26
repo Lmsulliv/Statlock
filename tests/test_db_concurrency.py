@@ -123,6 +123,7 @@ _COUNTER_BODY = json.dumps(
     [{"hero_id": 1, "enemy_hero_id": 2, "wins": 5, "matches_played": 10}])
 _ITEM_BODY = json.dumps(
     [{"bucket": 1, "item_id": 7, "wins": 5, "matches": 10, "avg_buy_time_s": 300}])
+_HERO_BODY = json.dumps([{"hero_id": 1, "bucket": 51, "wins": 5, "matches": 10}])
 
 
 class _BaselineClient:
@@ -134,6 +135,8 @@ class _BaselineClient:
 
     def get(self, url):
         self.on_get(url)
+        if "/hero-stats" in url:
+            return 200, {}, _HERO_BODY
         return 200, {}, _ITEM_BODY if "item-stats" in url else _COUNTER_BODY
 
 

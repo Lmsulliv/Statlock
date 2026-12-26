@@ -152,6 +152,7 @@ def _baseline_client() -> FakeClient:
     client = FakeClient()
     client.add("hero-counter-stats", ok(fixture_text("counter_stats.json")))
     client.add("item-stats", ok(fixture_text("item_stats_bucket_hero.json")))
+    client.add("hero-stats", ok([]))
     return client
 
 
@@ -171,6 +172,10 @@ def test_refresh_baselines_writes_decade_brackets_each_era(db):
     assert len(calls) == 2 * N_BRACKETS * n_spans
     same_lane_calls = [u for u in calls if "same_lane_filter=true" in u]
     assert len(same_lane_calls) == N_BRACKETS * n_spans          # exactly half
+    # The other half must say false: the API defaults to TRUE, so leaving the
+    # parameter out silently returns the same-lane numbers again.
+    overall_calls = [u for u in calls if "same_lane_filter=false" in u]
+    assert len(overall_calls) == N_BRACKETS * n_spans
     # NEVER omit the date params (api-findings contradiction 7). Every call also
     # carries the decade badge filter and the STRING game_mode (cont. 8).
     for url in calls:
@@ -255,6 +260,7 @@ def test_empty_200_counter_body_warns_and_skips_one_call(db, caplog):
     client = FakeClient()
     client.add("hero-counter-stats", (200, {}, ""), ok(fixture_text("counter_stats.json")))
     client.add("item-stats", ok(fixture_text("item_stats_bucket_hero.json")))
+    client.add("hero-stats", ok([]))
 
     with caplog.at_level(logging.WARNING):
         refresh_baselines(db, client, now=now)   # must not raise
@@ -276,6 +282,7 @@ def test_empty_200_item_body_warns_and_skips_one_call(db, caplog):
     client = FakeClient()
     client.add("hero-counter-stats", ok(fixture_text("counter_stats.json")))
     client.add("item-stats", (200, {}, ""), ok(fixture_text("item_stats_bucket_hero.json")))
+    client.add("hero-stats", ok([]))
 
     with caplog.at_level(logging.WARNING):
         refresh_baselines(db, client, now=now)   # must not raise
@@ -296,6 +303,7 @@ def test_malformed_200_body_warns_and_skips_one_call(db, caplog):
     client = FakeClient()
     client.add("hero-counter-stats", (200, {}, "not json"), ok(fixture_text("counter_stats.json")))
     client.add("item-stats", ok(fixture_text("item_stats_bucket_hero.json")))
+    client.add("hero-stats", ok([]))
 
     with caplog.at_level(logging.WARNING):
         refresh_baselines(db, client, now=now)   # must not raise
@@ -335,9 +343,9 @@ def test_second_run_refreshes_open_era_only_and_keeps_snapshot_complete(db):
 
     # A day later only the open era (jun) is due: jan closed <30d ago -> weekly
     # (not due after 1 day); the all-time sentinel is monthly. So run 2 makes one
-    # span's worth of calls: (2 counter + 1 item) * 12 brackets.
+    # span's worth of calls: (2 counter + 1 item) * 12 brackets + 1 hero totals.
     new_calls = client.calls[before_second:]
-    assert len(new_calls) == 3 * N_BRACKETS
+    assert len(new_calls) == 3 * N_BRACKETS + 1
     open_max = int(now.t.timestamp())
     jun_start = unix("2026-06-01T00:00:00+00:00")
     assert all(f"min_unix_timestamp={jun_start}" in u and f"max_unix_timestamp={open_max}" in u
@@ -364,7 +372,7 @@ def test_second_run_refreshes_open_era_only_and_keeps_snapshot_complete(db):
 
 # ── Chunked refresh (max_spans): baselines off the first-boot critical path ──
 #
-# A first boot owes ~470 rate-limited baseline calls. The daemon now refreshes
+# A first boot owes ~480 rate-limited baseline calls. The daemon now refreshes
 # AT MOST ONE due era span per idle pass (max_spans=1) so user-facing draining
 # always goes first; baseline_refresh_state records per-era progress, which
 # makes the chunked run resumable by construction.
@@ -376,8 +384,8 @@ def test_max_spans_refreshes_one_due_span_per_call(db):
 
     assert refresh_baselines(db, client, now=now, max_spans=1) == 1
 
-    # Exactly one span's worth of calls: (2 counter + 1 item) per bracket.
-    assert len(client.calls) == 3 * N_BRACKETS
+    # Exactly one span's worth of calls: (2 counter + 1 item) per bracket + 1 hero totals.
+    assert len(client.calls) == 3 * N_BRACKETS + 1
     assert db.execute(
         "SELECT COUNT(*) FROM baseline_refresh_state").fetchone()[0] == 1
 
@@ -417,7 +425,7 @@ def test_refresh_due_cadence():
     assert _refresh_due(open_era, now_unix, None)           # never fetched -> due
     # The open era refreshes NIGHTLY, not on every call: the daemon now runs
     # this check every idle pass, and "always due" would re-fetch the open
-    # era's 36 calls continuously whenever the queue is empty.
+    # era's 37 calls continuously whenever the queue is empty.
     assert not _refresh_due(open_era, now_unix, ago(0))     # just fetched
     assert not _refresh_due(open_era, now_unix, ago(DAY_S - 1))
     assert _refresh_due(open_era, now_unix, ago(DAY_S))     # a day old -> due
@@ -477,6 +485,7 @@ def full_client() -> FakeClient:
     client = FakeClient()
     client.add("hero-counter-stats", ok(fixture_text("counter_stats.json")))
     client.add("item-stats", ok(fixture_text("item_stats_bucket_hero.json")))
+    client.add("hero-stats", ok([]))
     client.add("/v1/assets/heroes", ok(fixture_text("assets_heroes_match.json")))
     client.add("/v1/assets/items", ok(fixture_text("assets_items_match.json")))
     client.add("/v1/assets/ranks", ok(fixture_text("assets_ranks.json")))

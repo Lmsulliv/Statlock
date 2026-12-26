@@ -37,6 +37,7 @@ def client_with(item_response, *, counter_response=None) -> FakeClient:
     client.add("hero-counter-stats", counter_response or ok(counter_rows()))
     client.add("min_average_badge=50", item_response)
     client.add("item-stats", ok(item_rows()))
+    client.add("hero-stats", ok([]))
     return client
 
 
@@ -189,6 +190,7 @@ def test_same_lane_failure_is_tracked_separately(db, one_era):
     client.add("same_lane_filter=true", GATEWAY_TIMEOUT)
     client.add("hero-counter-stats", ok(counter_rows()))
     client.add("item-stats", ok(item_rows()))
+    client.add("hero-stats", ok([]))
     refresh_baselines(db, client, now=now)
     assert {(f["endpoint"], f["same_lane"]) for f in failures(db)} == {("hero-counter-stats", 1)}
 
@@ -272,7 +274,7 @@ def test_v25_queues_brackets_missing_from_already_refreshed_eras(tmp_path):
                 " VALUES (1, 1, 7, ?, ?, ?, 5, 10, 't')", (era, badge_min, badge_max))
     conn.commit()
 
-    migrate(conn)
+    conn.executescript(_STEPS[24].read_text(encoding="utf-8"))   # just 24 -> 25
 
     assert [(f["era_id"], f["endpoint"], f["badge_min"], f["same_lane"])
             for f in conn.execute("SELECT * FROM baseline_fetch_failures ORDER BY badge_min")
@@ -280,4 +282,37 @@ def test_v25_queues_brackets_missing_from_already_refreshed_eras(tmp_path):
     client = client_with(ok(item_rows()))
     assert retry_failed_baselines(conn, client, now=ManualNow(NOW)) == 2
     assert len(client.calls) == 2
+    conn.close()
+
+
+def test_v27_requeues_overall_matchups_fetched_with_the_wrong_filter(tmp_path):
+    """Before v27 the "overall" call left same_lane_filter out and got same-lane rows.
+    Each stored overall bracket is refetched; same-lane and item rows are left alone."""
+    conn = connect(tmp_path / "v26.db")
+    for sql_file in _STEPS[:26]:
+        conn.executescript(sql_file.read_text(encoding="utf-8"))
+    conn.execute("PRAGMA user_version = 26")
+    era = conn.execute("SELECT MIN(era_id) AS e FROM patch_eras").fetchone()["e"]
+    conn.executemany("INSERT INTO baseline_snapshots(snapshot_id, fetched_at) VALUES (?, 't')",
+                     [(1,), (2,)])
+    conn.executemany(
+        "INSERT INTO baseline_hero_matchups(snapshot_id, hero_id, enemy_hero_id, era_id,"
+        " badge_min, badge_max, same_lane, wins, matches, fetched_at)"
+        " VALUES (?, 1, 2, ?, ?, ?, ?, 1, 2, 't')",
+        [(2, era, 50, 59, 0), (2, era, 50, 59, 1), (2, 0, 60, 69, 0),
+         (1, era, 70, 79, 0)])                       # an old snapshot nobody reads
+    # One of them had already failed and was backing off.
+    conn.execute("INSERT INTO baseline_fetch_failures VALUES"
+                 " (0, 'hero-counter-stats', 60, 0, 3, '2999-01-01T00:00:00+00:00')")
+    conn.commit()
+
+    migrate(conn)
+
+    client = client_with(ok(item_rows()), counter_response=ok(counter_rows(wins=9)))
+    assert retry_failed_baselines(conn, client, now=ManualNow(NOW)) == 2
+    assert all("same_lane_filter=false" in url for url in client.calls)
+    wins = {(r["era_id"], r["same_lane"]): r["wins"] for r in conn.execute(
+        "SELECT * FROM baseline_hero_matchups WHERE snapshot_id = 2")}
+    assert wins == {(era, 0): 9, (era, 1): 1, (0, 0): 9}
+    assert failures(conn) == []
     conn.close()

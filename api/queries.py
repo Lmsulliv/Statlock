@@ -643,6 +643,55 @@ def baseline_item_stats(conn: sqlite3.Connection, scope: Scope, hero_id: int,
     return out
 
 
+def _buy_rate_brackets(conn: sqlite3.Connection, scope: Scope,
+                       snapshot_id: int) -> tuple[list[tuple], list[tuple]]:
+    """(used, skipped) (era_id, badge_min, badge_max) triples in scope. A bracket is
+    used only when it has both item rows and hero totals; one with a single side is
+    skipped, because counting its games but not its purchases (or the reverse) would
+    bend the rate. One with neither side is in neither list."""
+    era_ids = _baseline_era_ids(scope)
+    era_ph = ",".join("?" for _ in era_ids)
+
+    def brackets(table: str) -> set[tuple]:
+        return {tuple(r) for r in conn.execute(
+            f"SELECT DISTINCT era_id, badge_min, badge_max FROM {table}"
+            f" WHERE snapshot_id = ? AND era_id IN ({era_ph})"
+            "   AND badge_min >= ? AND badge_max <= ?",
+            (snapshot_id, *era_ids, *scope.baseline_badges))}
+
+    items = brackets("baseline_hero_item_stats")
+    totals = brackets("baseline_hero_totals")
+    return sorted(items & totals), sorted(items ^ totals)
+
+
+def baseline_buy_counts(conn: sqlite3.Connection, scope: Scope, snapshot_id: int,
+                        item_id: int) -> dict:
+    """How many of each hero's baseline games included a purchase of one item, for
+    stats.items.buy_rate. Both counts cover exactly the `used` brackets.
+
+    heroes: hero_id -> {buyers, games}. buyers is None, not 0, when the API reported
+    no row: it omits pairs under 20 matches (data-model.md, "Buy rate")."""
+    if scope.baseline_badges is None:   # no bracket to compare with
+        return {"heroes": {}, "used": [], "skipped": []}
+    used, skipped = _buy_rate_brackets(conn, scope, snapshot_id)
+    if not used:
+        return {"heroes": {}, "used": [], "skipped": skipped}
+
+    in_used = "(era_id, badge_min, badge_max) IN (VALUES " + \
+        ",".join("(?, ?, ?)" for _ in used) + ")"
+    used_params = [value for bracket in used for value in bracket]
+    buyers = {r["hero_id"]: r["buyers"] for r in conn.execute(
+        "SELECT hero_id, SUM(matches) AS buyers FROM baseline_hero_item_stats"
+        f" WHERE snapshot_id = ? AND item_id = ? AND {in_used} GROUP BY hero_id",
+        (snapshot_id, item_id, *used_params))}
+    heroes = {r["hero_id"]: {"buyers": buyers.get(r["hero_id"]), "games": r["games"]}
+              for r in conn.execute(
+                  "SELECT hero_id, SUM(matches) AS games FROM baseline_hero_totals"
+                  f" WHERE snapshot_id = ? AND {in_used} GROUP BY hero_id",
+                  (snapshot_id, *used_params))}
+    return {"heroes": heroes, "used": used, "skipped": skipped}
+
+
 # ── Continuous-metric performance ────────────────────────────────────────────
 #
 # The single source of truth for the continuous metrics surfaced on the

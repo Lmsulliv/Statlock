@@ -760,6 +760,27 @@ Endpoint specifics:
   `wins/losses/matches` and totals, plus `matches_per_bucket`. Useful for
   overall hero baselines at the finest granularity in a single request.
 
+**Hero totals (verified 2026-12-24, spike 16, `out/16_*`).** Fifteen requests, 2026-06-04
+to 2026-06-11, Normal:
+
+- `hero-stats?bucket=avg_badge` summed into decades equals `hero-stats` filtered to each
+  decade **exactly**, for all 38 heroes in all 11 brackets from 10 to 116. The
+  single-badge loss in finding 6 is a property of narrow *filters*, not of the bucket.
+- `bucket` is the badge (12 to 116 seen), one row per (hero, badge), and
+  `wins + losses == matches`. No bucket below 10 was returned. The all-time window
+  answered 200 (2,532 rows), where most all-time `item-stats` calls return 504.
+- **Same population as `hero-counter-stats`:** with `same_lane_filter=false`, each hero's
+  pair counts sum to exactly 6 x its hero total (bracket 60-69).
+- **Consistent with `item-stats`**, though not provable from its rows. The spec describes
+  the badge filter in the same words, no item exceeds its hero's total (the highest is
+  99.7%), and items per game is 17.0 against 16.97 in our own matches.
+- `item-stats` and `hero-counter-stats` default to `min_matches=20`, so **a missing row
+  means under 20 matches, not zero**.
+- **`hero-counter-stats` defaults to `same_lane_filter=true`.** Leaving it out does not
+  give all matchups. Our "overall" call left it out until 2026-12-24, so every
+  `same_lane = 0` row stored before then was really a same-lane row. The parameter is now
+  always sent, and migration 027 queues those rows for refetching.
+
 Budget note for the nightly baseline snapshot: at tier granularity
 (11 brackets), matchups + items is roughly 11 + 11 requests, about
 2 minutes at the 1-per-5 s limit. Finest granularity (66 brackets) would
@@ -835,30 +856,62 @@ Loader mapping to `heroes`: `id → hero_id`, `name → name`,
 
 IDs are small non-sequential integers: 1–83 range with gaps.
 
-### `GET /v1/assets/items` — 726 entries; 251 are shop items
+### `GET /v1/assets/items` — 851 entries; 319 are shop items
 
-**Discriminator: `type == "upgrade"`** → shop/purchaseable item. The other 475
-entries are `"ability"` (hero abilities, 389) or `"weapon"` (hero gun items, 86).
+Counts from the response archived 2026-12-23 (726 and 251 on 2026-06-11).
+
+**Discriminator: `type == "upgrade"`** → shop/purchaseable item. The other 532
+entries are `"ability"` (hero abilities, 437) or `"weapon"` (hero gun items, 95).
 Only `"upgrade"` entries ever have `item_tier` or `item_slot_type`.
 
 **Filter for `match_item_purchases`**: join `item_id` against the set of IDs where
 `type == "upgrade"` (resolves the open question about distinguishing shop
 purchases from ability entries in per-player `items[]`).
 
-Fields on every `"upgrade"` entry (251 total):
+Fields on every `"upgrade"` entry (319 total):
 `id` (INTEGER), `name` (TEXT, human-readable, always differs from `class_name`),
 `item_slot_type` (TEXT: `"weapon"`, `"vitality"`, or `"spirit"`),
 `item_tier` (INTEGER: 1–5), `cost` (INTEGER, soul cost).
-`image` present in 232/251; `shop_image` present in 184/251 — prefer `shop_image`
+`image` present in 300/319; `shop_image` present in 253/319 — prefer `shop_image`
 when loading `items.image_url`, fall back to `image`.
 
-Active vs disabled upgrades: `shopable == True, disabled == null/False` (173
-items) are live; `shopable == False, disabled == True` (78 items) are disabled
+Active vs disabled upgrades: `shopable == True, disabled` absent or False (242
+items) are live; `shopable == False, disabled == True` (77 items) are disabled
 and should still be loaded (needed to parse older matches).
 
 Loader mapping to `items`: `id → item_id`, `name → name`,
 `item_tier → tier`, `item_slot_type → slot_type`,
-`shop_image ?? image → image_url`.
+`shop_image ?? image → image_url`, `cost → cost`, `is_active_item → is_active`,
+`disabled → is_disabled`, `component_items → item_components`, and
+`tooltip_sections` + `description` + `properties` → `details_json`.
+
+**Descriptive fields** (verified 2026-12-24 from the archived 2026-12-23 response;
+trimmed sample in `tests/fixtures/assets_items_details.json`). "Live" is the 242 items above.
+
+- `cost` (INTEGER), `is_active_item` (bool): on every shop item. 81 live items are
+  active. All 17 live tier-5 items cost 9999, which looks like a placeholder.
+- `description`: object with optional `desc`, `desc2`, `active`, `passive`. Empty for 91
+  live items.
+- `tooltip_sections`: list of `{section_type?, section_attributes: [...]}`, where
+  `section_type` is `innate`, `passive` or `active`. Each attribute may have
+  `loc_string` (text) and lists of property names: `elevated_properties`,
+  `important_properties`, `properties`, and `important_properties_with_icon`
+  (objects with `name`).
+- **Neither text source is complete.** Five live items (Spirit Rend, Mystic Reverb,
+  Cheat Death, Indomitable, Juggernaut) have text only in `tooltip_sections`, and others
+  have extra text there. Leech has text only in `description`. 86 live items have no
+  text in either.
+- `properties`: object keyed by property name. `value` is a string, number or null, with
+  optional `label`, `prefix`, `postfix`, `disable_value`. Most entries are unused
+  defaults; `tooltip_sections` names the ones the game shows. Quirks: distances carry
+  their unit in the value *and* the postfix (`"8m"` + `"m"`), the prefix `{s:sign}` means
+  "show a plus sign", and a few disabled items hold junk (`"asdasd"`, `""`).
+- `component_items`: list of `class_name`s, on 64 shop items (61 live), one or two each.
+  All resolve to shop items in the same response.
+- `upgrades`: stat bonuses, **not** links to other items.
+- **Markup:** `span`, `br`, `img`, and inline `svg` with its children. The descriptions of
+  41 live items contain an SVG or image. An `img` has an `alt`, and a label with the
+  same words usually follows it.
 
 ---
 

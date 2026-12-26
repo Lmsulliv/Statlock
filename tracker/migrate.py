@@ -43,6 +43,8 @@ _STEPS = [
     _DB_DIR / "migrations" / "023_manual_refresh.sql",  # 22 -> 23: sync_state.refresh_requested_at (Refresh cooldown)
     _DB_DIR / "migrations" / "024_profile_privacy.sql",  # 23 -> 24: users.profile_private (owner's privacy flag)
     _DB_DIR / "migrations" / "025_baseline_fetch_failures.sql",  # 24 -> 25: per-call baseline retry state
+    _DB_DIR / "migrations" / "026_item_reference.sql",  # 25 -> 26: item details, components, hero totals
+    _DB_DIR / "migrations" / "027_overall_matchup_refetch.sql",  # 26 -> 27: requeue mis-filtered overall matchups
 ]
 
 

@@ -114,7 +114,7 @@ def run_daemon(conn, client, *, now=utcnow, sleep=time.sleep, max_iterations=Non
             # the outer handler for a clean shutdown.
             try:
                 # Only the FAST maintenance runs on the nightly schedule; the
-                # ~470-call baseline refresh is chunked into the idle branch
+                # ~480-call baseline refresh is chunked into the idle branch
                 # below so it can never block user-facing draining.
                 if maintenance_due(conn, now=now):
                     run_fast_maintenance(conn, client, now=now)
@@ -139,7 +139,7 @@ def run_daemon(conn, client, *, now=utcnow, sleep=time.sleep, max_iterations=Non
 
                 if worker.step() is None:
                     # Nothing eligible to drain. Use the idle gap for at most ONE
-                    # due baseline span (~36 calls), then loop again immediately:
+                    # due baseline span (~37 calls), then loop again immediately:
                     # new drain work gets noticed right away, and a fresh
                     # database's full baseline rebuild converges over its idle
                     # gaps one span at a time (baseline_refresh_state records

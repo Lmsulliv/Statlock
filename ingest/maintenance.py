@@ -60,6 +60,7 @@ MONTHLY_REVIVE_S = 30 * DAY_S     # how often the gave-up second chance runs
 
 COUNTER_ENDPOINT = "hero-counter-stats"
 ITEM_ENDPOINT = "item-stats"
+HERO_ENDPOINT = "hero-stats"
 # Backoff for a single failed baseline call. Starts at an hour, not minutes: the
 # API times out on these heavy queries, and stale baselines aren't urgent.
 BASELINE_RETRY_BASE_S = 3600
@@ -170,7 +171,7 @@ def _refresh_due(span: EraSpan, now_unix: int, last_refreshed_at: str | None) ->
 
     The open era is due NIGHTLY (>= DAY_S), not unconditionally: the daemon now
     re-checks due-ness on every idle pass (chunked refresh), and an always-due
-    open era would re-fetch its ~36 calls continuously whenever the queue is
+    open era would re-fetch its ~37 calls continuously whenever the queue is
     empty. Under the old once-nightly caller the two rules were equivalent."""
     if last_refreshed_at is None:
         return True
@@ -192,16 +193,15 @@ def _counter_url(min_unix: int, max_unix: int, badge_min: int, badge_max: int,
     # Street Brawl must never be lumped in.
     #
     # same_lane_filter=true restricts to lane-opponent pairs, giving the
-    # laning-phase baseline the in-lane view compares against.
-    url = (
+    # laning-phase baseline the in-lane view compares against. ALWAYS send it: the
+    # API defaults to true, so leaving it out does not mean "all matchups".
+    return (
         f"{BASE_URL}/v1/analytics/hero-counter-stats"
         f"?min_unix_timestamp={min_unix}&max_unix_timestamp={max_unix}"
         f"&min_average_badge={badge_min}&max_average_badge={badge_max}"
         f"&game_mode=normal"
+        f"&same_lane_filter={'true' if same_lane else 'false'}"
     )
-    if same_lane:
-        url += "&same_lane_filter=true"
-    return url
 
 
 def _item_stats_url(min_unix: int, max_unix: int, badge_min: int, badge_max: int) -> str:
@@ -213,6 +213,17 @@ def _item_stats_url(min_unix: int, max_unix: int, badge_min: int, badge_max: int
         f"{BASE_URL}/v1/analytics/item-stats"
         f"?bucket=hero&min_unix_timestamp={min_unix}&max_unix_timestamp={max_unix}"
         f"&min_average_badge={badge_min}&max_average_badge={badge_max}"
+        f"&game_mode=normal"
+    )
+
+
+def _hero_stats_url(min_unix: int, max_unix: int) -> str:
+    # bucket=avg_badge returns every badge in one call, so no badge filter: the rows
+    # are summed into decade brackets, which matches the filtered calls exactly
+    # (spike 16, api-findings "Hero totals").
+    return (
+        f"{BASE_URL}/v1/analytics/hero-stats"
+        f"?bucket=avg_badge&min_unix_timestamp={min_unix}&max_unix_timestamp={max_unix}"
         f"&game_mode=normal"
     )
 
@@ -322,8 +333,8 @@ class BaselineCall:
     fields besides the span are the key of a baseline_fetch_failures row."""
     span: EraSpan
     endpoint: str
-    badge_min: int
-    same_lane: int   # 0/1; always 0 for item-stats
+    badge_min: int   # always 0 for hero-stats, whose one call covers every bracket
+    same_lane: int   # 0/1; always 0 for item-stats and hero-stats
 
     @property
     def badge_max(self) -> int:
@@ -331,6 +342,8 @@ class BaselineCall:
 
     @property
     def url(self) -> str:
+        if self.endpoint == HERO_ENDPOINT:
+            return _hero_stats_url(self.span.min_unix, self.span.max_unix)
         window = (self.span.min_unix, self.span.max_unix, self.badge_min, self.badge_max)
         if self.endpoint == ITEM_ENDPOINT:
             return _item_stats_url(*window)
@@ -344,11 +357,12 @@ class BaselineCall:
 def _span_calls(span: EraSpan) -> list[BaselineCall]:
     """Every call one era span needs: per decade bracket, matchups overall
     (same_lane=0), matchups between lane opponents only (same_lane=1, the in-lane
-    view's baseline), and items."""
-    return [BaselineCall(span, endpoint, badge_min, same_lane)
-            for badge_min, _badge_max in DECADE_BRACKETS
-            for endpoint, same_lane in ((COUNTER_ENDPOINT, 0), (COUNTER_ENDPOINT, 1),
-                                        (ITEM_ENDPOINT, 0))]
+    view's baseline), and items. Then one call for hero totals in all brackets."""
+    bracketed = [BaselineCall(span, endpoint, badge_min, same_lane)
+                 for badge_min, _badge_max in DECADE_BRACKETS
+                 for endpoint, same_lane in ((COUNTER_ENDPOINT, 0), (COUNTER_ENDPOINT, 1),
+                                             (ITEM_ENDPOINT, 0))]
+    return bracketed + [BaselineCall(span, HERO_ENDPOINT, 0, 0)]
 
 
 def _fetch_baseline(conn, client, snapshot_id: int, call: BaselineCall, *, now) -> bool:
@@ -388,8 +402,12 @@ def _fetch_baseline(conn, client, snapshot_id: int, call: BaselineCall, *, now) 
 
 def _replace_rows(conn, snapshot_id: int, call: BaselineCall, rows: list,
                   fetched_at: str) -> None:
-    """Swap one bracket's rows for freshly fetched ones. The caller commits, so
-    readers see either the old rows or the new ones, never a gap."""
+    """Swap one bracket's rows (every bracket's, for hero totals) for freshly fetched
+    ones. The caller commits, so readers see either the old rows or the new ones,
+    never a gap."""
+    if call.endpoint == HERO_ENDPOINT:
+        _replace_hero_totals(conn, snapshot_id, call.span.era_id, rows, fetched_at)
+        return
     era_id, badge_min, badge_max = call.span.era_id, call.badge_min, call.badge_max
     if call.endpoint == ITEM_ENDPOINT:
         conn.execute(
@@ -422,6 +440,27 @@ def _replace_rows(conn, snapshot_id: int, call: BaselineCall, rows: list,
               call.same_lane, r["wins"], r["matches_played"], fetched_at)
              for r in rows],
         )
+
+
+def _replace_hero_totals(conn, snapshot_id: int, era_id: int, rows: list,
+                         fetched_at: str) -> None:
+    """Sum per-badge hero rows into the decade brackets and swap the era's totals."""
+    totals: dict[tuple, list[int]] = {}
+    for r in rows:
+        # The `bucket` field is the badge. DECADE_BRACKETS tiles 0..116.
+        bracket = next(b for b in DECADE_BRACKETS if b[0] <= r["bucket"] <= b[1])
+        total = totals.setdefault((r["hero_id"], *bracket), [0, 0])
+        total[0] += r["wins"]
+        total[1] += r["matches"]
+    conn.execute("DELETE FROM baseline_hero_totals WHERE snapshot_id = ? AND era_id = ?",
+                 (snapshot_id, era_id))
+    conn.executemany(
+        "INSERT INTO baseline_hero_totals"
+        " (snapshot_id, hero_id, era_id, badge_min, badge_max, wins, matches, fetched_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [(snapshot_id, hero_id, era_id, badge_min, badge_max, wins, matches, fetched_at)
+         for (hero_id, badge_min, badge_max), (wins, matches) in totals.items()],
+    )
 
 
 def _pause_baselines(conn, wait_s: float, *, now) -> None:
@@ -609,7 +648,7 @@ def run_fast_maintenance(conn, client, *, now=utcnow) -> dict:
     """The nightly job MINUS the baseline refresh: revive passes, assets,
     personas, era candidates, the summary log line, and the last_maintenance_at
     stamp. Split out so the daemon can run this cheap part on schedule while the
-    ~470-call baseline refresh fills in incrementally during idle passes (see
+    ~480-call baseline refresh fills in incrementally during idle passes (see
     ingest/runner.py) instead of blocking a first boot's draining for an hour.
     Returns the summary dict."""
     revived = revive_unavailable(conn, now=now)

@@ -27,7 +27,18 @@ CREATE TABLE items (
     tier         INTEGER,               -- soul cost tier
     slot_type    TEXT,                  -- weapon / vitality / spirit
     image_url    TEXT,
-    fetched_at   TEXT NOT NULL
+    fetched_at   TEXT NOT NULL,
+    -- schema v26; all NULL until the next assets refresh after the migration
+    cost         INTEGER,               -- souls
+    is_active    INTEGER,               -- 1 = has an active ability to press
+    is_disabled  INTEGER,               -- 1 = no longer in the shop (kept for old matches)
+    details_json TEXT                   -- what the item does; see "Item details"
+);
+
+CREATE TABLE item_components (          -- schema v26; what an item is built from
+    item_id           INTEGER NOT NULL REFERENCES items(item_id),
+    component_item_id INTEGER NOT NULL REFERENCES items(item_id),
+    PRIMARY KEY (item_id, component_item_id)
 );
 
 CREATE TABLE patch_eras (
@@ -93,6 +104,32 @@ is Ritualist 5 in the `legacy` ladder and Mystic 5 in the `seasonal` ladder
   line (presentation-spec, Overview), and a season's peak is taken within that
   season only.
 - **Adding a season:** one `INSERT` in a new migration.
+
+### Item details (schema v26)
+
+`items.details_json` is an ordered list of tooltip sections, or NULL when the item
+has neither text nor stats:
+
+```json
+[{"type": "active", "text": ["Become immune to ..."],
+  "stats": [{"label": "Duration", "value": "4.5s"}]}]
+```
+
+- `type` is `innate`, `passive`, `active` or null, as the API labels it.
+- **Text** comes from `tooltip_sections` and from `description`, because neither is
+  complete. Description text no section already carries becomes its own section, first.
+- **Stats** are the properties the tooltip names, in its order, already formatted for
+  display. A property that is missing, unlabelled, not a number, zero, or at its
+  `disable_value` is left out. So are the tooltip's status-effect icons (Stun, Silenced),
+  which have no value.
+- **Markup is removed once, on load**, by `tracker/markup.py`. Everything downstream
+  handles plain text, so the frontend renders it as text and never as HTML. `<br>`
+  becomes a newline. Inline SVG is dropped. An image becomes its `alt` text, unless the
+  words right after it already say the same thing.
+- An item with no text has its stats and nothing else. Nothing is written by hand.
+
+Components arrive as `class_name`s and are resolved to ids within the same response. A
+name that doesn't resolve is logged and left out.
 
 ## Core match tables
 
@@ -225,6 +262,19 @@ CREATE TABLE baseline_hero_item_stats (
     PRIMARY KEY (snapshot_id, hero_id, item_id, era_id, rank_bracket)
 );
 
+-- v26: how many games each hero played. The denominator of an item's buy rate.
+CREATE TABLE baseline_hero_totals (
+    snapshot_id     INTEGER NOT NULL,
+    hero_id         INTEGER NOT NULL,
+    era_id          INTEGER NOT NULL,   -- 0 = all-time
+    badge_min       INTEGER NOT NULL,   -- same decade brackets as the item baselines
+    badge_max       INTEGER NOT NULL,
+    wins            INTEGER NOT NULL,
+    matches         INTEGER NOT NULL,
+    fetched_at      TEXT NOT NULL,
+    PRIMARY KEY (snapshot_id, era_id, badge_min, badge_max, hero_id)
+);
+
 CREATE TABLE baseline_snapshots (
     snapshot_id     INTEGER PRIMARY KEY AUTOINCREMENT,
     fetched_at      TEXT NOT NULL,
@@ -235,8 +285,9 @@ CREATE TABLE baseline_snapshots (
 -- A success deletes the row. No FK: era_id 0 is the all-time sentinel.
 CREATE TABLE baseline_fetch_failures (
     era_id          INTEGER NOT NULL,
-    endpoint        TEXT NOT NULL,      -- 'hero-counter-stats' | 'item-stats'
-    badge_min       INTEGER NOT NULL,   -- lower edge of the decade bracket
+    endpoint        TEXT NOT NULL,      -- 'hero-counter-stats' | 'item-stats' | 'hero-stats'
+    badge_min       INTEGER NOT NULL,   -- lower edge of the decade bracket; 0 for hero-stats,
+                                        -- whose one call covers every bracket
     same_lane       INTEGER NOT NULL,   -- 0/1; always 0 for item-stats
     attempts        INTEGER NOT NULL,
     next_retry_at   TEXT NOT NULL,      -- 1 h after the first failure, doubling to 24 h
@@ -247,6 +298,30 @@ CREATE TABLE baseline_fetch_failures (
 Two rules here. First: **store wins and matches, never just a win rate.** You need the raw counts to compute confidence intervals and to do Bayesian shrinkage of your personal stats toward the global prior. A percentage alone throws that information away.
 
 Second, and it's the same idea wearing different clothes: **fetch baselines at the finest rank bracket the API offers, and build coarser scopes by summing counts.** An "all ranks" baseline is `SUM(wins) / SUM(matches)` across brackets; an "Archon through Oracle" baseline is the same sum over a subset. This only works because rule one preserved the counts, and it means the baseline tables support the exact same flexible scoping (single bracket, custom range, everything) as your personal data without any extra fetching.
+
+### Buy rate: the denominator (schema v26)
+
+The share of a hero's games in which an item was bought is
+
+    buy rate = SUM(baseline_hero_item_stats.matches) / SUM(baseline_hero_totals.matches)
+
+summed over the same (era, bracket) pairs on both sides.
+
+- **Source.** `hero-stats?bucket=avg_badge`, one call per era span, its per-badge rows
+  summed into the decade brackets. Spike 16 found those sums identical to the bracketed
+  calls for every hero (api-findings, "Hero totals"). The ~15% loss of single-badge
+  *filters* does not apply: bucketing groups every match, it doesn't filter.
+- **Same brackets on both sides.** A pair counts only if it has item rows *and* hero
+  totals. If its item call failed, its games are left out of the denominator too;
+  otherwise a failed call would look like nobody buying the item. The read function
+  returns the pairs it used, and the pairs it skipped because one side was missing. A pair
+  with neither side is in neither list, so compare `used` with the scope to find it.
+- **No item row does not mean zero.** The API omits a (hero, item) pair with under 20
+  matches in a bracket. A hero with no row in any used bracket has unknown buyers (null),
+  never 0. When only some brackets are missing, the count is low by under 20 for each.
+- **Matchups are not a source.** `baseline_hero_matchups` omits small pairs too.
+- **The two sides can differ in age.** A failed call keeps its old rows, so for the open
+  era one side may be some days older than the other. The rate is capped at 1.
 
 Redrawing era boundaries triggers a re-bin: a single UPDATE recomputing era_id from start_time, no re-ingestion
 
