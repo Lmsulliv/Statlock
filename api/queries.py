@@ -430,6 +430,34 @@ def personal_item_stats(conn: sqlite3.Connection, scope: Scope,
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
+def personal_item_use(conn: sqlite3.Connection, scope: Scope, item_id: int) -> list[dict]:
+    """One item across every hero the scoped account played: {hero_id, hero_games,
+    games, wins, avg_purchase_s}, most games first. games/wins/avg_purchase_s cover the
+    games it was bought in, and equal personal_item_stats' row for that hero.
+
+    hero_games counts match_players rows, so analyzed games only: a discovery summary
+    has no purchases, and counting it would read as "didn't buy"."""
+    era_sql, era_params = _time_clause(scope, "m")
+    badge_sql, badge_params = _badge_clause(scope, "mp.team")
+    sql = (
+        "SELECT mp.hero_id AS hero_id, COUNT(*) AS hero_games,"
+        " COUNT(ip.item_id) AS games,"
+        " SUM(CASE WHEN ip.item_id IS NOT NULL THEN mp.won END) AS wins,"
+        " AVG(ip.purchase_time_s) AS avg_purchase_s"
+        " FROM match_players mp"
+        " JOIN matches m ON m.match_id = mp.match_id"
+        " LEFT JOIN match_item_purchases ip"
+        "   ON ip.match_id = mp.match_id AND ip.player_slot = mp.player_slot"
+        "   AND ip.item_id = ?"
+        " WHERE mp.account_id = ? AND m.game_mode = ?"
+        + era_sql + badge_sql +
+        " GROUP BY mp.hero_id"
+        " ORDER BY hero_games DESC, mp.hero_id"
+    )
+    params = [item_id, scope.account_id, scope.game_mode] + era_params + badge_params
+    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
 def personal_ability_points(conn: sqlite3.Connection, scope: Scope,
                             hero_id: int) -> list[dict]:
     """Every ability point the scoped account spent on one hero, as {match_id, won,
@@ -664,6 +692,13 @@ def _buy_rate_brackets(conn: sqlite3.Connection, scope: Scope,
     return sorted(items & totals), sorted(items ^ totals)
 
 
+def _in_brackets(brackets: list[tuple]) -> tuple[str, list]:
+    """A predicate keeping only the given (era_id, badge_min, badge_max) triples."""
+    sql = "(era_id, badge_min, badge_max) IN (VALUES " + \
+        ",".join("(?, ?, ?)" for _ in brackets) + ")"
+    return sql, [value for bracket in brackets for value in bracket]
+
+
 def baseline_buy_counts(conn: sqlite3.Connection, scope: Scope, snapshot_id: int,
                         item_id: int) -> dict:
     """How many of each hero's baseline games included a purchase of one item, for
@@ -677,9 +712,7 @@ def baseline_buy_counts(conn: sqlite3.Connection, scope: Scope, snapshot_id: int
     if not used:
         return {"heroes": {}, "used": [], "skipped": skipped}
 
-    in_used = "(era_id, badge_min, badge_max) IN (VALUES " + \
-        ",".join("(?, ?, ?)" for _ in used) + ")"
-    used_params = [value for bracket in used for value in bracket]
+    in_used, used_params = _in_brackets(used)
     buyers = {r["hero_id"]: r["buyers"] for r in conn.execute(
         "SELECT hero_id, SUM(matches) AS buyers FROM baseline_hero_item_stats"
         f" WHERE snapshot_id = ? AND item_id = ? AND {in_used} GROUP BY hero_id",
@@ -690,6 +723,50 @@ def baseline_buy_counts(conn: sqlite3.Connection, scope: Scope, snapshot_id: int
                   f" WHERE snapshot_id = ? AND {in_used} GROUP BY hero_id",
                   (snapshot_id, *used_params))}
     return {"heroes": heroes, "used": used, "skipped": skipped}
+
+
+def baseline_item_population(conn: sqlite3.Connection, scope: Scope, snapshot_id: int,
+                             item_id: int) -> dict:
+    """baseline_buy_counts plus `purchase_times`: hero_id -> mean purchase time over the
+    same `used` brackets, weighted by buyers. A row without a time carries no weight."""
+    counts = baseline_buy_counts(conn, scope, snapshot_id, item_id)
+    if not counts["used"]:
+        return {**counts, "purchase_times": {}}
+    in_used, used_params = _in_brackets(counts["used"])
+    times = {r["hero_id"]: r["avg_purchase_s"] for r in conn.execute(
+        "SELECT hero_id, SUM(avg_purchase_s * matches)"
+        "   / NULLIF(SUM(CASE WHEN avg_purchase_s IS NOT NULL THEN matches END), 0)"
+        "   AS avg_purchase_s"
+        " FROM baseline_hero_item_stats"
+        f" WHERE snapshot_id = ? AND item_id = ? AND {in_used} GROUP BY hero_id",
+        (snapshot_id, item_id, *used_params))}
+    return {**counts, "purchase_times": times}
+
+
+def baseline_bracket_games(conn: sqlite3.Connection, scope: Scope,
+                           snapshot_id: int) -> dict[tuple, int]:
+    """(era_id, badge_min, badge_max) -> player-games in every bracket the scope's
+    baseline asks for, whether or not its item call worked."""
+    era_ids = _baseline_era_ids(scope)
+    rows = conn.execute(
+        "SELECT era_id, badge_min, badge_max, SUM(matches) AS games"
+        " FROM baseline_hero_totals WHERE snapshot_id = ?"
+        f" AND era_id IN ({','.join('?' for _ in era_ids)})"
+        " AND badge_min >= ? AND badge_max <= ?"
+        " GROUP BY era_id, badge_min, badge_max",
+        (snapshot_id, *era_ids, *scope.baseline_badges)).fetchall()
+    return {(r["era_id"], r["badge_min"], r["badge_max"]): r["games"] for r in rows}
+
+
+def failed_baseline_calls(conn: sqlite3.Connection) -> set[tuple]:
+    """(era_id, endpoint, badge_min) of every baseline call waiting for a retry."""
+    return {tuple(r) for r in conn.execute(
+        "SELECT era_id, endpoint, badge_min FROM baseline_fetch_failures")}
+
+
+def fetched_baseline_eras(conn: sqlite3.Connection) -> set[int]:
+    """Era ids (0 = all-time) whose baseline calls have all been made at least once."""
+    return {r["era_id"] for r in conn.execute("SELECT era_id FROM baseline_refresh_state")}
 
 
 # ── Continuous-metric performance ────────────────────────────────────────────
@@ -1031,6 +1108,30 @@ def hero_images(conn: sqlite3.Connection) -> dict[int, str | None]:
 def item_names(conn: sqlite3.Connection) -> dict[int, str]:
     return {r["item_id"]: r["name"] for r in
             conn.execute("SELECT item_id, name FROM items").fetchall()}
+
+
+def item_reference(conn: sqlite3.Connection, item_id: int) -> dict | None:
+    """One item's stored reference fields, or None if we don't know the item."""
+    row = conn.execute(
+        "SELECT item_id, name, image_url, tier, slot_type, cost, is_active, is_disabled,"
+        " details_json FROM items WHERE item_id = ?", (item_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def item_list(conn: sqlite3.Connection) -> list[dict]:
+    """Every shop item with a readable name, by tier then name. Some items carry only
+    an internal `upgrade_...` id as their name (docs/api-findings.md)."""
+    return [dict(r) for r in conn.execute(
+        "SELECT item_id, name, image_url, tier, slot_type, is_disabled FROM items"
+        " WHERE name NOT GLOB 'upgrade_*' ORDER BY tier, name")]
+
+
+def item_components(conn: sqlite3.Connection, item_id: int) -> list[dict]:
+    """The items an item is built from, cheapest first."""
+    return [dict(r) for r in conn.execute(
+        "SELECT i.item_id, i.name, i.image_url FROM item_components c"
+        " JOIN items i ON i.item_id = c.component_item_id"
+        " WHERE c.item_id = ? ORDER BY i.cost, i.name", (item_id,))]
 
 
 # ── Name resolution (manual label > Steam persona > bare account id) ─────────

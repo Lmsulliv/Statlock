@@ -11,7 +11,16 @@ import { ProfileHeader } from './ProfileHeader'
 // non-numeric path) gets a friendly "not tracked here" page instead of empty
 // screens; a private account gets a neutral "isn't available" page; a real
 // account gets its profile header above the normal screens.
-export function PlayerGate({ children }: { children: ReactNode }) {
+//
+// `publicContent` is for a page that is partly not about the account (the item page):
+// it renders under the notice, which stays exactly as it is.
+export function PlayerGate({
+  children,
+  publicContent,
+}: {
+  children: ReactNode
+  publicContent?: ReactNode
+}) {
   const pin = usePlayerPin()
   const accountId = pin?.accountId ?? NaN
   const profile = usePlayerProfile(accountId)
@@ -21,11 +30,22 @@ export function PlayerGate({ children }: { children: ReactNode }) {
   // non-numeric path, resolves to "not tracked". While a valid id is still
   // loading, hold the screens back so we never flash empty tabs.
   if (validId && profile.isError && isProfileUnavailable(profile.error)) {
-    return <Unavailable />
+    return (
+      <>
+        <Unavailable />
+        {publicContent}
+      </>
+    )
   }
-  if (!validId || profile.isError) return <NotTracked />
+  const notTracked = (
+    <>
+      <NotTracked />
+      {publicContent}
+    </>
+  )
+  if (!validId || profile.isError) return notTracked
   if (profile.isPending) return <div className="state-msg">Loading profile…</div>
-  if (!profile.data.has_data) return <NotTracked />
+  if (!profile.data.has_data) return notTracked
 
   return (
     <>

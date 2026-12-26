@@ -68,9 +68,9 @@ The **Compare against** control chooses who the population baselines describe. I
 - **Local games can be old.** Matchup and item baselines come from deadlock-api's analytics. The live ones (Performance, Laning, Over time, Deaths) come from matches recorded here, and match metadata has carried no team rank since the Jul 30 2026 ranked launch, so that group is made of older matches. The scope bar prints how many games it holds and the date of the newest, plus the bracket's old name when the newest predates the current rank system.
 - **On the command line,** every `python -m stats` command takes `--compare-to bracket-above`, and its header prints the bracket or the reason there is none.
 
-## Navigation: five tabs and a management gear
+## Navigation: six tabs and a management gear
 
-The app shows five nav tabs — **Overview, Heroes, Performance, Insights, Improvement** — so a first-time visitor can navigate cold. Management (the Accounts importer and the Era manager) lives behind a gear icon in the header, shown only to viewers who can manage (see "Management" below). Match detail stays a drill-in route reached from the recent-matches list.
+The app shows six nav tabs — **Overview, Heroes, Items, Performance, Insights, Improvement** — so a first-time visitor can navigate cold. Management (the Accounts importer and the Era manager) lives behind a gear icon in the header, shown only to viewers who can manage (see "Management" below). Match detail stays a drill-in route reached from the recent-matches list.
 
 Sub-views are addressed by URL **path** (`/performance/laning`, `/insights/deaths`, `/heroes/all`), never by query param: the scope bar rewrites the query string from scope values alone, so a `?tab=` parameter would be silently erased by the first scope change. Nav and sub-view links always carry the current query string, so the active scope follows every navigation (scope rule 1).
 
@@ -79,20 +79,21 @@ Sub-views are addressed by URL **path** (`/performance/laning`, `/insights/death
 | Old route | Redirects to |
 |---|---|
 | `/matchups` | `/heroes/all` — the aggregate matchup grid; `hero_id` still acts as the "my hero" filter |
-| `/items` | `/heroes` — the hero detail (its Items section); the hero comes from `hero_id`, else the most-played default |
 | `/laning` | `/performance/laning` |
 | `/trends` | `/performance/trends` |
 | `/deaths` | `/insights/deaths` |
 | `/tilt` | `/insights/sessions` |
 | `/recurring-players` | `/insights/players` |
 
-`/performance` and `/improvement` kept their paths.
+`/performance` and `/improvement` kept their paths. `/items` redirected to `/heroes` until the Items tab took the path back. It cannot do both: `hero_id` is a scope param that nav links carry, so a redirect on it would bounce the tab itself.
+
+**Item page** (slice 3.2). `/items/:itemId` is a drill-in route under the Items tab. It is reached from the item list at `/items`, and from item names and icons in the hero Items table and in Match detail, and works under `/player/:accountId` too.
 
 **Glossary** (slice 2.4). A header button, shown to everyone, opens a short panel that defines verdict, interval, baseline and scope once. It is a panel rather than a page, so reading it never loses the screen or the scope.
 
 ## Public profiles & sharing
 
-Reads are open by default (the honesty contract below applies to every viewer, not just the owner), and a verified owner may make their own profile private (see **Private profiles** below). Any account the app holds data for, and that isn't private, is shareable at **`/player/:accountId`** — the same five tabs, scoped to that account and rendered read-only. On this route:
+Reads are open by default (the honesty contract below applies to every viewer, not just the owner), and a verified owner may make their own profile private (see **Private profiles** below). Any account the app holds data for, and that isn't private, is shareable at **`/player/:accountId`** — the same six tabs, scoped to that account and rendered read-only. On this route:
 
 - The account is **pinned by the URL path**, not the scope query param: the scope bar's Account switcher is hidden and the pinned id can't be edited away. Every other scope filter (era, rank range, hero, mode, min games) stays usable, and in-app links are prefixed with `/player/:accountId` so navigation stays on the profile.
 - **All management and write UI is hidden** regardless of login state — the gear menu, the era-candidate banner, inline rename, the account importer, and the login/logout controls. (The API still enforces every write; hiding the UI is presentation.)
@@ -108,7 +109,9 @@ Reads are open by default (the honesty contract below applies to every viewer, n
 
 While an account is private, everyone except its signed-in verified owner gets one fixed result: HTTP 404 `{"detail": "This profile isn't available."}`. The same body comes back from every account-scoped read: every endpoint that takes the scope params (including a request with no `account_id` that resolves to that account), `/api/players/{id}/profile`, `/api/players/{id}/coverage`, `/api/accounts/{id}/progress`, and the owner-only `POST /api/accounts/{id}/refresh`. None of these writes anything for a hidden account. Its `/player/:id` link-preview tags fall back to the generic site tags, exactly as for an unknown account. In the browser, `/player/:id` shows "This profile isn't available." with no name, rank or counts and no hint of which case applies. The owner app shows the same sentence in place of a screen's data. If the configured `DEMO_ACCOUNT_ID` is private, `/api/auth/me` returns `demo_account_id: null` to everyone but its owner, so the demo button self-hides. The owner, signed in, still sees everything as before.
 
-The check lives in one function, `api/privacy.is_hidden`. Every scoped read reaches it through one of the `get_scope` or `get_visible_account_id` dependencies in `api/app.py`, and `api/meta.py` calls it for link previews. A route test asserts that every GET taking an `account_id` passes through one of the two dependencies.
+The check lives in one function, `api/privacy.is_hidden`. Every scoped read reaches it through one of the `get_scope` or `get_visible_account_id` dependencies in `api/app.py`, and `api/meta.py` calls it for link previews. A route test asserts that every GET taking an `account_id` passes through one of these dependencies or the one below.
+
+**The item page is the one page a private account does not blank** (slice 3.2). What an item does and who buys it are not about any account, so `GET /api/items/{id}` uses a third dependency, `get_population_scope`: a hidden account is treated as no account at all, and the body is identical to the one an anonymous visitor gets. `/player/:id/items/:itemId` shows the usual "This profile isn't available." notice with those public sections under it. The personal half, `/api/items/{id}/use`, gives the usual 404.
 
 With auth off (single-user mode) there is no owner to verify. The flag is ignored on every read and cannot be set: the PUT returns 403, and the control never renders.
 
@@ -193,6 +196,30 @@ Your own skill-up habits on the selected hero, from `/api/hero-skill-order?hero_
 #### Laning and Performance sections
 
 The hero's row of `/api/laning` and `/api/performance`, rendered with the same metric-table component the Performance tab uses (see below), so a hero's early game and per-game numbers sit beside its matchups and items.
+
+### Items (the item list)
+
+The Items tab, at `/items`: every shop item as a link to its page, in three columns by shop category (Weapon, Vitality, Spirit) and by tier within each. A search box filters by name. The list is reference data: it is the same for every scope and every viewer, so it shows no statistics, needs no account, and stays up under the notice for a private or untracked profile.
+
+Items no longer in the shop sit in a folded section below, because their pages still describe older matches. A search opens it. Items the API names only by an internal id (`upgrade_...`, api-findings) are left out, because that name would mean nothing to a reader. Their pages still open by URL.
+
+### Item page (slice 3.2)
+
+One page per item, at `/items/:itemId`, in three sections.
+
+**What it does.** The reference fields from data-model.md, "Item details": tooltip text and stats, cost, tier, slot, whether it is active, and its components as links. An item with no text shows its stats and says nothing about the missing text. A disabled item says it is no longer in the shop. A tier-5 cost of 9999 is a placeholder (api-findings) and is not shown.
+
+**Who buys it, and when.** One table of heroes: buy rate, the games behind it, and the average purchase time, at the scope's baseline eras and ranks (data-model.md, "Buy rate"). Heroes that can't be ranked are named under the table with the reason, never as 0%. Above it the section prints its own coverage: the share of games the numbers rest on, the eras and rank brackets they cover, and each missing bracket with its reason:
+
+- **`fetch_failed`**: the call failed and will be retried.
+- **`not_fetched`**: that era has not been fetched yet.
+- **`not_reported`**: the call worked and returned no item rows. This is always so for games with no recorded rank (badges 0-9).
+
+**Your use.** For each hero the player has analyzed games on: how often they bought the item, with an interval, next to the same hero's population rate; their purchase timing against the norm; and the item verdict from the hero Items table, unchanged. The buy-rate bar never takes a verdict color, because buying more or less often is not a strength or a weakness. A player who never bought the item gets one sentence instead of a table of zeros.
+
+**Without a usable account** (none, or one hidden from the viewer) the first two sections still work, and *Your use* is absent. Eras, rank range and the fixed date windows apply as usual. "Since I came back" and "One bracket above my rank" need an account, so they are not applied, and the section says so. This differs from "Comparison group" above on purpose: an account that *has* no bracket above still gets no numbers and the reason, but a missing account must not blank a section that is not about an account.
+
+**Street Brawl.** Stored item baselines are Normal-only, so only *What it does* renders.
 
 ### 3. Performance
 
@@ -335,6 +362,9 @@ All endpoints are GET, all take the scope params (`account_id`, `era_ids`, `date
 GET /api/overview               (optional nudge=false skips the discovery-request write; last_matches[].analysis_state)
 GET /api/matchups?hero_id=optional
 GET /api/items?hero_id=required
+GET /api/item-list             (public, takes no scope params: every named shop item, for the Items tab)
+GET /api/items/{item_id}       (public: what an item does, who buys it and when; never 404s for a private account)
+GET /api/items/{item_id}/use   (the scoped account's own use of the item, per hero)
 GET /api/hero-skill-order?hero_id=required   (your opening sequence + first-maxed ability on a hero, wins/losses split; descriptive, no verdict)
 GET /api/performance            (continuous metrics per hero + overall, population-baselined)
 GET /api/laning                 (net worth / last hits / denies at the lane-end mark, population-baselined)
@@ -407,6 +437,19 @@ With `compare_to=bracket-above`, a population-baselined row with **zero** baseli
 `games_needed` (additive, slice 2.3) is on every Performance and Laning metric entry (so on every habit), every Deaths timeline bin, every `/api/hero-records` row and `early_deaths`. It is the number of games still missing before a verdict is possible: 0 once the floor is met, and `null` when the baseline is missing or thin, since more games would not help.
 
 `priority` (additive, slice 2.1) is on every Performance and Laning metric entry and every Deaths timeline bin, and so on every habit. It is a sort key, not a number to display, and is `null` when it can't be computed (no baseline, fewer than two games, or identical values in every game).
+
+`/api/item-list` returns `[{item_id, name, image_url, tier, slot_type, is_disabled}]`, by tier and then name. It leaves out items with only an internal name.
+
+`/api/items/{item_id}` (slice 3.2) returns `{item, population}`, or 404 `{"detail": "Item not found"}`. It takes the scope params, but a missing `account_id` never falls back to the default account.
+
+- `item`: `{item_id, name, image_url, tier, slot_type, cost, is_active, is_disabled, details, components}`. `details` is `[{type, text[], stats[{label, value}]}]` and `components` is `[{item_id, name, image_url}]`. Fields not loaded yet are `null`, and `details` is then empty.
+- `population`: `{reason, comparison_reason, not_applied, floor, coverage, heroes}`.
+  - `reason` is `null` when there are numbers, else `"street_brawl"`, `"no_comparison"` (`comparison_reason` then says why, as in `/api/scope-comparison`), `"no_eras"` (the selected eras and dates don't overlap), `"no_baseline"` (no usable bracket) or `"no_purchases"` (usable brackets, but nothing reported for this item).
+  - `not_applied` lists `"since-return"` and `"bracket-above"` when they were dropped for lack of an account.
+  - `coverage` is `{all_time, games_used, games_in_scope, share, eras[]}`, each era `{era_id, label, started_at, ended_at, used[], missing[]}` with `era_id: null` for the all-time span. A bracket is `{badge_min, badge_max, name}`, and a missing one adds `reason`. `name` is `null` for badges 0-9. The counts are player-games, and `share` is `null` when there are none. `coverage` itself is `null` for `"street_brawl"`, `"no_comparison"` and `"no_eras"`, which select no brackets.
+  - `heroes` is `[{hero_id, hero_name, hero_image_url, games, buyers, buy_rate, avg_purchase_s, rank_status}]`, ranked heroes first and in order.
+
+`/api/items/{item_id}/use` returns `{reason, games, buyers, buy_rate, ci_low, ci_high, heroes}`. `reason` is `"street_brawl"` or `null`. Each hero is `{hero_id, hero_name, hero_image_url, hero_games, buyers, buy_rate, ci_low, ci_high, population_buy_rate, population_games, item}`, most games first, where `item` is that hero's `/api/items` row for this item, or `null` when it was never bought.
 
 Note the response carries everything the UI needs pre-computed, including the verdict. The frontend never recomputes statistics, which keeps the math in exactly one tested place.
 
@@ -537,7 +580,7 @@ Carried over from earlier discussion, the things the first hour of implementatio
 5. The improvement screen never shows an unconfirmed delta outside the watch list.
 6. With the database empty, every screen renders a helpful empty state, not an error.
 7. On Recurring players, a co-player you've shared only 2 games with is never listed; one you've shared 3–4 with is listed but shows no verdict (only ≥5 can), and an untracked player appears as `Account <id>`.
-8. Every legacy route (`/matchups`, `/items`, `/laning`, `/trends`, `/deaths`, `/tilt`, `/recurring-players`) redirects into the five-tab structure with the scope query string intact.
+8. Every legacy route (`/matchups`, `/laning`, `/trends`, `/deaths`, `/tilt`, `/recurring-players`) redirects into the six-tab structure with the scope query string intact.
 9. For a user with data, `/heroes` with no `hero_id` opens on the most-played hero's detail — never an empty picker.
 10. Under Street Brawl, Performance › Over time's Denies card reads "Not tracked in Street Brawl", with no number and no sparkline, and `/api/trends?game_mode=4` returns it with `tracked: false` and null values and baseline. Every other card still shows its numbers, and under Normal every metric is `tracked: true` with unchanged values.
 11. An account with unavailable matches shows "Coverage: analyzed X of Y known matches · Z unavailable" with warning styling, beside the printed scope on every tab (Overview, Heroes, Performance, Insights, Improvement), in both the owner app and `/player/:id`. `unavailable` counts every known match whose queue row is unavailable, whichever account discovered it.
@@ -597,3 +640,19 @@ Carried over from earlier discussion, the things the first hour of implementatio
 65. In the Matchup, Item and Performance tables an arrow beside the delta says whether the number is above or below the baseline, with the same words for screen readers. It never takes a verdict color. It is absent below `VERDICT_FLOOR` games and without a baseline, and an exact tie shows "=".
 66. Deaths above the baseline show ↑, and the row says "lower is better" on screen. A higher-is-better metric above its baseline shows the same ↑ without that note.
 67. A Glossary button in the header, on public profiles too, opens one definition each of verdict, interval, baseline and scope. It opens by keyboard, closes on Escape, and changes neither the screen nor the scope.
+68. A popular item's page lists heroes by buy rate, each with games and average purchase time, and names the eras and rank brackets covered with their share of games.
+69. An item with no description shows its stats and components, and no text about the missing description.
+70. A disabled item says it is no longer in the shop. With no population rows it says no purchases are reported, never 0%. The player's own past purchases still show.
+71. A hero with under `BASELINE_FLOOR` games is not ranked and shows no rate. A hero with no item row is listed as under the reporting minimum, never 0%. Both are named below the table.
+72. A bracket with only one side of the buy rate counts in neither, and is printed as missing with its reason. Badge 0-9 reads as games with no recorded rank, not as a failed fetch.
+73. For a player who never bought the item, Your use says so with their game count and interval, and shows no verdict.
+74. For a hero the player buys it on, timing and verdict equal that hero's `/api/items` row, and the buy rate counts only analyzed games.
+75. A visitor with no account sees What it does and Who buys it. Your use is absent, and `/use` is never requested.
+76. With account A private, `/api/items/{id}?account_id=A` returns the same body to a non-owner as with no account, for every date and comparison setting. `/use` returns the standard 404. `/player/A/items/{id}` shows the unavailable notice above the public sections, with nothing about A.
+77. Without a usable account, "Since I came back" and "One bracket above" are not applied, and the page says so.
+78. Under Street Brawl the page shows What it does and says the rest covers Normal only.
+79. Item names and icons in the hero Items table and Match detail link to the page, keeping the scope and the `/player` base.
+80. An unknown item id shows "Item not found", not a backend error.
+81. The Items tab lists every named shop item under its category and tier, each linking to its page with the scope and the `/player` base kept. It also works with no account, and under the notice on a private profile.
+82. Items no longer in the shop are listed apart from live ones. Items with only an internal name are not listed.
+83. Typing in the search box keeps the items whose name contains the text, ignoring case, retired ones included. No match says so.

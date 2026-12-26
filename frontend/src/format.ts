@@ -30,3 +30,14 @@ export const fmtClock = (seconds: number | null) => {
   const s = Math.max(0, Math.round(seconds))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
+
+// Purchase-timing delta is plain seconds (personal avg minus global avg). Render
+// it as a m:ss clock plus a direction word, since "3:40 later than average" is
+// far more actionable than a signed number. It's independent of win rate.
+export function fmtTiming(s: number | null): string {
+  if (s === null) return '—'
+  if (Math.round(s) === 0) return 'on avg'
+  const total = Math.round(Math.abs(s))
+  const clock = `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
+  return `${clock} ${s > 0 ? 'later' : 'earlier'}`
+}

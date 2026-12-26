@@ -10,6 +10,7 @@ import type {
 } from '../api/types'
 import { EmptyState } from '../components/EmptyState'
 import { HeroIcon } from '../components/HeroIcon'
+import { ItemLink } from '../components/ItemLink'
 import { QueryBoundary } from '../components/QueryBoundary'
 import { SectionNav, type SectionNavItem } from '../components/SectionNav'
 import { fmtClock, gameModeLabel } from '../format'
@@ -151,8 +152,12 @@ function Purchases({ purchases }: { purchases: MatchPurchase[] }) {
     <ul className="purchase-list">
       {purchases.map((b) => (
         <li key={b.item_id} className="purchase">
-          <HeroIcon name={b.item_name} url={b.item_image_url} />
-          <span className="purchase-name">{b.item_name}</span>
+          <ItemLink
+            itemId={b.item_id}
+            name={b.item_name}
+            url={b.item_image_url}
+            className="purchase-name"
+          />
           <span className="muted purchase-time">
             {fmtClock(b.purchase_time_s)}
             {b.sold_time_s > 0 && ' · sold'}

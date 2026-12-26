@@ -11,7 +11,10 @@ import type {
   HeroRecordsResponse,
   HeroSkillOrder,
   Improvement,
+  ItemListEntry,
+  ItemPageResponse,
   ItemRow,
+  ItemUse,
   LaningRow,
   MatchDetail,
   MatchupRow,
@@ -54,6 +57,51 @@ export function useItems(scope: Scope) {
     queryKey: ['items', params],
     queryFn: () => fetchJson<ItemRow[]>('/api/items', params),
     enabled: scope.heroId !== null,
+  })
+}
+
+// The scope params that move the item page's population numbers. The personal-only ones
+// are left out, so changing them doesn't refetch.
+function populationParams(scope: Scope): Record<string, string> {
+  const { account_id, hero_id, min_games, in_lane, ...params } = scopeParams(scope)
+  return params
+}
+
+// Every named shop item, for the Items tab. Reference data, so it takes no scope and
+// stays fresh for the visit.
+export function useItemList() {
+  return useQuery({
+    queryKey: ['item-list'],
+    queryFn: () => fetchJson<ItemListEntry[]>('/api/item-list'),
+    staleTime: Infinity,
+  })
+}
+
+// What an item does, who buys it and when. Public: no account is needed, and none is
+// sent unless a setting is relative to one ("since I came back", "one bracket above").
+// Then it waits for the accounts list, so it doesn't first ask as a visitor.
+export function useItemPage(scope: Scope, itemId: number) {
+  const accounts = useAccounts()
+  const accountId = useEffectiveAccountId(scope)
+  const needsAccount = scope.dateWindow === 'since-return' || scope.compareTo !== null
+  const params = populationParams(scope)
+  if (needsAccount && accountId !== null) params.account_id = String(accountId)
+  return useQuery({
+    queryKey: ['item-page', itemId, params],
+    queryFn: () => fetchJson<ItemPageResponse>(`/api/items/${itemId}`, params),
+    enabled:
+      Number.isInteger(itemId) &&
+      (!needsAccount || scope.accountId !== null || !accounts.isPending),
+  })
+}
+
+// One account's own use of an item, per hero. The caller passes the resolved account:
+// without one there is nothing personal to ask for, so there is no request at all.
+export function useItemUse(scope: Scope, itemId: number, accountId: number) {
+  const params = { ...populationParams(scope), account_id: String(accountId) }
+  return useQuery({
+    queryKey: ['item-use', itemId, params],
+    queryFn: () => fetchJson<ItemUse>(`/api/items/${itemId}/use`, params),
   })
 }
 

@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from api import app as app_module
 from api import auth, meta, privacy
 from api.app import app
-from tests.conftest import HERO_ME, ME
+from tests.conftest import HERO_ME, IT_WEAK, ME
 from tests.test_spa_meta import SHELL, _og_title, _seed_rank
 
 BASE = "http://stats.example.com"      # http:// so login cookies aren't Secure-only
@@ -31,6 +31,7 @@ NOT_AVAILABLE = {"detail": "This profile isn't available."}
 SCOPED = [
     "/api/matchups",
     f"/api/items?hero_id={HERO_ME}",
+    f"/api/items/{IT_WEAK}/use",
     f"/api/hero-skill-order?hero_id={HERO_ME}",
     "/api/heroes",
     "/api/hero-records",
@@ -226,6 +227,34 @@ def test_public_account_reads_are_unchanged_for_anonymous(api_db, auth_on):
         assert client.get(path).status_code == 200, path
 
 
+# ── Scenario 76: the public half of the item page never depends on the account ─
+
+@pytest.mark.parametrize("query", [
+    "", "&date_window=since-return", "&date_window=last-30-days",
+    "&compare_to=bracket-above", "&compare_to=bracket-above&date_window=since-return",
+])
+def test_item_page_treats_a_private_account_as_no_account(api_db, auth_on, monkeypatch, query):
+    _seed_rank(api_db)                          # a rank the answer must not reveal
+    _make_private(api_db)
+    _stale_sync(api_db)
+    path = f"/api/items/{IT_WEAK}?badge_min=0{query}"
+    linked, _ = _linking_non_owner(monkeypatch)
+    without_account = TestClient(app).get(path)
+
+    assert without_account.status_code == 200
+    for client in (TestClient(app), linked):
+        resp = client.get(f"{path}&account_id={ME}")
+        assert (resp.status_code, resp.json()) == (200, without_account.json())
+    assert _requests(api_db) == 0
+
+
+def test_item_page_applies_account_settings_for_the_owner(api_db, auth_on, monkeypatch):
+    _make_private(api_db)
+    owner, _ = _login(monkeypatch, ME)
+    body = owner.get(f"/api/items/{IT_WEAK}?account_id={ME}&date_window=since-return").json()
+    assert body["population"]["not_applied"] == []
+
+
 # ── Scenario 24: the owner still sees everything ─────────────────────────────
 
 def test_owner_sees_identical_responses_after_going_private(api_db, auth_on, monkeypatch):
@@ -379,7 +408,8 @@ def _dependency_calls(dependant) -> set:
 
 
 def test_every_account_scoped_get_passes_through_the_gate():
-    gates = {app_module.get_scope, app_module.get_visible_account_id}
+    gates = {app_module.get_scope, app_module.get_visible_account_id,
+             app_module.get_population_scope}
     checked = []
     for route in app.routes:
         if not isinstance(route, APIRoute) or "GET" not in route.methods:

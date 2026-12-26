@@ -767,8 +767,14 @@ to 2026-06-11, Normal:
   decade **exactly**, for all 38 heroes in all 11 brackets from 10 to 116. The
   single-badge loss in finding 6 is a property of narrow *filters*, not of the bucket.
 - `bucket` is the badge (12 to 116 seen), one row per (hero, badge), and
-  `wins + losses == matches`. No bucket below 10 was returned. The all-time window
+  `wins + losses == matches`. No bucket below 10 was returned for this window (later
+  windows do have one, see the next point). The all-time window
   answered 200 (2,532 rows), where most all-time `item-stats` calls return 504.
+- **Bucket 0 is games with no recorded rank** (verified 2026-12-25 from responses the
+  worker archived). It appears once the window reaches past the Jul 30 2026 ranked launch,
+  and is large: 224M of 300M player-games in the open era. `item-stats` filtered to badges
+  0-9 answers 200 with `[]` for the same window, so those games have hero totals but
+  **never** item rows, and no retry will change that.
 - **Same population as `hero-counter-stats`:** with `same_lane_filter=false`, each hero's
   pair counts sum to exactly 6 x its hero total (bracket 60-69).
 - **Consistent with `item-stats`**, though not provable from its rows. The spec describes
@@ -869,7 +875,9 @@ Only `"upgrade"` entries ever have `item_tier` or `item_slot_type`.
 purchases from ability entries in per-player `items[]`).
 
 Fields on every `"upgrade"` entry (319 total):
-`id` (INTEGER), `name` (TEXT, human-readable, always differs from `class_name`),
+`id` (INTEGER), `name` (TEXT, always differs from `class_name`; human-readable except on
+125 items, 69 of them live and mostly holiday-themed, whose name is an internal
+`upgrade_...` id such as `upgrade_yule_log`),
 `item_slot_type` (TEXT: `"weapon"`, `"vitality"`, or `"spirit"`),
 `item_tier` (INTEGER: 1–5), `cost` (INTEGER, soul cost).
 `image` present in 300/319; `shop_image` present in 253/319 — prefer `shop_image`

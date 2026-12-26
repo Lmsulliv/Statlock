@@ -6,7 +6,7 @@ import type { Scope } from './useScope'
 // Who the population baselines describe, in words (presentation-spec,
 // "Comparison group"). The server picks the bracket; this only names it.
 
-const NO_GROUP: Record<ComparisonReason, string> = {
+export const NO_GROUP: Record<ComparisonReason, string> = {
   top_bracket: "You're already in the top bracket, so there is no bracket above to compare with.",
   no_rank:
     'No current rank is known for this account, so there is no bracket above to compare with.',

@@ -348,6 +348,111 @@ export interface ItemRow extends StatFields {
   purchase_timing_delta_s: number | null
 }
 
+// The item page (api/service.item_page and item_use).
+export interface ItemSection {
+  type: 'innate' | 'passive' | 'active' | null
+  text: string[] // plain text, never HTML
+  stats: { label: string; value: string }[]
+}
+
+// One entry of the Items tab (/api/item-list).
+export interface ItemListEntry {
+  item_id: number
+  name: string
+  image_url: string | null
+  tier: number | null
+  slot_type: string | null
+  is_disabled: boolean | null // true -> no longer in the shop
+}
+
+export interface ItemReference {
+  item_id: number
+  name: string
+  image_url: string | null
+  tier: number | null
+  slot_type: string | null
+  cost: number | null
+  is_active: boolean | null
+  is_disabled: boolean | null // true -> no longer in the shop
+  details: ItemSection[]
+  components: { item_id: number; name: string; image_url: string | null }[]
+}
+
+export interface CoverageBracket {
+  badge_min: number
+  badge_max: number
+  name: string | null // null for badges 0-9: games with no recorded rank
+}
+
+export interface MissingBracket extends CoverageBracket {
+  reason: 'fetch_failed' | 'not_fetched' | 'not_reported'
+}
+
+export interface CoverageEra {
+  era_id: number | null // null -> the all-time span, which has no label or dates
+  label: string | null
+  started_at: string | null
+  ended_at: string | null
+  used: CoverageBracket[]
+  missing: MissingBracket[]
+}
+
+export interface PopulationCoverage {
+  all_time: boolean
+  games_used: number
+  games_in_scope: number
+  share: number | null
+  eras: CoverageEra[]
+}
+
+export interface ItemBuyer {
+  hero_id: number
+  hero_name: string
+  hero_image_url: string | null
+  games: number
+  buyers: number | null // null -> too few to be reported, which is not zero
+  buy_rate: number | null // null unless ranked
+  avg_purchase_s: number | null
+  rank_status: 'ranked' | 'too_few_games' | 'few_purchases'
+}
+
+export interface ItemPopulation {
+  reason: 'street_brawl' | 'no_comparison' | 'no_eras' | 'no_baseline' | 'no_purchases' | null
+  comparison_reason: ComparisonReason | null
+  not_applied: ('since-return' | 'bracket-above')[] // settings that need an account
+  floor: number
+  coverage: PopulationCoverage | null
+  heroes: ItemBuyer[]
+}
+
+export interface ItemPageResponse {
+  item: ItemReference
+  population: ItemPopulation
+}
+
+interface BuyRateFields {
+  buyers: number
+  buy_rate: number | null
+  ci_low: number
+  ci_high: number
+}
+
+export interface ItemUseHero extends BuyRateFields {
+  hero_id: number
+  hero_name: string
+  hero_image_url: string | null
+  hero_games: number
+  population_buy_rate: number | null
+  population_games: number
+  item: ItemRow | null // null -> never bought on this hero
+}
+
+export interface ItemUse extends BuyRateFields {
+  reason: 'street_brawl' | null
+  games: number
+  heroes: ItemUseHero[]
+}
+
 // Skill order for one hero (api/service.hero_skill_order). Descriptive only:
 // modal sequences with raw game counts, NO StatFields / verdict — there is no
 // baseline for skill order. `considered` is how many games qualified for the fact

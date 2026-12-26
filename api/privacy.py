@@ -7,11 +7,13 @@ for every read scoped to that account. The callers that reach `is_hidden`:
 - api.app.get_scope              -- every endpoint that takes the scope params
 - api.app.get_visible_account_id -- the account-path endpoints (profile,
                                     coverage, progress, refresh)
+- api.app.get_population_scope   -- the public item page: a hidden account is dropped,
+                                    not refused, so the answer equals "no account"
 - api.meta._player_block         -- /player/{id} link-preview tags
 - api.app.auth_me                -- hides a private DEMO_ACCOUNT_ID
 
 tests/test_profile_privacy.py walks the routes to prove no account-taking GET
-skips the first two.
+skips the first three.
 """
 import sqlite3
 

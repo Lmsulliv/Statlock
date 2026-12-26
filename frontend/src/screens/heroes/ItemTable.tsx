@@ -2,22 +2,12 @@ import { useMemo, useState } from 'react'
 import type { ItemRow } from '../../api/types'
 import { BaselineCell, DeltaCell } from '../../components/cells'
 import { DirectionMarker } from '../../components/DirectionMarker'
-import { HeroIcon } from '../../components/HeroIcon'
 import { IntervalBar } from '../../components/IntervalBar'
+import { ItemLink } from '../../components/ItemLink'
 import { SampleSize } from '../../components/SampleSize'
 import { VERDICT_ORDER } from '../../components/verdict'
 import { VerdictBadge } from '../../components/VerdictBadge'
-
-// Purchase-timing delta is plain seconds (personal avg minus global avg). Render
-// it as a m:ss clock plus a direction word, since "3:40 later than average" is
-// far more actionable than a signed number. It's independent of win rate.
-function fmtTiming(s: number | null): string {
-  if (s === null) return '—'
-  if (Math.round(s) === 0) return 'on avg'
-  const total = Math.round(Math.abs(s))
-  const clock = `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
-  return `${clock} ${s > 0 ? 'later' : 'earlier'}`
-}
+import { fmtTiming } from '../../format'
 
 type SortKey = 'name' | 'games' | 'winrate' | 'global' | 'raw_delta' | 'delta' | 'timing' | 'verdict'
 
@@ -191,11 +181,7 @@ export function ItemTable({
         {sorted.map((r) => (
           <tr key={r.item_id}>
             <td className="col-hero">
-              {/* HeroIcon is a generic name+url icon; reused here for item art. */}
-              <span className="enemy-cell">
-                <HeroIcon name={r.item_name} url={r.item_image_url} />
-                {r.item_name}
-              </span>
+              <ItemLink itemId={r.item_id} name={r.item_name} url={r.item_image_url} />
             </td>
             <td>
               <SampleSize games={r.games} wins={r.wins} />

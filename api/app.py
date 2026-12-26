@@ -138,6 +138,29 @@ def get_scope(
     return scope
 
 
+def get_population_scope(
+    account_id: int | None = None,
+    era_ids: str | None = None,
+    badge_min: int = FULL_BADGE_MIN,
+    badge_max: int = FULL_BADGE_MAX,
+    game_mode: str = GAME_MODE_NORMAL,
+    date_window: DateWindow | None = None,
+    compare_to: CompareTo | None = None,
+    viewer_user_id: int | None = Depends(get_optional_user_id),
+    conn: sqlite3.Connection = Depends(get_conn),
+) -> Scope:
+    """The Scope for reads that are not about an account (the public item page).
+
+    Differs from get_scope in two ways. A missing account_id stays missing: there is no
+    fallback to the default account. And a hidden account is dropped here, before
+    anything reads it, instead of refused, so the response is the one a visitor with
+    no account gets and says nothing about the account."""
+    if privacy.is_hidden(conn, account_id, viewer_user_id):
+        account_id = None
+    return make_scope(account_id, era_ids, badge_min, badge_max, game_mode=game_mode,
+                      date_window=date_window, compare_to=compare_to)
+
+
 def get_visible_account_id(
     account_id: int,
     viewer_user_id: int | None = Depends(get_optional_user_id),
@@ -159,6 +182,33 @@ def get_matchups(hero_id: int | None = None, scope: Scope = Depends(get_scope),
 def get_items(hero_id: int, scope: Scope = Depends(get_scope),
               conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
     return service.items(conn, scope, hero_id)
+
+
+@app.get("/api/item-list")
+def get_item_list(conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
+    """Every named shop item, for the Items tab. Not about any account or scope."""
+    return service.item_list(conn)
+
+
+def _found_item(body: dict | None) -> dict:
+    if body is None:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return body
+
+
+@app.get("/api/items/{item_id}")
+def get_item(item_id: int, scope: Scope = Depends(get_population_scope),
+             conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    """What an item does, which heroes buy it and when. Public: it works with no
+    account, and a private one never hides it (see get_population_scope)."""
+    return _found_item(service.item_page(conn, scope, item_id))
+
+
+@app.get("/api/items/{item_id}/use")
+def get_item_use(item_id: int, scope: Scope = Depends(get_scope),
+                 conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    """The scoped account's own use of one item, per hero it plays."""
+    return _found_item(service.item_use(conn, scope, item_id))
 
 
 @app.get("/api/hero-skill-order")

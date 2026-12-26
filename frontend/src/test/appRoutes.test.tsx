@@ -4,7 +4,6 @@ import { App } from '../App'
 import {
   baseRoutes,
   emptyDeaths,
-  emptyPerformance,
   emptyRecurring,
   emptyTilt,
   emptyTrends,
@@ -12,13 +11,13 @@ import {
 } from './fixtures'
 import { mockFetch, renderWithProviders } from './renderWithProviders'
 
-// The full app under MemoryRouter: the five-tab nav, the legacy-route
+// The full app under MemoryRouter: the six-tab nav, the legacy-route
 // redirects (scope query string preserved), the header gear gating, and the
 // sync indicator.
 describe('App routes', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('renders exactly five nav tabs and no management links', async () => {
+  it('renders exactly six nav tabs and no management links', async () => {
     // Auth mode, logged out: the one state where canManage is false regardless
     // of the local VITE_OWNER fallback (which is true in dev .env.local).
     mockFetch({
@@ -43,7 +42,7 @@ describe('App routes', () => {
     const { container } = renderWithProviders(<App />, { route: '/' })
 
     const nav = [...container.querySelectorAll('.app-nav a')].map((a) => a.textContent)
-    expect(nav).toEqual(['Overview', 'Heroes', 'Performance', 'Insights', 'Improvement'])
+    expect(nav).toEqual(['Overview', 'Heroes', 'Items', 'Performance', 'Insights', 'Improvement'])
     // Until /api/auth/me resolves the gear may flash via the VITE_OWNER
     // fallback; once it does, a logged-out viewer has no management surface.
     await waitFor(() =>
@@ -174,21 +173,6 @@ describe('App routes', () => {
     const call = fn.mock.calls.map((c) => String(c[0])).find((u) => u.includes('/api/matchups'))
     expect(call).toContain('hero_id=5')
     expect(call).toContain('badge_min=30')
-  })
-
-  it('redirects /items?hero_id=5 into that hero’s detail', async () => {
-    const fn = mockFetch({
-      ...baseRoutes,
-      '/api/matchups': [],
-      '/api/items': [],
-      '/api/laning': [],
-      '/api/performance': emptyPerformance,
-    })
-    renderWithProviders(<App />, { route: '/items?hero_id=5' })
-
-    expect(await screen.findByText('Matchups on Haze')).toBeInTheDocument()
-    const call = fn.mock.calls.map((c) => String(c[0])).find((u) => u.includes('/api/items'))
-    expect(call).toContain('hero_id=5')
   })
 
   it('redirects /laning and /trends into the Performance segments', async () => {

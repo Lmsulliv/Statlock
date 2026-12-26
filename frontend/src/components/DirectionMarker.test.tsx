@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import type { ItemRow, MatchupRow, MetricField, StatFields } from '../api/types'
 import { ItemTable } from '../screens/heroes/ItemTable'
@@ -80,7 +81,7 @@ describe('direction marker', () => {
     ['Item', <ItemTable rows={[item()]} />, <ItemTable rows={[item({ delta: -0.07 })]} />],
     ['Performance', performance(metric()), performance(metric({ delta: -1 }))],
   ])('points up above the baseline and down below it (%s)', (_, above, below) => {
-    const { rerender } = render(above)
+    const { rerender } = render(above, { wrapper: MemoryRouter }) // item names are links
     expect(within(bodyRow()).getByText('↑')).toBeInTheDocument()
     expect(within(bodyRow()).getByText('above the baseline')).toBeInTheDocument()
 
@@ -125,7 +126,7 @@ describe('not enough games on matchup and item rows', () => {
     ['Matchup', <MatchupTable rows={[matchup({ games: 2, wins: 1 })]} />, 'against Lash'],
     ['Item', <ItemTable rows={[item({ games: 2, wins: 1 })]} />, 'with Reverb'],
   ])('says how many there are, how many are needed, and which games count (%s)', async (_, table, which) => {
-    render(table)
+    render(table, { wrapper: MemoryRouter })
     await userEvent.setup().hover(screen.getByText('Not enough games yet: 2 of 5'))
     expect(screen.getByRole('tooltip')).toHaveTextContent(
       `Too few games ${which} to say anything honest yet. At 5 games, a verdict becomes possible, but not certain.`,

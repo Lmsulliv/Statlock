@@ -2923,3 +2923,141 @@ a.focus-card:hover {
     scroll-margin-top: 60px;
   }
 }
+
+/* ── Item page ─────────────────────────────────────────────────────────────── */
+.item-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.item-link:hover,
+.item-link:focus-visible {
+  text-decoration: underline;
+}
+
+.item-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Under the notice for a private or untracked profile (PlayerGate). */
+.empty-state + section {
+  margin-top: 24px;
+}
+
+.item-facts,
+.item-legacy {
+  margin: 0 0 12px;
+}
+
+.item-section {
+  margin-bottom: 14px;
+}
+
+.item-section-title {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* The stored text marks line breaks with newlines. */
+.item-text {
+  margin: 0 0 8px;
+  white-space: pre-line;
+}
+
+.item-stats {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+}
+
+.item-stats > div {
+  display: flex;
+  gap: 6px;
+}
+
+.item-stats dt {
+  color: var(--text-muted);
+}
+
+.item-stats dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.item-components {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.item-coverage {
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.item-coverage-headline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+
+.item-coverage summary {
+  cursor: pointer;
+}
+
+.item-coverage ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+/* ── Items tab ────────────────────────────────────────────────────────────── */
+
+.item-search {
+  width: 100%;
+  max-width: 320px;
+  margin-bottom: 16px;
+}
+
+.item-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 720px) {
+  .item-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.item-tier + .item-tier {
+  margin-top: 16px;
+}
+
+.item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.item-list-wide {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}
+
+.item-retired {
+  margin-top: 20px;
+}
+
+.item-retired summary {
+  cursor: pointer;
+}

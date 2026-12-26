@@ -9,7 +9,10 @@ from api.scope import make_scope
 from ingest.maintenance import (
     BASELINE_RETRY_BASE_S, DAY_S, DECADE_BRACKETS, refresh_baselines, retry_failed_baselines,
 )
-from stats.items import buy_rate
+from stats import BASELINE_FLOOR
+from stats.items import (
+    RANK_FEW_PURCHASES, RANK_RANKED, RANK_TOO_FEW_GAMES, buy_rate, coverage_share, rank_status,
+)
 from tests.fakes import FakeClient, ManualNow, ok
 from tracker.db import connect
 from tracker.migrate import _STEPS, migrate
@@ -172,6 +175,21 @@ def test_buy_rate():
     assert buy_rate(None, 1000) is None        # under the API's floor: unknown, not zero
     assert buy_rate(5, 0) is None
     assert buy_rate(1001, 1000) == 1.0         # sides fetched on different days
+
+
+def test_rank_status():
+    """presentation-spec scenario 71."""
+    assert rank_status(20, BASELINE_FLOOR) == RANK_RANKED
+    assert rank_status(20, BASELINE_FLOOR - 1) == RANK_TOO_FEW_GAMES
+    assert rank_status(None, BASELINE_FLOOR) == RANK_FEW_PURCHASES
+    assert rank_status(None, 1) == RANK_TOO_FEW_GAMES      # the game count explains more
+    assert rank_status(0, BASELINE_FLOOR) == RANK_RANKED   # a known zero is a real 0%
+
+
+def test_coverage_share():
+    assert coverage_share(25, 100) == 0.25
+    assert coverage_share(0, 100) == 0.0
+    assert coverage_share(0, 0) is None
 
 
 # ── Scenario 25: migration ───────────────────────────────────────────────────

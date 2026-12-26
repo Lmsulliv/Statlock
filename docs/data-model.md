@@ -319,6 +319,19 @@ summed over the same (era, bracket) pairs on both sides.
 - **No item row does not mean zero.** The API omits a (hero, item) pair with under 20
   matches in a bracket. A hero with no row in any used bracket has unknown buyers (null),
   never 0. When only some brackets are missing, the count is low by under 20 for each.
+- **Badges 0-9 are always left out.** `hero-stats` counts games with no recorded rank as
+  badge 0, and `item-stats` returns nothing for them (api-findings, "Hero totals"). That
+  bracket has hero totals and never item rows, so it is reported as skipped for good.
+- **Ranking heroes** (`stats.items.rank_status`). A hero with fewer than `BASELINE_FLOOR`
+  games is `too_few_games` and gets no rate. A hero whose buyers are unknown is
+  `few_purchases`, never 0%. The rest are `ranked`, by buy rate, then games, then name.
+- **Purchase time** is `avg_purchase_s` weighted by buyers over the same `used` pairs. It
+  is a mean; the API gives no median.
+- **A player's own buy rate** is the games in which they bought the item over all their
+  *analyzed* games on that hero at the scope. A discovery summary records no purchases, so
+  counting it would read as "didn't buy". Buying an item twice in one game counts once.
+  It is a yes/no per game, so it gets the Wilson interval. It gets no verdict: buying an
+  item more or less often than others is neither a strength nor a weakness.
 - **Matchups are not a source.** `baseline_hero_matchups` omits small pairs too.
 - **The two sides can differ in age.** A failed call keeps its old rows, so for the open
   era one side may be some days older than the other. The rate is capped at 1.

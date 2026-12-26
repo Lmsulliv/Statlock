@@ -2,7 +2,8 @@
 
 Two families of baseline read repeat identical work under concurrent load:
 
-- The SNAPSHOT baselines (`baseline_matchups`, `baseline_item_stats`) re-`SUM`
+- The SNAPSHOT baselines (`baseline_matchups`, `baseline_item_stats`,
+  `baseline_item_population`) re-`SUM`
   the decade-bracket baseline rows on every request. That work is identical for
   every user sharing a scope and the data only changes when the nightly refresh
   runs.
@@ -172,6 +173,16 @@ def cached_baseline_item_stats(conn: sqlite3.Connection, scope: Scope,
            scope.baseline_badges)
     return BASELINE_CACHE.get_or_load(
         conn, key, lambda: queries.baseline_item_stats(conn, scope, hero_id, snapshot_id))
+
+
+def cached_baseline_item_population(conn: sqlite3.Connection, scope: Scope,
+                                    snapshot_id: int, item_id: int) -> dict:
+    """Cached `queries.baseline_item_population`. Same signature and return shape."""
+    key = ("item_population", snapshot_id, item_id, scope.baseline_era_ids,
+           scope.baseline_badges)
+    return BASELINE_CACHE.get_or_load(
+        conn, key,
+        lambda: queries.baseline_item_population(conn, scope, snapshot_id, item_id))
 
 
 # ── Live (continuous) baseline cache ─────────────────────────────────────────

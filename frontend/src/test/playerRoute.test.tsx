@@ -69,11 +69,11 @@ describe('public /player/:accountId route', () => {
   beforeEach(() => mockFetch(playerRoutes))
   afterEach(() => vi.unstubAllGlobals())
 
-  it('renders the five tabs and a profile header for a tracked account', async () => {
+  it('renders the six tabs and a profile header for a tracked account', async () => {
     const { container } = renderWithProviders(<App />, { route: `/player/${ACCOUNT}` })
 
     const nav = [...container.querySelectorAll('.app-nav a')].map((a) => a.textContent)
-    expect(nav).toEqual(['Overview', 'Heroes', 'Performance', 'Insights', 'Improvement'])
+    expect(nav).toEqual(['Overview', 'Heroes', 'Items', 'Performance', 'Insights', 'Improvement'])
     expect(await screen.findByText('Public profile')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: String(ACCOUNT) })).toBeInTheDocument()
   })

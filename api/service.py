@@ -17,6 +17,7 @@ import sqlite3
 from datetime import date, datetime, timedelta, timezone
 
 from stats import (
+    BASELINE_FLOOR,
     VERDICT_CLEAR_STRENGTH,
     VERDICT_CLEAR_WEAKNESS,
     VERDICT_FLOOR,
@@ -44,6 +45,7 @@ from stats.sessions import (
     group_sessions,
 )
 from stats.deaths import build_timeline
+from stats.items import RANK_RANKED, buy_rate, coverage_share, rank_status
 from stats import ability_order
 from stats.recurring import MIN_CO_OCCURRENCE, split_recurring
 from stats.trends import (
@@ -69,6 +71,7 @@ from api.scope import (
     Scope,
     bracket_above,
     overlapped_era_ids,
+    snap_badge_range,
 )
 
 log = logging.getLogger(__name__)
@@ -222,8 +225,6 @@ def scope_window(conn: sqlite3.Connection, scope: Scope) -> dict:
     scope = resolve_scope(conn, scope)
     window = scope.resolved_window
     covered = scope.baseline_era_ids
-    era_rows = queries.list_eras(conn)
-    ends = [e["started_at"] for e in era_rows[1:]] + [None]
     return {
         "date_window": scope.date_window,
         "date_from": window.date_from if window else None,
@@ -231,12 +232,17 @@ def scope_window(conn: sqlite3.Connection, scope: Scope) -> dict:
         "reason": window.reason if window else None,
         "gap_days": RETURN_GAP_S // (24 * 60 * 60),
         "baseline_all_time": covered is None,
-        "baseline_eras": [
-            {"era_id": e["era_id"], "label": e["label"],
-             "started_at": e["started_at"], "ended_at": end}
-            for e, end in zip(era_rows, ends) if e["era_id"] in (covered or ())
-        ],
+        "baseline_eras": _eras_with_ends(conn, covered or ()),
     }
+
+
+def _eras_with_ends(conn: sqlite3.Connection, era_ids: tuple[int, ...]) -> list[dict]:
+    """The given eras, oldest first, each ending where the next era begins."""
+    era_rows = queries.list_eras(conn)
+    ends = [e["started_at"] for e in era_rows[1:]] + [None]
+    return [{"era_id": e["era_id"], "label": e["label"],
+             "started_at": e["started_at"], "ended_at": end}
+            for e, end in zip(era_rows, ends) if e["era_id"] in era_ids]
 
 
 def _thin_reason(baseline_n: int) -> str | None:
@@ -463,37 +469,267 @@ def items(conn: sqlite3.Connection, scope: Scope, hero_id: int) -> list[dict]:
     names = queries.item_names(conn)
     images = queries.item_images(conn)
 
-    rows = []
-    for p in personal:
-        # min_games no longer drops thin item rows; they appear without a verdict
-        # (see matchups()). The UI renders the not_enough_data state honestly.
-        item_id = p["item_id"]
-        b = baseline.get(item_id, {})
-        gw, gm = b.get("wins", 0), b.get("matches", 0)
-        personal_buy = p["avg_purchase_s"]
-        global_buy = b.get("avg_purchase_s")
-        timing_delta = (
-            personal_buy - global_buy
-            if personal_buy is not None and global_buy is not None else None
-        )
-        row = {
-            "item_id": item_id,
-            "item_name": names.get(item_id, str(item_id)),
-            "item_image_url": images.get(item_id),
-            "games": p["games"],
-            "wins": p["wins"],
-            "avg_purchase_s": _round(personal_buy, _TIME_DP),
-            "global_avg_purchase_s": _round(global_buy, _TIME_DP),
-            "purchase_timing_delta_s": _round(timing_delta, _TIME_DP),
-        }
-        row.update(_stat_fields(p["wins"], p["games"], gw, gm, population=True,
-                                empty_reason=_empty_reason(scope)))
-        rows.append(row)
-
+    # min_games no longer drops thin item rows; they appear without a verdict
+    # (see matchups()). The UI renders the not_enough_data state honestly.
+    rows = [_item_row(scope, p, baseline.get(p["item_id"], {}), names, images)
+            for p in personal]
     rows.sort(key=lambda r: (0 if _significant(r) else 1,
                              -(abs(r["delta"]) if r["delta"] is not None else 0.0),
                              -r["games"], r["item_id"]))
     return rows
+
+
+def _item_row(scope: Scope, personal: dict, baseline: dict, names: dict[int, str],
+              images: dict[int, str | None]) -> dict:
+    """One item on one hero: the player's record and timing with it against the
+    baseline's. Shared by the hero Items table and the item page, so they can't differ."""
+    item_id = personal["item_id"]
+    personal_buy = personal["avg_purchase_s"]
+    global_buy = baseline.get("avg_purchase_s")
+    timing_delta = (
+        personal_buy - global_buy
+        if personal_buy is not None and global_buy is not None else None
+    )
+    row = {
+        "item_id": item_id,
+        "item_name": names.get(item_id, str(item_id)),
+        "item_image_url": images.get(item_id),
+        "games": personal["games"],
+        "wins": personal["wins"],
+        "avg_purchase_s": _round(personal_buy, _TIME_DP),
+        "global_avg_purchase_s": _round(global_buy, _TIME_DP),
+        "purchase_timing_delta_s": _round(timing_delta, _TIME_DP),
+    }
+    row.update(_stat_fields(personal["wins"], personal["games"], baseline.get("wins", 0),
+                            baseline.get("matches", 0), population=True,
+                            empty_reason=_empty_reason(scope)))
+    return row
+
+
+# ── The item page (presentation-spec "Item page") ────────────────────────────
+
+# Every live tier-5 item costs this, which is a placeholder and not a price
+# (api-findings, "Descriptive fields").
+_PLACEHOLDER_COST = 9999
+
+
+def item_page(conn: sqlite3.Connection, scope: Scope, item_id: int) -> dict | None:
+    """What an item does, who buys it and when. None for an unknown item.
+
+    Not about any account: scope.account_id is only read to resolve the two settings
+    that are relative to one, and is None when there is no account the viewer may see."""
+    reference = queries.item_reference(conn, item_id)
+    if reference is None:
+        return None
+    return {"item": _item_reference(conn, reference),
+            "population": _item_population(conn, scope, item_id)}
+
+
+def _item_reference(conn: sqlite3.Connection, row: dict) -> dict:
+    details = row.pop("details_json")
+    return {
+        **row,
+        "cost": None if row["cost"] == _PLACEHOLDER_COST else row["cost"],
+        "is_active": _bool(row["is_active"]),
+        "is_disabled": _bool(row["is_disabled"]),
+        "details": json.loads(details) if details else [],
+        "components": queries.item_components(conn, row["item_id"]),
+    }
+
+
+def item_list(conn: sqlite3.Connection) -> list[dict]:
+    """The Items tab: reference data only, so it takes no scope."""
+    return [{**row, "is_disabled": _bool(row["is_disabled"])}
+            for row in queries.item_list(conn)]
+
+
+def _bool(flag: int | None) -> bool | None:
+    return None if flag is None else bool(flag)
+
+
+def _drop_account_settings(scope: Scope) -> tuple[Scope, list[str]]:
+    """With no account, the settings that are relative to one can't be resolved. Drop
+    them and name them, so the page can say they were not applied."""
+    if scope.account_id is not None:
+        return scope, []
+    dropped = []
+    if scope.date_window == SINCE_RETURN:
+        dropped.append(scope.date_window)
+        scope = dataclasses.replace(scope, date_window=None)
+    if scope.compare_to is not None:
+        dropped.append(scope.compare_to)
+        scope = dataclasses.replace(scope, compare_to=None)
+    return scope, dropped
+
+
+def _item_population(conn: sqlite3.Connection, scope: Scope, item_id: int) -> dict:
+    """Heroes by buy rate with their purchase times, and what those numbers cover."""
+    scope, not_applied = _drop_account_settings(scope)
+    scope = _with_comparison(conn, _with_window(conn, scope))
+    out = {"reason": None, "comparison_reason": None, "not_applied": not_applied,
+           "floor": BASELINE_FLOOR, "coverage": None, "heroes": []}
+    if scope.game_mode != GAME_MODE_NORMAL:       # stored baselines are Normal-only
+        return {**out, "reason": "street_brawl"}
+    if scope.baseline_badges is None:
+        return {**out, "reason": "no_comparison",
+                "comparison_reason": scope.resolved_comparison.reason}
+    if scope.baseline_era_ids == ():
+        return {**out, "reason": "no_eras"}
+
+    snapshot = queries.latest_snapshot_id(conn) or 0      # ids start at 1, so 0 has no rows
+    data = cache.cached_baseline_item_population(conn, scope, snapshot, item_id)
+    out["coverage"] = _item_coverage(conn, scope, snapshot, data)
+    if not data["used"]:
+        return {**out, "reason": "no_baseline"}
+    if all(h["buyers"] is None for h in data["heroes"].values()):
+        return {**out, "reason": "no_purchases"}
+    return {**out, "heroes": _ranked_buyers(conn, data)}
+
+
+def _population_rate(counts: dict) -> float | None:
+    """A hero's population buy rate, or None when it isn't solid enough to rank."""
+    if rank_status(counts["buyers"], counts["games"]) != RANK_RANKED:
+        return None
+    return buy_rate(counts["buyers"], counts["games"])
+
+
+def _ranked_buyers(conn: sqlite3.Connection, data: dict) -> list[dict]:
+    names, images = queries.hero_names(conn), queries.hero_images(conn)
+    rows = [
+        {"hero_id": hero_id,
+         "hero_name": names.get(hero_id, str(hero_id)),
+         "hero_image_url": images.get(hero_id),
+         "games": counts["games"],
+         "buyers": counts["buyers"],
+         "buy_rate": _round(_population_rate(counts)),
+         "avg_purchase_s": _round(data["purchase_times"].get(hero_id), _TIME_DP),
+         "rank_status": rank_status(counts["buyers"], counts["games"])}
+        for hero_id, counts in data["heroes"].items()
+    ]
+    rows.sort(key=lambda r: (r["rank_status"] != RANK_RANKED, -(r["buy_rate"] or 0),
+                             -r["games"], r["hero_name"].lower()))
+    return rows
+
+
+def _item_coverage(conn: sqlite3.Connection, scope: Scope, snapshot: int, data: dict) -> dict:
+    """Which eras and rank brackets the item page's numbers rest on, which are missing
+    and why, and the share of the scope's games that leaves."""
+    games = queries.baseline_bracket_games(conn, scope, snapshot)
+    # .get: `data` is cached, so a refresh can land between the two reads.
+    games_used = sum(games.get(bracket, 0) for bracket in data["used"])
+    games_in_scope = sum(games.values())
+    names = {r["tier"]: r["name"] for r in ranks(conn)}
+
+    def bracket(badge_min: int, badge_max: int) -> dict:
+        # Badges 0-9 are games with no recorded rank, so they get no rank name.
+        return {"badge_min": badge_min, "badge_max": badge_max,
+                "name": names.get(badge_min // 10) if badge_min >= 10 else None}
+
+    missing = _missing_brackets(conn, scope, data)
+    return {
+        "all_time": scope.baseline_era_ids is None,
+        "games_used": games_used,
+        "games_in_scope": games_in_scope,
+        "share": _round(coverage_share(games_used, games_in_scope)),
+        "eras": [
+            {**era,
+             "used": [bracket(lo, hi) for era_id, lo, hi in data["used"]
+                      if era_id == (era["era_id"] or 0)],
+             "missing": [{**bracket(lo, hi), "reason": reason}
+                         for (era_id, lo, hi), reason in sorted(missing.items())
+                         if era_id == (era["era_id"] or 0)]}
+            for era in _baseline_eras(conn, scope)
+        ],
+    }
+
+
+def _baseline_eras(conn: sqlite3.Connection, scope: Scope) -> list[dict]:
+    """The eras the baselines cover, with their dates; one unnamed era for all-time."""
+    if scope.baseline_era_ids is None:
+        return [{"era_id": None, "label": None, "started_at": None, "ended_at": None}]
+    return _eras_with_ends(conn, scope.baseline_era_ids)
+
+
+def _missing_brackets(conn: sqlite3.Connection, scope: Scope, data: dict) -> dict[tuple, str]:
+    """(era_id, badge_min, badge_max) -> why that bracket is not in the numbers.
+
+    A bracket with data on one side is in data["skipped"]. One with neither side shows
+    up only through a failed call or an era never fetched; when its calls worked, nobody
+    played there and it is not missing."""
+    failed = queries.failed_baseline_calls(conn)
+    fetched = queries.fetched_baseline_eras(conn)
+    used, skipped = set(data["used"]), set(data["skipped"])
+    badge_min, badge_max = scope.baseline_badges
+    decades = [snap_badge_range(low, low) for low in range(badge_min, badge_max + 1, 10)]
+
+    missing = {}
+    for era_id in (0,) if scope.baseline_era_ids is None else scope.baseline_era_ids:
+        in_era = {b for b in skipped if b[0] == era_id} | {(era_id, *d) for d in decades}
+        for bracket in in_era - used:
+            low = bracket[1]
+            if low < 10:
+                # item-stats never reports games with no recorded rank, so a failed
+                # call here is beside the point: a retry would not fill the bracket.
+                reason = "not_reported" if bracket in skipped else None
+            elif (era_id, "item-stats", low) in failed or (era_id, "hero-stats", 0) in failed:
+                reason = "fetch_failed"
+            elif bracket in skipped:
+                reason = "not_reported"
+            else:
+                reason = None if era_id in fetched else "not_fetched"
+            if reason:
+                missing[bracket] = reason
+    return missing
+
+
+def item_use(conn: sqlite3.Connection, scope: Scope, item_id: int) -> dict | None:
+    """The scoped account's own use of one item, per hero it plays: how often it buys
+    the item (with an interval) beside the population's rate, and the hero Items table's
+    row for it. None for an unknown item."""
+    if queries.item_reference(conn, item_id) is None:
+        return None
+    out = {"reason": None, **_buy_rate_fields(0, 0), "games": 0, "heroes": []}
+    scope = _resolved(conn, scope)
+    if scope is None:
+        return out
+    if scope.game_mode != GAME_MODE_NORMAL:       # nothing to compare Brawl games with
+        return {**out, "reason": "street_brawl"}
+
+    personal = queries.personal_item_use(conn, scope, item_id)
+    snapshot = queries.latest_snapshot_id(conn) or 0
+    population = cache.cached_baseline_item_population(conn, scope, snapshot, item_id)["heroes"]
+    hero_names, hero_images = queries.hero_names(conn), queries.hero_images(conn)
+    names, images = queries.item_names(conn), queries.item_images(conn)
+
+    heroes = []
+    for p in personal:
+        hero_id = p["hero_id"]
+        counts = population.get(hero_id, {"buyers": None, "games": 0})
+        row = None
+        if p["games"]:
+            baseline = cache.cached_baseline_item_stats(conn, scope, hero_id, snapshot)
+            row = _item_row(scope, {**p, "item_id": item_id}, baseline.get(item_id, {}),
+                            names, images)
+        heroes.append({
+            "hero_id": hero_id,
+            "hero_name": hero_names.get(hero_id, str(hero_id)),
+            "hero_image_url": hero_images.get(hero_id),
+            "hero_games": p["hero_games"],
+            **_buy_rate_fields(p["games"], p["hero_games"]),
+            "population_buy_rate": _round(_population_rate(counts)),
+            "population_games": counts["games"],
+            "item": row,
+        })
+    games = sum(p["hero_games"] for p in personal)
+    return {**out, **_buy_rate_fields(sum(p["games"] for p in personal), games),
+            "games": games, "heroes": heroes}
+
+
+def _buy_rate_fields(buyers: int, games: int) -> dict:
+    """A player's own buy rate with its interval: one yes or no per game, so Wilson."""
+    low, high = wilson_interval(buyers, games)
+    return {"buyers": buyers, "buy_rate": _round(buy_rate(buyers, games)),
+            "ci_low": _round(low), "ci_high": _round(high)}
 
 
 def hero_skill_order(conn: sqlite3.Connection, scope: Scope, hero_id: int) -> dict:

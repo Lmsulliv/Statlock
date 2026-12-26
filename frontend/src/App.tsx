@@ -13,17 +13,20 @@ import { Eras } from './screens/Eras'
 import { Heroes } from './screens/heroes/Heroes'
 import { Improvement } from './screens/Improvement'
 import { Insights } from './screens/insights/Insights'
+import { ItemPage } from './screens/ItemPage'
+import { Items } from './screens/Items'
 import { MatchDetail } from './screens/MatchDetail'
 import { Overview } from './screens/Overview'
 import { Performance } from './screens/performance/Performance'
 
-// Five tabs a first-time visitor can navigate cold. Management (the Accounts
+// Six tabs a first-time visitor can navigate cold. Management (the Accounts
 // importer and Era manager) lives behind the header gear, not in the nav.
 // Only Overview needs `end`: the other tabs light up for their sub-paths
-// (/heroes/all, /performance/laning, /insights/deaths) via prefix matching.
+// (/heroes/all, /items/500, /performance/laning, /insights/deaths) via prefix matching.
 const NAV = [
   { to: '/', label: 'Overview', end: true },
   { to: '/heroes', label: 'Heroes', end: false },
+  { to: '/items', label: 'Items', end: false },
   { to: '/performance', label: 'Performance', end: false },
   { to: '/insights', label: 'Insights', end: false },
   { to: '/improvement', label: 'Improvement', end: false },
@@ -97,6 +100,24 @@ function AppChrome({ pinned }: { pinned: boolean }) {
             is the normal app. Descendant <Routes> in ScreenRoutes match the splat
             remainder, so one relative table serves both. */}
         <Routes>
+          {/* The two screens a private or untracked profile doesn't blank: the item list,
+              and what an item does and who buys it, are not about the account. */}
+          <Route
+            path="/player/:accountId/items"
+            element={
+              <PlayerGate publicContent={<Items />}>
+                <Items />
+              </PlayerGate>
+            }
+          />
+          <Route
+            path="/player/:accountId/items/:itemId"
+            element={
+              <PlayerGate publicContent={<ItemPage publicOnly />}>
+                <ItemPage />
+              </PlayerGate>
+            }
+          />
           <Route
             path="/player/:accountId/*"
             element={
@@ -132,6 +153,8 @@ function ScreenRoutes() {
     <Routes>
       <Route path="" element={<Overview />} />
       <Route path="matches/:matchId" element={<MatchDetail />} />
+      <Route path="items" element={<Items />} />
+      <Route path="items/:itemId" element={<ItemPage />} />
       <Route path="heroes" element={<Heroes />} />
       <Route path="heroes/all" element={<Heroes allHeroes />} />
       <Route path="performance" element={<Performance segment="overall" />} />
@@ -145,7 +168,6 @@ function ScreenRoutes() {
           carrying the scope query string (and, under a pin, the base path) so old
           bookmarks and shared links keep rendering the same data. */}
       <Route path="matchups" element={<RedirectWithScope to="/heroes/all" />} />
-      <Route path="items" element={<RedirectWithScope to="/heroes" />} />
       <Route path="laning" element={<RedirectWithScope to="/performance/laning" />} />
       <Route path="trends" element={<RedirectWithScope to="/performance/trends" />} />
       <Route path="deaths" element={<RedirectWithScope to="/insights/deaths" />} />
