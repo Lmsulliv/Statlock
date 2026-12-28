@@ -97,6 +97,11 @@ is Ritualist 5 in the `legacy` ladder and Mystic 5 in the `seasonal` ladder
   strings.
 - **Naming a badge:** a rank point is always named in the ladder of the season
   its own timestamp falls in.
+- **Naming a badge range:** a range covers many games, so it is named in every ladder
+  in use while they were played, the newest first and the older one with the date it
+  changed. Stored baselines only know their era, so the era's dates decide. The live
+  "Bought against" population knows its matches, so the dates of its ranked matches
+  decide. Dates no ladder covers fall back to the current one.
 - **Points before the first season** belong to no season and are left out of the
   rank series.
 - **Never compared across systems:** badges from different rank systems aren't
@@ -662,6 +667,35 @@ Its limits:
 - **It does not mix kinds fairly.** A single win or loss is far noisier than a per-game count, so habits swamp win rates: on the dev DB (2026-12) all of the top 20 merged confirmed weaknesses were habits. Ranking by plain effect size or by the t value put habits in the whole top 10 too. The digest therefore uses it only *within* habits; matchups and items keep their `delta` order. A summary across kinds should take the best of each kind instead of merging by this number.
 - **Related metrics each count.** Last hits and net worth move together, so one underlying habit can hold several places.
 
+### Bought against (slice 3.3)
+
+How much more often an item is bought when a given hero is on the enemy team (`stats/bought_against.py`). It describes what players do. It is not evidence that the item works: players often buy an item because they are already losing to that hero, which is also why win rate with the item is not shown.
+
+- **Population.** Every player of the matches analyzed on this site, not all of Deadlock, at the scope's baseline eras and ranks (the buyer's own team average). Computed live from `match_players` and `match_item_purchases`. The scoped player's own rows are **included**, unlike the other live baselines: nothing here is compared with that player, and every viewer gets the same answer. A player-game with no recorded purchase at all is left out, because its purchases are unknown.
+- **Unit.** One player in one match, who either faced the enemy hero or did not.
+- **Estimate.** The buy-rate difference between the two sides, inside groups of the same buyer hero *and the same era*, pooled with *Mantel-Haenszel weights* (a weighted average that favours groups with many players on both sides): `w = n₁·n₀ / (n₁ + n₀)`. A group with only one side says nothing and drops out. The era is needed because heroes and items are added over time: with the buyer's hero alone, new items look "bought against" new heroes. On the dev DB (2026-12) that version listed 169 pairs, and 123 to 158 on placebo data with no real relationships. Matches before the first era form one group.
+- **Interval.** *Cluster-robust* by match: the players of one match count as one related group, not as independent samples, because six of them face the same team. The standard error comes from per-match sums, with a Student-t critical value on (matches on the smaller side − 1) degrees of freedom.
+- **Many comparisons.** A *Bonferroni correction* divides the 5% error across every (item, enemy hero) pair that clears the floor at the scope, not only this item's, because readers browse many item pages. Correcting per item listed 9 pairs, but 0 to 7 (average 3.4) on 12 placebo runs; correcting across all pairs listed 3, and none on the same placebo runs. A placebo run gives each match the enemy teams of another match played close to it in time.
+- **Floor.** `BASELINE_FLOOR` (30) matches with a player facing the hero, 30 with a player not facing it, and 30 purchases of the item. The match counts cover only groups that have both sides.
+- **Listed** only when the corrected interval lies above zero. "Bought less often" is not reported.
+
+Its limits: drift inside a long era, rank, match length and heroes that are picked together are not controlled for. Regular co-players appear in many matches and are not modelled as related across them. The correction is strict, so on a small population only large differences show, and an empty list is not proof of no difference.
+
+### Item notes (slice 3.3)
+
+`db/seeds/item_notes.json` holds the author's opinions on items. It is a JSON list, shipped empty. The API reads it directly; there is no table and no loader. JSON has no comments, so the format is documented here:
+
+```json
+[{"item_id": 123, "enemy_hero_id": 45, "text": "Placeholder.",
+  "written_on": "2026-01-31", "era_started_at": "2026-01-21T00:00:00Z"}]
+```
+
+- `enemy_hero_id` is optional; without it the note is about the item in general. All other fields are required.
+- `text` is plain text. `written_on` is a day.
+- `era_started_at` is the start of the patch era the note was written for, copied from `patch_eras.started_at`. Era ids differ between databases, start dates don't.
+- A note is **stale** when its era is not the newest confirmed one. Pending era candidates don't count.
+- An entry with a missing, unknown or malformed field is logged and skipped, never guessed at.
+
 ### Session / tilt analysis
 
 A separate, time-aware slice (the Tilt screen). The API exposes no session id, so a **session** is inferred from the gaps between an account's consecutive matches: a gap of `SESSION_GAP_S` seconds or more starts a new session. `SESSION_GAP_S = 3 hours` is the one knob, defined in `stats/sessions.py` (a pure module, like the rest of `stats/`).
@@ -721,6 +755,8 @@ Choices mirror `kill_events`:
 ### Caching the live baselines
 
 Because the Performance and Laning baselines `AVG` over *every* `match_players` / `laning_stats` row, they slow down linearly as matches accumulate, so `api/cache.py` memoizes them (`cached_baseline_performance` / `cached_baseline_laning`) in a version-gated LRU separate from the snapshot-baseline cache. Its invalidation token is **`queries.ingest_version` = `MAX(match_id)`** (O(1) on the integer primary key, moves on every ingest), paired with a **5-minute TTL floor** so a burst of ingestion doesn't churn the cache — a population mean over thousands of matches doesn't meaningfully move with one more game. Unlike the snapshot cache, the key includes `account_id` (the live baseline *excludes* the scoped account — "you vs the field"). Both caches key on the eras the baseline actually covers, not the raw era selection, so a date window never reuses another scope's baseline, while two windows over the same eras share one entry. Caveat: a `reprocess-archive` backfill rewrites `kill_events` (the `lane_deaths` metric) without moving `MAX(match_id)`, so a stale `lane_deaths` mean survives until the floor lapses or a real match ingests.
+
+"Bought against" (`cached_bought_against`) shares this cache, one entry per item. Its key has no `account_id`, because it excludes nobody.
 
 ## What's deliberately not here yet
 

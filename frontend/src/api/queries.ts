@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { usePlayerPin } from '../player/PlayerContext'
 import type { Scope } from '../scope/useScope'
 import { deleteJson, fetchJson, postJson, putJson, scopeParams } from './client'
@@ -81,18 +81,24 @@ export function useItemList() {
 // sent unless a setting is relative to one ("since I came back", "one bracket above").
 // Then it waits for the accounts list, so it doesn't first ask as a visitor.
 export function useItemPage(scope: Scope, itemId: number) {
-  const accounts = useAccounts()
-  const accountId = useEffectiveAccountId(scope)
   const needsAccount = scope.dateWindow === 'since-return' || scope.compareTo !== null
-  const params = populationParams(scope)
-  if (needsAccount && accountId !== null) params.account_id = String(accountId)
+  const { params, ready } = usePublicParams(scope, populationParams(scope), needsAccount)
   return useQuery({
     queryKey: ['item-page', itemId, params],
     queryFn: () => fetchJson<ItemPageResponse>(`/api/items/${itemId}`, params),
-    enabled:
-      Number.isInteger(itemId) &&
-      (!needsAccount || scope.accountId !== null || !accounts.isPending),
+    enabled: Number.isInteger(itemId) && ready,
   })
+}
+
+// Params for a public read, plus the account when a setting is relative to one. Not ready
+// until the accounts list has said which account that is.
+function usePublicParams(scope: Scope, params: Record<string, string>, needsAccount: boolean) {
+  const accounts = useAccounts()
+  const accountId = useEffectiveAccountId(scope)
+  return {
+    params: needsAccount && accountId !== null ? { ...params, account_id: String(accountId) } : params,
+    ready: !needsAccount || scope.accountId !== null || !accounts.isPending,
+  }
 }
 
 // One account's own use of an item, per hero. The caller passes the resolved account:
@@ -342,6 +348,7 @@ function useCandidateMutation(action: 'confirm' | 'dismiss') {
       postJson(`/api/eras/candidates/${candidateId}/${action}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['eras'] })
+      qc.invalidateQueries({ queryKey: ['ranks'] })
       qc.invalidateQueries({ queryKey: ['sync-status'] })
       qc.invalidateQueries({ queryKey: ['overview'] })
     },
@@ -351,13 +358,21 @@ function useCandidateMutation(action: 'confirm' | 'dismiss') {
 export const useConfirmCandidate = () => useCandidateMutation('confirm')
 export const useDismissCandidate = () => useCandidateMutation('dismiss')
 
-// Rank tiers (name + color + derived badge art) for the rank-range selector.
-// Reference data, so it's effectively static for the session.
-export function useRanks() {
+// Rank tiers (name + color + derived badge art) for the rank-range selector and the
+// printed scope, named for the eras the scope covers. The previous names stay up while a
+// new selection loads, so the selector doesn't flash empty. Public, like useItemPage.
+export function useRanks(scope: Scope) {
+  const { era_ids, date_window } = scopeParams(scope)
+  const { params, ready } = usePublicParams(
+    scope,
+    { ...(era_ids && { era_ids }), ...(date_window && { date_window }) },
+    scope.dateWindow === 'since-return',
+  )
   return useQuery({
-    queryKey: ['ranks'],
-    queryFn: () => fetchJson<Rank[]>('/api/ranks'),
-    staleTime: Infinity,
+    queryKey: ['ranks', params],
+    queryFn: () => fetchJson<Rank[]>('/api/ranks', params),
+    enabled: ready,
+    placeholderData: keepPreviousData,
   })
 }
 

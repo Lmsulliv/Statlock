@@ -272,7 +272,15 @@ export interface HeroRecordsResponse {
   heroes: HeroRecord[]
 }
 
-export interface Rank {
+// A rank's name at the eras or matches it describes. The ladder was renamed once, so a
+// span that covers both sides also carries the older name and when it changed.
+export interface RankName {
+  name: string | null // null for badges 0-9: games with no recorded rank
+  earlier_name: string | null // null unless this rank was renamed inside the span
+  renamed_at: string | null
+}
+
+export interface Rank extends RankName {
   tier: number // 0 Obscurus .. 11 Eternus
   name: string
   color: string | null
@@ -378,10 +386,9 @@ export interface ItemReference {
   components: { item_id: number; name: string; image_url: string | null }[]
 }
 
-export interface CoverageBracket {
+export interface CoverageBracket extends RankName {
   badge_min: number
   badge_max: number
-  name: string | null // null for badges 0-9: games with no recorded rank
 }
 
 export interface MissingBracket extends CoverageBracket {
@@ -425,9 +432,60 @@ export interface ItemPopulation {
   heroes: ItemBuyer[]
 }
 
+export interface HeroRef {
+  hero_id: number
+  hero_name: string
+  hero_image_url: string | null
+}
+
+export interface BoughtAgainstSide {
+  matches: number
+  players: number
+  buyers: number
+}
+
+export interface BoughtAgainstHero extends HeroRef {
+  difference: number // shares: 0.05 is 5 points
+  ci_low: number // corrected for every pair tested, not a plain 95% interval
+  ci_high: number
+  facing: BoughtAgainstSide
+  not_facing: BoughtAgainstSide
+}
+
+export interface BoughtAgainst {
+  reason:
+    | 'street_brawl'
+    | 'no_comparison'
+    | 'no_eras'
+    | 'too_few_matches'
+    | 'too_few_purchases'
+    | 'none_found'
+    | null
+  floor: number
+  all_time: boolean
+  eras: Omit<CoverageEra, 'used' | 'missing'>[]
+  brackets: CoverageBracket[] | null // null -> all ranks
+  matches: number | null // null -> the scope selects no population
+  unranked_matches_left_out: number | null
+  purchases: number | null
+  heroes_tested: number | null
+  pairs_tested: number | null
+  heroes: BoughtAgainstHero[]
+}
+
+export interface ItemNote {
+  text: string
+  written_on: string
+  enemy_hero: HeroRef | null
+  era: { label: string | null; started_at: string }
+  is_stale: boolean
+}
+
 export interface ItemPageResponse {
   item: ItemReference
   population: ItemPopulation
+  bought_against: BoughtAgainst
+  notes: ItemNote[]
 }
 
 interface BuyRateFields {

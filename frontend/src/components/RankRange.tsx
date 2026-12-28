@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { Rank } from '../api/types'
+import { rankSpanName } from '../scope/rankName'
 import { FULL_BADGE_MAX, FULL_BADGE_MIN } from '../scope/useScope'
 
 interface Props {
@@ -106,12 +107,15 @@ export function RankRange({ ranks, badgeMin, badgeMax, onChange }: Props) {
   )
 }
 
+// The large one, in the open selector, spells out a rename inside the scope's eras; the
+// closed control has room for the name only, and the printed scope below it says the rest.
 function RankBadge({ rank, large }: { rank: Rank | undefined; large?: boolean }) {
   if (!rank) return <span className="muted">?</span>
+  const fullName = rankSpanName(rank, rank)
   return (
-    <span className={large ? 'rank-badge rank-badge-lg' : 'rank-badge'} title={rank.name}>
+    <span className={large ? 'rank-badge rank-badge-lg' : 'rank-badge'} title={fullName}>
       <img src={rank.badge_url} alt="" loading="lazy" />
-      <span>{rank.name}</span>
+      <span>{large ? fullName : rank.name}</span>
     </span>
   )
 }

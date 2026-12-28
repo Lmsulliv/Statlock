@@ -149,7 +149,7 @@ def get_population_scope(
     viewer_user_id: int | None = Depends(get_optional_user_id),
     conn: sqlite3.Connection = Depends(get_conn),
 ) -> Scope:
-    """The Scope for reads that are not about an account (the public item page).
+    """The Scope for reads that are not about an account (the public item page, ranks).
 
     Differs from get_scope in two ways. A missing account_id stays missing: there is no
     fallback to the default account. And a hidden account is dropped here, before
@@ -293,8 +293,10 @@ def get_scope_comparison(scope: Scope = Depends(get_scope),
 
 
 @app.get("/api/ranks")
-def get_ranks(conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
-    return service.ranks(conn)
+def get_ranks(scope: Scope = Depends(get_population_scope),
+              conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
+    """Rank tiers, named in the ladder(s) of the eras the scope covers."""
+    return service.ranks(conn, scope)
 
 
 @app.get("/api/accounts")

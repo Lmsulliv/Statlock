@@ -3,12 +3,14 @@ import type {
   Era,
   PlayedHero,
   Rank,
+  RankName,
   ScopeComparison,
   ScopeWindow,
   TrackedAccount,
 } from '../api/types'
 import { fmtDayRange } from '../format'
 import { comparisonLabel } from './comparison'
+import { rankSpanName } from './rankName'
 import { DATE_WINDOWS, FULL_BADGE_MAX, FULL_BADGE_MIN, type DateWindow, type Scope } from './useScope'
 
 // The active scope, written out in words. Presentation rule 4: scope is always
@@ -63,11 +65,10 @@ export function scopeLabel(
   if (fullRange) {
     parts.push('All ranks')
   } else {
-    const tierName = (badge: number) =>
-      ranks.find((r) => r.tier === Math.floor(badge / 10))?.name ?? `badge ${badge}`
-    const lo = tierName(scope.badgeMin)
-    const hi = tierName(scope.badgeMax)
-    parts.push(lo === hi ? lo : `${lo}–${hi}`)
+    const rankAt = (badge: number): RankName =>
+      ranks.find((r) => r.tier === Math.floor(badge / 10)) ??
+      { name: `badge ${badge}`, earlier_name: null, renamed_at: null }
+    parts.push(rankSpanName(rankAt(scope.badgeMin), rankAt(scope.badgeMax), '–'))
   }
 
   parts.push(comparisonLabel(scope, comparison))

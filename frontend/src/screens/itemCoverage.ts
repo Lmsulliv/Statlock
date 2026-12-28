@@ -1,13 +1,16 @@
 import type { CoverageBracket, CoverageEra, MissingBracket, PopulationCoverage } from '../api/types'
 import { fmtDayRange } from '../format'
+import { rankSpanName } from '../scope/rankName'
 
 // What an item page's population numbers rest on, in words. The server decides which
 // brackets count and why the others are missing; this only names them.
 
 const isUnranked = (b: CoverageBracket) => b.badge_min < 10
 
-const bracketName = (b: CoverageBracket) =>
-  isUnranked(b) ? 'games with no recorded rank' : (b.name ?? `badges ${b.badge_min} to ${b.badge_max}`)
+const named = (b: CoverageBracket): CoverageBracket => ({
+  ...b,
+  name: isUnranked(b) ? 'games with no recorded rank' : (b.name ?? `badges ${b.badge_min} to ${b.badge_max}`),
+})
 
 // "Initiate to Mystic, Eternus": neighbouring brackets print as one span.
 export function rankSpans(brackets: CoverageBracket[]): string {
@@ -19,7 +22,7 @@ export function rankSpans(brackets: CoverageBracket[]): string {
     else spans.push([b])
   }
   return spans
-    .map((s) => (s.length === 1 ? bracketName(s[0]) : `${bracketName(s[0])} to ${bracketName(s[s.length - 1])}`))
+    .map((s) => rankSpanName(named(s[0]), named(s[s.length - 1])))
     .join(', ')
 }
 
@@ -29,7 +32,7 @@ const REASON: Record<MissingBracket['reason'], string> = {
   not_reported: 'deadlock-api reports no item data for them',
 }
 
-export const eraName = (era: CoverageEra) =>
+export const eraName = (era: Omit<CoverageEra, 'used' | 'missing'>) =>
   era.label === null || era.started_at === null
     ? 'All time'
     : `${era.label} (${fmtDayRange(era.started_at, era.ended_at)})`

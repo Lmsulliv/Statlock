@@ -38,6 +38,8 @@ Two rules:
 1. Scope is encoded in the URL query string, so any view can be bookmarked or sent to a friend and renders identically.
 2. The active scope is always visibly labeled on screen ("All eras, all ranks, 134 games"), because a stat without its scope printed next to it is how misreadings happen.
 
+**Rank names follow the games.** The ladder's names changed on Jul 30 2026, so badge 50-59 is Ritualist before then and Mystic after (data-model.md, "Naming a badge range"). The rank selector, the printed scope and the item page name a bracket in the ladder of the eras they cover. When those eras fall on both sides of the change, both names print: "Mystic (Ritualist before Jul 30, 2026)". A name that didn't change prints once. The comparison group is the exception: it is a step up from the account's rank today, so it keeps today's name, and the line under the scope gives the old one.
+
 The era default is all time because an unanalyzed match has no era yet: with an era selected, a freshly imported account would open on empty screens (see "Provisional summaries"). The Dates control is the quick way to narrow to recent play.
 
 ### Date window
@@ -205,7 +207,7 @@ Items no longer in the shop sit in a folded section below, because their pages s
 
 ### Item page (slice 3.2)
 
-One page per item, at `/items/:itemId`, in three sections.
+One page per item, at `/items/:itemId`, in up to five sections.
 
 **What it does.** The reference fields from data-model.md, "Item details": tooltip text and stats, cost, tier, slot, whether it is active, and its components as links. An item with no text shows its stats and says nothing about the missing text. A disabled item says it is no longer in the shop. A tier-5 cost of 9999 is a placeholder (api-findings) and is not shown.
 
@@ -215,11 +217,15 @@ One page per item, at `/items/:itemId`, in three sections.
 - **`not_fetched`**: that era has not been fetched yet.
 - **`not_reported`**: the call worked and returned no item rows. This is always so for games with no recorded rank (badges 0-9).
 
+**Bought more often against** (slice 3.3). The enemy heroes this item is bought against more often, by the rules of data-model.md, "Bought against". Each row shows the difference in points, its corrected interval, and the matches, players and purchases on both sides. The section always prints its own population: how many Normal matches analyzed on this site, that this is not all of Deadlock, and which eras and ranks. The wording describes what players bought. It never says "counters", never implies the item works, and gives no verdict or verdict color. An empty list says why: too few matches, too few purchases of the item, or no difference large enough to rule out chance. When a rank range leaves matches out because they carry no rank, it says how many.
+
+**Notes** (slice 3.3). The author's own notes on the item, optionally about one enemy hero, from data-model.md, "Item notes". They sit in their own section, marked as opinion and separate from the statistics, each with its date and patch era. A note for an era that is not the newest confirmed one carries a stale marker. They don't depend on the scope. With no note there is no section.
+
 **Your use.** For each hero the player has analyzed games on: how often they bought the item, with an interval, next to the same hero's population rate; their purchase timing against the norm; and the item verdict from the hero Items table, unchanged. The buy-rate bar never takes a verdict color, because buying more or less often is not a strength or a weakness. A player who never bought the item gets one sentence instead of a table of zeros.
 
-**Without a usable account** (none, or one hidden from the viewer) the first two sections still work, and *Your use* is absent. Eras, rank range and the fixed date windows apply as usual. "Since I came back" and "One bracket above my rank" need an account, so they are not applied, and the section says so. This differs from "Comparison group" above on purpose: an account that *has* no bracket above still gets no numbers and the reason, but a missing account must not blank a section that is not about an account.
+**Without a usable account** (none, or one hidden from the viewer) every section but *Your use* still works, and that one is absent. Eras, rank range and the fixed date windows apply as usual. "Since I came back" and "One bracket above my rank" need an account, so they are not applied, and the section says so. This differs from "Comparison group" above on purpose: an account that *has* no bracket above still gets no numbers and the reason, but a missing account must not blank a section that is not about an account.
 
-**Street Brawl.** Stored item baselines are Normal-only, so only *What it does* renders.
+**Street Brawl.** Stored item baselines are Normal-only, and "Bought more often against" follows the same rule, so only *What it does* and any notes render.
 
 ### 3. Performance
 
@@ -377,7 +383,7 @@ GET /api/hero-records          (per-hero games/wins/Wilson/verdict vs own overal
 GET /api/heroes                (light played-hero picker — hero_id, name, image; backs the scope bar)
 GET /api/scope-window          (the resolved date window: date_window, date_from, date_to, reason, gap_days, baseline_all_time, baseline_eras[]; backs the printed scope)
 GET /api/scope-comparison      (the resolved comparison group: compare_to, reason, current_rank, bracket, local_games, local_newest_match_at, local_bracket_name; backs the printed scope)
-GET /api/ranks                 (scope-free rank-tier reference for the rank selector and MMR chart)
+GET /api/ranks                 (rank tiers for the rank selector and printed scope, named for the eras the scope covers)
 GET /api/matches/{match_id}    (match detail drill-in; optional account_id sets the "you" perspective)
 GET /api/eras                  (+ POST confirm/dismiss for candidates)
 GET /api/sync-status
@@ -440,14 +446,20 @@ With `compare_to=bracket-above`, a population-baselined row with **zero** baseli
 
 `/api/item-list` returns `[{item_id, name, image_url, tier, slot_type, is_disabled}]`, by tier and then name. It leaves out items with only an internal name.
 
-`/api/items/{item_id}` (slice 3.2) returns `{item, population}`, or 404 `{"detail": "Item not found"}`. It takes the scope params, but a missing `account_id` never falls back to the default account.
+`/api/items/{item_id}` (slice 3.2) returns `{item, population, bought_against, notes}`, or 404 `{"detail": "Item not found"}`. It takes the scope params, but a missing `account_id` never falls back to the default account.
 
 - `item`: `{item_id, name, image_url, tier, slot_type, cost, is_active, is_disabled, details, components}`. `details` is `[{type, text[], stats[{label, value}]}]` and `components` is `[{item_id, name, image_url}]`. Fields not loaded yet are `null`, and `details` is then empty.
 - `population`: `{reason, comparison_reason, not_applied, floor, coverage, heroes}`.
   - `reason` is `null` when there are numbers, else `"street_brawl"`, `"no_comparison"` (`comparison_reason` then says why, as in `/api/scope-comparison`), `"no_eras"` (the selected eras and dates don't overlap), `"no_baseline"` (no usable bracket) or `"no_purchases"` (usable brackets, but nothing reported for this item).
   - `not_applied` lists `"since-return"` and `"bracket-above"` when they were dropped for lack of an account.
-  - `coverage` is `{all_time, games_used, games_in_scope, share, eras[]}`, each era `{era_id, label, started_at, ended_at, used[], missing[]}` with `era_id: null` for the all-time span. A bracket is `{badge_min, badge_max, name}`, and a missing one adds `reason`. `name` is `null` for badges 0-9. The counts are player-games, and `share` is `null` when there are none. `coverage` itself is `null` for `"street_brawl"`, `"no_comparison"` and `"no_eras"`, which select no brackets.
+  - `coverage` is `{all_time, games_used, games_in_scope, share, eras[]}`, each era `{era_id, label, started_at, ended_at, used[], missing[]}` with `era_id: null` for the all-time span. A bracket is `{badge_min, badge_max, name, earlier_name, renamed_at}`, and a missing one adds `reason`. The names are as in `/api/ranks`, for that era's dates, and all three are `null` for badges 0-9. The counts are player-games, and `share` is `null` when there are none. `coverage` itself is `null` for `"street_brawl"`, `"no_comparison"` and `"no_eras"`, which select no brackets.
   - `heroes` is `[{hero_id, hero_name, hero_image_url, games, buyers, buy_rate, avg_purchase_s, rank_status}]`, ranked heroes first and in order.
+- `bought_against` (slice 3.3): `{reason, floor, all_time, eras, brackets, matches, unranked_matches_left_out, purchases, heroes_tested, pairs_tested, heroes}`.
+  - `reason` is `null` when heroes are listed, else `"street_brawl"`, `"no_comparison"`, `"no_eras"` (as for `population`), `"too_few_matches"` (no enemy hero clears the floor), `"too_few_purchases"` (this item doesn't) or `"none_found"`.
+  - `eras` is `[{era_id, label, started_at, ended_at}]`, empty for all time. `brackets` is a list of brackets as in `coverage`, or `null` for all ranks. They are named for the dates of the ranked matches counted here, not for the whole era.
+  - `matches` is the population. `heroes_tested` counts this item's comparisons and `pairs_tested` all those the interval is corrected for. With the first three reasons nothing is read, and the counts are `null`.
+  - `heroes` is `[{hero_id, hero_name, hero_image_url, difference, ci_low, ci_high, facing, not_facing}]`, clearest first. `difference` and its bounds are shares (0.05 is 5 points). `facing` and `not_facing` are `{matches, players, buyers}`.
+- `notes` (slice 3.3): `[{text, written_on, enemy_hero, era, is_stale}]`, general notes first. `enemy_hero` is `{hero_id, hero_name, hero_image_url}` or `null`. `era` is `{label, started_at}`, with a `null` label when no confirmed era starts then.
 
 `/api/items/{item_id}/use` returns `{reason, games, buyers, buy_rate, ci_low, ci_high, heroes}`. `reason` is `"street_brawl"` or `null`. Each hero is `{hero_id, hero_name, hero_image_url, hero_games, buyers, buy_rate, ci_low, ci_high, population_buy_rate, population_games, item}`, most games first, where `item` is that hero's `/api/items` row for this item, or `null` when it was never bought.
 
@@ -501,7 +513,13 @@ server-side by `service.rank_timeline`.
 - **`current_rank`:** the latest series point, carrying its own `season`, or
   `null`.
 - **No account:** the no-account overview returns `seasons: []`.
-- **`/api/ranks`:** unchanged. It lists the current (`seasonal`) ladder only.
+- **`/api/ranks`:** `[{tier, name, earlier_name, renamed_at, color, badge_url}]`, low to
+  high. It takes the scope's `era_ids`, `date_window` and `account_id`, and like the item
+  page works without a usable account.
+  - `name` is the tier's newest name in the eras the baselines cover.
+  - `earlier_name` is the name it had before `renamed_at`, when those eras also cover the
+    older ladder and the name changed. Otherwise both are `null`.
+  - `badge_url` is still always the legacy art.
 
 **Progress endpoint.** `GET /api/accounts/{id}/progress` backs the onboarding UI's poll with cheap indexed counts: `known` (summary rows held), `analyzed` (matches with full metadata), and remaining queue depth by tier (`prioritized_pending`, `backfill_pending`, `deferred`, `unavailable`, keyed on `fetch_queue.discovered_for_account`). As the drain loop works, `analyzed` climbs toward `known` and the pending tiers fall. When `deferred + unavailable > 0` the progress card shows a quiet hint that some matches are waiting on data submission to deadlock-api, linking to the community ingest tool (the likely cause: the match salts were never submitted).
 
@@ -656,3 +674,14 @@ Carried over from earlier discussion, the things the first hour of implementatio
 81. The Items tab lists every named shop item under its category and tier, each linking to its page with the scope and the `/player` base kept. It also works with no account, and under the notice on a private profile.
 82. Items no longer in the shop are listed apart from live ones. Items with only an internal name are not listed.
 83. Typing in the search box keeps the items whose name contains the text, ignoring case, retired ones included. No match says so.
+84. An item bought clearly more often when a hero is on the enemy team lists that hero under "Bought more often against", with the difference, its corrected interval, and the matches and purchases behind it.
+85. With no real relationships in the data, no hero is listed, and the section says no difference was large enough to rule out chance.
+86. A pair below the floor is not shown, however large its difference.
+87. The section says its numbers come from the N matches analyzed on this site, not all of Deadlock, and names the eras and ranks.
+88. When a rank range leaves too few matches, the section says so, and that recent matches carry no rank.
+89. A note for the newest confirmed era appears in its own section, marked as the author's opinion, with its date and era and no stale marker.
+90. A note for an older era shows a stale marker naming that era.
+91. An item with no notes shows no notes section.
+92. At eras that ended before Jul 30 2026, badges 50-59 read "Ritualist" in the rank selector, the printed scope and the item page. At eras that started after it, they read "Mystic".
+93. When the eras fall on both sides of the change, the names read "Mystic (Ritualist before Jul 30, 2026)". A rank whose name didn't change prints once.
+94. "Bought more often against" names ranks from its own matches: when every ranked match it counts predates the change, badges 50-59 read "Ritualist" alone, even in an era that runs past it.

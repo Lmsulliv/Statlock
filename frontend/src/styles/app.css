@@ -609,6 +609,7 @@ a.btn {
   flex-direction: column;
   gap: 2px;
   font-size: 12px;
+  text-align: center;
 }
 
 .rank-badge-lg img {
@@ -3015,6 +3016,30 @@ a.focus-card:hover {
 .item-coverage ul {
   margin: 4px 0 0;
   padding-left: 18px;
+}
+
+/* Opinion, so it is set apart from the statistics around it. */
+.item-notes {
+  border-style: dashed;
+}
+
+.item-note + .item-note {
+  margin-top: 14px;
+}
+
+.item-note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 13px;
+}
+
+/* Marked by its outline and words: color stays reserved for significance. */
+.item-note-stale {
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
 }
 
 /* ── Items tab ────────────────────────────────────────────────────────────── */

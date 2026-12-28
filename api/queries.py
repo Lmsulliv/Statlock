@@ -15,6 +15,7 @@ import sqlite3
 
 from api.scope import Scope, is_full_range
 from ingest.util import DEFAULT_USER_ID
+from stats.bought_against import PlayerGame
 from stats.laning import LANE_END_S
 
 
@@ -408,6 +409,94 @@ def population_size(conn: sqlite3.Connection, scope: Scope) -> dict:
         [scope.account_id, scope.game_mode] + era_params + badge_params,
     ).fetchone()
     return dict(row)
+
+
+def bought_against_population(conn: sqlite3.Connection, scope: Scope, item_id: int) -> dict:
+    """The input of stats.bought_against for one item, live from the ingested matches:
+
+    - games: one PlayerGame per player at the baseline eras and ranks, grouped by their
+      hero and the match's era. Players with no recorded purchase at all are left out:
+      what they bought is unknown, not nothing.
+    - purchases_by_item: {item_id: player-games that bought it}, for every item.
+    - matches: how many matches those players come from.
+    - unranked_matches_left_out: see _unranked_matches_left_out.
+    - ranked_from, ranked_to: see _ranked_match_dates.
+
+    Unlike the other live baselines this never excludes the scoped account, so nothing
+    here depends on who is asking."""
+    era_sql, era_params = _baseline_time_clause(scope, "m")
+    badge_sql, badge_params = _baseline_badge_clause(scope, "mp.team")
+    in_eras = " WHERE m.game_mode = ? AND m.duration_s > 0" + era_sql
+    era_params = [scope.game_mode] + era_params
+
+    # Lineups ignore the rank range: a buyer in range can face a team outside it.
+    lineups: dict[tuple[int, int], set[int]] = {}
+    for r in conn.execute(
+            "SELECT mp.match_id, mp.team, mp.hero_id FROM match_players mp"
+            " JOIN matches m ON m.match_id = mp.match_id" + in_eras, era_params):
+        lineups.setdefault((r["match_id"], r["team"]), set()).add(r["hero_id"])
+    # Team is 0 or 1. Frozen once per team, since its six opponents share the set.
+    facing = {(match_id, 1 - team): frozenset(heroes)
+              for (match_id, team), heroes in lineups.items()}
+
+    params = era_params + badge_params
+    players = conn.execute(
+        "SELECT mp.match_id, mp.team, mp.hero_id, m.era_id,"
+        " MAX(ip.item_id = ?) AS bought"
+        " FROM match_players mp"
+        " JOIN matches m ON m.match_id = mp.match_id"
+        " JOIN match_item_purchases ip"
+        "   ON ip.match_id = mp.match_id AND ip.player_slot = mp.player_slot"
+        + in_eras + badge_sql +
+        " GROUP BY mp.match_id, mp.player_slot", [item_id] + params).fetchall()
+    purchases = conn.execute(
+        "SELECT ip.item_id, COUNT(*) AS n FROM match_players mp"
+        " JOIN matches m ON m.match_id = mp.match_id"
+        " JOIN match_item_purchases ip"
+        "   ON ip.match_id = mp.match_id AND ip.player_slot = mp.player_slot"
+        + in_eras + badge_sql + " GROUP BY ip.item_id", params).fetchall()
+
+    return {
+        "games": [PlayerGame(r["match_id"], (r["hero_id"], r["era_id"]),
+                             facing.get((r["match_id"], r["team"]), frozenset()),
+                             bool(r["bought"])) for r in players],
+        "purchases_by_item": {r["item_id"]: r["n"] for r in purchases},
+        "matches": len({r["match_id"] for r in players}),
+        "unranked_matches_left_out": _unranked_matches_left_out(conn, scope),
+        **_ranked_match_dates(conn, scope),
+    }
+
+
+def _ranked_match_dates(conn: sqlite3.Connection, scope: Scope) -> dict:
+    """When the first and last match with a rank inside a narrowed range were played, so
+    the range can be named in the ladder of that time. Both None without such a match."""
+    if scope.baseline_badges is None or is_full_range(*scope.baseline_badges):
+        return {"ranked_from": None, "ranked_to": None}
+    era_sql, era_params = _baseline_time_clause(scope, "m")
+    badge_min, badge_max = scope.baseline_badges
+    # Badges 0-9 are matches with no recorded rank, whatever their date.
+    badge_sql, badge_params = _badge_between(max(badge_min, 10), badge_max, "mp.team", "m")
+    row = conn.execute(
+        "SELECT MIN(m.start_time) AS ranked_from, MAX(m.start_time) AS ranked_to"
+        " FROM match_players mp JOIN matches m ON m.match_id = mp.match_id"
+        " WHERE m.game_mode = ? AND m.duration_s > 0" + era_sql + badge_sql,
+        [scope.game_mode] + era_params + badge_params).fetchone()
+    return dict(row)
+
+
+def _unranked_matches_left_out(conn: sqlite3.Connection, scope: Scope) -> int:
+    """Matches at the baseline eras that the rank range drops only because they carry no
+    rank. That is badge 0 in every match since August 2026, or NULL. A range starting at
+    0 keeps the badge-0 ones, and the full range drops nothing."""
+    if scope.baseline_badges is None or is_full_range(*scope.baseline_badges):
+        return 0
+    era_sql, era_params = _baseline_time_clause(scope, "m")
+    return conn.execute(
+        "SELECT COUNT(*) FROM matches m WHERE m.game_mode = ? AND m.duration_s > 0"
+        " AND COALESCE(m.average_badge_team0, 0) = 0"
+        " AND COALESCE(m.average_badge_team1, 0) = 0"
+        " AND COALESCE(m.average_badge_team0, -1) < ?" + era_sql,
+        [scope.game_mode, scope.baseline_badges[0]] + era_params).fetchone()[0]
 
 
 def personal_item_stats(conn: sqlite3.Connection, scope: Scope,

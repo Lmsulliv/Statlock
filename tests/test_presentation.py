@@ -387,7 +387,8 @@ def test_api_ranks_returns_per_tier_entries(api_db):
     rows = TestClient(app).get("/api/ranks").json()
 
     assert [r["tier"] for r in rows] == [0, 1, 8]          # ordered low to high
-    assert all({"tier", "name", "color", "badge_url"} == set(r) for r in rows)
+    assert all({"tier", "name", "earlier_name", "renamed_at", "color", "badge_url"} == set(r)
+               for r in rows)
     oracle = next(r for r in rows if r["tier"] == 8)
     assert oracle["name"] == "Oracle"
     assert oracle["badge_url"].endswith("rank8/badge_lg.png")

@@ -194,3 +194,33 @@ describe('ScopeBar date window', () => {
     expect(printed(container)).not.toContain('Last 30 days (')
   })
 })
+
+// Scenarios 92 and 93: which names apply is the server's answer (tests/test_rank_names.py);
+// the bar asks it for the selected eras and prints what comes back.
+describe('ScopeBar rank names', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const tier5 = (name: string, earlier: string | null = null) => ({
+    tier: 5, name, earlier_name: earlier, renamed_at: earlier && '2026-07-30T17:00:00+00:00',
+    color: null, badge_url: 'https://cdn.test/5.png',
+  })
+  const open = (ranks: unknown, route: string) => {
+    const fetch = mockFetch({ ...baseRoutes, '/api/overview': overview, '/api/ranks': ranks })
+    return { fetch, ...renderWithProviders(<App />, { route }) }
+  }
+
+  it('asks for the names at the selected eras and prints them (92)', async () => {
+    const { fetch, container } = open(
+      [tier5('Ritualist')], '/?badge_min=50&badge_max=59&era_ids=3&min_games=9')
+    await waitFor(() => expect(printed(container)).toContain(' · Ritualist · '))
+    expect(requested(fetch, '/api/ranks')).toEqual(['/api/ranks?era_ids=3'])
+  })
+
+  it('prints both names when the eras cover the rename, in the open selector too (93)', async () => {
+    const { container } = open([tier5('Mystic', 'Ritualist')], '/?badge_min=50&badge_max=59')
+    const both = 'Mystic (Ritualist before Jul 30, 2026)'
+    await waitFor(() => expect(printed(container)).toContain(` · ${both} · `))
+    fireEvent.click(container.querySelector('.rankrange-button')!)
+    expect(container.querySelector('.rankrange-readout')).toHaveTextContent(both)
+  })
+})

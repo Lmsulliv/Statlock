@@ -11,10 +11,12 @@ import { rankSpans } from './itemCoverage'
 // server's (tests/test_item_page.py); this checks what the page says about them.
 
 const ITEM = 500
-const bracket = (tier: number, name: string | null): CoverageBracket => ({
+const bracket = (tier: number, name: string | null, earlier: string | null = null): CoverageBracket => ({
   badge_min: tier * 10,
   badge_max: tier === 11 ? 116 : tier * 10 + 9,
   name,
+  earlier_name: earlier,
+  renamed_at: earlier && '2026-07-30T17:00:00+00:00',
 })
 
 const buyer = (id: number, name: string, overrides = {}) => ({
@@ -73,6 +75,18 @@ const page: ItemPageResponse = {
       buyer(4, 'Rat King', { buyers: null, buy_rate: null, avg_purchase_s: null, rank_status: 'few_purchases' }),
     ],
   },
+  bought_against: {
+    reason: 'none_found', floor: 30, all_time: true, eras: [], brackets: null, matches: 493,
+    unranked_matches_left_out: 0, purchases: 123, heroes_tested: 44, pairs_tested: 7040, heroes: [],
+  },
+  notes: [],
+}
+
+const row = {
+  hero_id: 13, hero_name: 'Haze', hero_image_url: null,
+  difference: 0.0404, ci_low: 0.01, ci_high: 0.0707,
+  facing: { matches: 260, players: 1545, buyers: 69 },
+  not_facing: { matches: 490, players: 3909, buyers: 54 },
 }
 
 const itemRow = {
@@ -98,6 +112,13 @@ const use: ItemUse = {
 const SELF = [{ account_id: 1, display_name: 'me', is_self: true }]
 const withPopulation = (changes: Partial<ItemPageResponse['population']>) => ({
   ...page, population: { ...page.population, ...changes },
+})
+const withAgainst = (changes: Partial<ItemPageResponse['bought_against']>) => ({
+  ...page, bought_against: { ...page.bought_against, ...changes },
+})
+const note = (changes: Partial<ItemPageResponse['notes'][number]> = {}) => ({
+  text: 'FAKE NOTE for tests', written_on: '2026-06-20', enemy_hero: null, is_stale: false,
+  era: { label: 'Minor Update (Jun 11)', started_at: '2026-06-11T00:00:00Z' }, ...changes,
 })
 const withItem = (changes: Partial<ItemPageResponse['item']>) => ({
   ...page, item: { ...page.item, ...changes },
@@ -184,6 +205,110 @@ describe('ItemPage', () => {
     expect(await screen.findByText(/No longer in the shop\./)).toBeInTheDocument()
     expect(screen.getByText(/No purchases are reported for this item/)).toBeInTheDocument()
     expect(await screen.findByText('15 of 57 games')).toBeInTheDocument()
+  })
+
+  it('lists who it is bought more often against, with both samples (84)', async () => {
+    mockFetch(routes({ '/api/items/500': withAgainst({ reason: null, heroes: [row] }) }))
+    open()
+    const against = await card('Bought more often against')
+    const haze = against.getAllByRole('row')[1]
+    expect(haze).toHaveTextContent('Haze')
+    expect(haze).toHaveTextContent('+4.0 points')
+    expect(haze).toHaveTextContent('+1.0 to +7.1 points')
+    expect(haze).toHaveTextContent('69 of 1,545 players, 260 matches')
+    expect(haze).toHaveTextContent('54 of 3,909 players, 490 matches')
+    // Behaviour only: no verdict, no verdict color, no claim that it works.
+    expect(haze.querySelector('[class*="tone-"]')).toBeNull()
+    expect(against.queryByText(/counter/i)).not.toBeInTheDocument()
+    expect(against.getByText(/not proof that the item works/)).toBeInTheDocument()
+  })
+
+  it('says why no hero is listed, and from which matches (85, 87)', async () => {
+    mockFetch(routes())
+    open()
+    const against = await card('Bought more often against')
+    expect(against.getByText(/large enough to rule out chance/)).toHaveTextContent('44 enemy heroes')
+    expect(
+      against.getByText('From the 493 Normal matches analyzed on this site, not all of Deadlock: all eras, all ranks.'),
+    ).toBeInTheDocument()
+    expect(against.queryByRole('table')).not.toBeInTheDocument()
+  })
+
+  it('names the eras and ranks of a narrower scope (87)', async () => {
+    mockFetch(routes({
+      '/api/items/500': withAgainst({
+        all_time: false,
+        eras: [{ era_id: 12, label: 'Minor Update (Jun 11)', started_at: '2026-06-11T00:00:00Z', ended_at: null }],
+        brackets: [bracket(4, 'Arcanist'), bracket(5, 'Ritualist')],
+      }),
+    }))
+    open()
+    expect(await screen.findByText(/^From the 493 Normal matches/)).toHaveTextContent(
+      'Minor Update (Jun 11) (Jun 11, 2026 to now), Arcanist to Ritualist.',
+    )
+  })
+
+  it('says a rank range drops recent matches (88)', async () => {
+    mockFetch(routes({
+      '/api/items/500': withAgainst({
+        reason: 'too_few_matches', matches: 20, unranked_matches_left_out: 307,
+        brackets: [bracket(5, 'Ritualist')], heroes_tested: 0, pairs_tested: 0,
+      }),
+    }))
+    open()
+    const against = await card('Bought more often against')
+    expect(against.getByText(/^Too few matches/)).toHaveTextContent('at least 30 matches')
+    expect(against.getByText(/^Recent matches carry no rank/)).toHaveTextContent('307 matches')
+  })
+
+  it('says an item is bought too rarely to compare', async () => {
+    mockFetch(routes({ '/api/items/500': withAgainst({ reason: 'too_few_purchases', purchases: 12 }) }))
+    open()
+    const against = await card('Bought more often against')
+    expect(against.getByText(/^Too few purchases/)).toHaveTextContent('12 times')
+  })
+
+  it('shows a current note as opinion, apart from the statistics (89)', async () => {
+    mockFetch(routes({ '/api/items/500': { ...page, notes: [note()] } }))
+    open()
+    const notes = await card('Notes')
+    expect(notes.getByText('FAKE NOTE for tests')).toBeInTheDocument()
+    expect(notes.getByText(/author’s opinion/)).toBeInTheDocument()
+    expect(notes.getByText(/Written Jun 20, 2026/)).toHaveTextContent('Minor Update (Jun 11)')
+    expect(notes.queryByText(/older patch/i)).not.toBeInTheDocument()
+  })
+
+  it('marks a stale note and names its era and hero (90)', async () => {
+    const stale = note({
+      is_stale: true,
+      enemy_hero: { hero_id: 13, hero_name: 'Haze', hero_image_url: null },
+      era: { label: 'Urn Update 4', started_at: '2026-06-04T00:00:00Z' },
+    })
+    mockFetch(routes({ '/api/items/500': { ...page, notes: [stale] } }))
+    open()
+    const notes = await card('Notes')
+    expect(notes.getByText('Older patch: written for Urn Update 4')).toBeInTheDocument()
+    expect(notes.getByText('Against Haze')).toBeInTheDocument()
+  })
+
+  it('has no notes section without a note (91)', async () => {
+    mockFetch(routes())
+    open()
+    await card('Bought more often against')
+    expect(screen.queryByRole('heading', { name: 'Notes' })).not.toBeInTheDocument()
+  })
+
+  it('leaves the section out under Street Brawl but keeps the notes', async () => {
+    mockFetch(routes({
+      '/api/items/500': {
+        ...withPopulation({ reason: 'street_brawl', coverage: null, heroes: [] }),
+        bought_against: { ...page.bought_against, reason: 'street_brawl', matches: null },
+        notes: [note()],
+      },
+    }))
+    open('/items/500?game_mode=4')
+    await card('Notes')
+    expect(screen.queryByText('Bought more often against')).not.toBeInTheDocument()
   })
 
   it('mentions the comparison line only when a bar has one', async () => {
@@ -357,5 +482,15 @@ describe('rankSpans', () => {
     expect(
       rankSpans([bracket(0, null), bracket(1, 'Initiate'), bracket(2, 'Seeker'), bracket(5, 'Mystic')]),
     ).toBe('games with no recorded rank, Initiate to Seeker, Mystic')
+  })
+
+  it('gives the old names too when a span covers the rename (93)', () => {
+    const [arcanist, ritualist] = [bracket(4, 'Sentinel', 'Arcanist'), bracket(5, 'Mystic', 'Ritualist')]
+    expect(rankSpans([ritualist])).toBe('Mystic (Ritualist before Jul 30, 2026)')
+    expect(rankSpans([arcanist, ritualist])).toBe('Sentinel to Mystic (Arcanist to Ritualist before Jul 30, 2026)')
+    // One end kept its name, so the old span repeats it.
+    expect(rankSpans([bracket(7, 'Emissary', 'Archon'), bracket(8, 'Oracle')])).toBe(
+      'Emissary to Oracle (Archon to Oracle before Jul 30, 2026)',
+    )
   })
 })

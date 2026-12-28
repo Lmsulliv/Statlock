@@ -59,7 +59,7 @@ from ingest.util import DEFAULT_USER_ID, utcnow
 from tracker import rawstore
 from tracker.modes import reports
 
-from api import cache
+from api import cache, item_notes
 from api import match_detail as detail
 from api import queries
 from api.scope import (
@@ -70,6 +70,7 @@ from api.scope import (
     ResolvedWindow,
     Scope,
     bracket_above,
+    is_full_range,
     overlapped_era_ids,
     snap_badge_range,
 )
@@ -521,8 +522,12 @@ def item_page(conn: sqlite3.Connection, scope: Scope, item_id: int) -> dict | No
     reference = queries.item_reference(conn, item_id)
     if reference is None:
         return None
+    scope, not_applied = _drop_account_settings(scope)
+    scope = _with_comparison(conn, _with_window(conn, scope))
     return {"item": _item_reference(conn, reference),
-            "population": _item_population(conn, scope, item_id)}
+            "population": {**_item_population(conn, scope, item_id), "not_applied": not_applied},
+            "bought_against": _bought_against(conn, scope, item_id),
+            "notes": _item_notes(conn, item_id)}
 
 
 def _item_reference(conn: sqlite3.Connection, row: dict) -> dict:
@@ -563,18 +568,14 @@ def _drop_account_settings(scope: Scope) -> tuple[Scope, list[str]]:
 
 
 def _item_population(conn: sqlite3.Connection, scope: Scope, item_id: int) -> dict:
-    """Heroes by buy rate with their purchase times, and what those numbers cover."""
-    scope, not_applied = _drop_account_settings(scope)
-    scope = _with_comparison(conn, _with_window(conn, scope))
-    out = {"reason": None, "comparison_reason": None, "not_applied": not_applied,
+    """Heroes by buy rate with their purchase times, and what those numbers cover. The
+    scope is already resolved."""
+    out = {"reason": _no_population_reason(scope), "comparison_reason": None,
            "floor": BASELINE_FLOOR, "coverage": None, "heroes": []}
-    if scope.game_mode != GAME_MODE_NORMAL:       # stored baselines are Normal-only
-        return {**out, "reason": "street_brawl"}
-    if scope.baseline_badges is None:
-        return {**out, "reason": "no_comparison",
-                "comparison_reason": scope.resolved_comparison.reason}
-    if scope.baseline_era_ids == ():
-        return {**out, "reason": "no_eras"}
+    if out["reason"] == "no_comparison":
+        out["comparison_reason"] = scope.resolved_comparison.reason
+    if out["reason"]:
+        return out
 
     snapshot = queries.latest_snapshot_id(conn) or 0      # ids start at 1, so 0 has no rows
     data = cache.cached_baseline_item_population(conn, scope, snapshot, item_id)
@@ -584,6 +585,75 @@ def _item_population(conn: sqlite3.Connection, scope: Scope, item_id: int) -> di
     if all(h["buyers"] is None for h in data["heroes"].values()):
         return {**out, "reason": "no_purchases"}
     return {**out, "heroes": _ranked_buyers(conn, data)}
+
+
+def _no_population_reason(scope: Scope) -> str | None:
+    """Why a resolved scope selects no population at all, or None when it does."""
+    if scope.game_mode != GAME_MODE_NORMAL:       # stored baselines are Normal-only
+        return "street_brawl"
+    if scope.baseline_badges is None:
+        return "no_comparison"
+    return "no_eras" if scope.baseline_era_ids == () else None
+
+
+def _bought_against(conn: sqlite3.Connection, scope: Scope, item_id: int) -> dict:
+    """The enemy heroes the item is bought more often against, among the matches analyzed
+    here, and which matches those are. The scope is already resolved."""
+    out = {"reason": _no_population_reason(scope), "floor": BASELINE_FLOOR,
+           "all_time": scope.baseline_era_ids is None, "eras": [], "brackets": None,
+           "matches": None, "unranked_matches_left_out": None, "purchases": None,
+           "heroes_tested": None, "pairs_tested": None, "heroes": []}
+    if out["reason"]:
+        return out
+
+    found = dict(cache.cached_bought_against(conn, scope, item_id))
+    ranked_from, ranked_to = found.pop("ranked_from"), found.pop("ranked_to")
+    names, images = queries.hero_names(conn), queries.hero_images(conn)
+    heroes = [{**_hero_fields(row["enemy_hero_id"], names, images),
+               "difference": _round(row["difference"]),
+               "ci_low": _round(row["ci_low"]), "ci_high": _round(row["ci_high"]),
+               "facing": row["facing"], "not_facing": row["not_facing"]}
+              for row in found["heroes"]]
+    return {**out, **found, "heroes": heroes,
+            "eras": _eras_with_ends(conn, scope.baseline_era_ids or ()),
+            "brackets": _rank_brackets(conn, scope, ranked_from, ranked_to)}
+
+
+def _hero_fields(hero_id: int, names: dict, images: dict) -> dict:
+    return {"hero_id": hero_id, "hero_name": names.get(hero_id, str(hero_id)),
+            "hero_image_url": images.get(hero_id)}
+
+
+def _rank_brackets(conn: sqlite3.Connection, scope: Scope, ranked_from: str | None,
+                   ranked_to: str | None) -> list[dict] | None:
+    """The decade brackets a narrowed range covers; None for all ranks. They are named for
+    the dates of the ranked matches counted, or for the eras when there are none."""
+    if is_full_range(*scope.baseline_badges):
+        return None
+    seasons = (_seasons_of_eras(conn, scope.baseline_era_ids) if ranked_from is None else
+               _seasons_between(queries.list_ranked_seasons(conn), ranked_from, ranked_to))
+    names = _tier_names(conn, seasons)
+    badge_min, badge_max = scope.baseline_badges
+    return [_bracket(names, *snap_badge_range(low, low))
+            for low in range(badge_min, badge_max + 1, 10)]
+
+
+def _item_notes(conn: sqlite3.Connection, item_id: int) -> list[dict]:
+    """The author's notes on the item, each with its era and whether a newer era has been
+    confirmed since. Eras are matched by the instant they start, not by text or id."""
+    eras = {_instant(e["started_at"]): e["label"] for e in queries.list_eras(conn)}
+    names, images = queries.hero_names(conn), queries.hero_images(conn)
+    notes = []
+    for note in item_notes.notes_for(item_id):
+        enemy, started = note["enemy_hero_id"], _instant(note["era_started_at"])
+        notes.append({
+            "text": note["text"],
+            "written_on": note["written_on"],
+            "enemy_hero": None if enemy is None else _hero_fields(enemy, names, images),
+            "era": {"label": eras.get(started), "started_at": note["era_started_at"]},
+            "is_stale": started != max(eras, default=None),
+        })
+    return notes
 
 
 def _population_rate(counts: dict) -> float | None:
@@ -618,29 +688,35 @@ def _item_coverage(conn: sqlite3.Connection, scope: Scope, snapshot: int, data: 
     # .get: `data` is cached, so a refresh can land between the two reads.
     games_used = sum(games.get(bracket, 0) for bracket in data["used"])
     games_in_scope = sum(games.values())
-    names = {r["tier"]: r["name"] for r in ranks(conn)}
-
-    def bracket(badge_min: int, badge_max: int) -> dict:
-        # Badges 0-9 are games with no recorded rank, so they get no rank name.
-        return {"badge_min": badge_min, "badge_max": badge_max,
-                "name": names.get(badge_min // 10) if badge_min >= 10 else None}
-
     missing = _missing_brackets(conn, scope, data)
+
+    def covered(era: dict) -> dict:
+        key = era["era_id"] or 0
+        era_ids = None if era["era_id"] is None else (era["era_id"],)
+        names = _tier_names(conn, _seasons_of_eras(conn, era_ids))
+        return {**era,
+                "used": [_bracket(names, lo, hi) for era_id, lo, hi in data["used"]
+                         if era_id == key],
+                "missing": [{**_bracket(names, lo, hi), "reason": reason}
+                            for (era_id, lo, hi), reason in sorted(missing.items())
+                            if era_id == key]}
+
     return {
         "all_time": scope.baseline_era_ids is None,
         "games_used": games_used,
         "games_in_scope": games_in_scope,
         "share": _round(coverage_share(games_used, games_in_scope)),
-        "eras": [
-            {**era,
-             "used": [bracket(lo, hi) for era_id, lo, hi in data["used"]
-                      if era_id == (era["era_id"] or 0)],
-             "missing": [{**bracket(lo, hi), "reason": reason}
-                         for (era_id, lo, hi), reason in sorted(missing.items())
-                         if era_id == (era["era_id"] or 0)]}
-            for era in _baseline_eras(conn, scope)
-        ],
+        "eras": [covered(era) for era in _baseline_eras(conn, scope)],
     }
+
+
+_NO_RANK_NAME = {"name": None, "earlier_name": None, "renamed_at": None}
+
+
+def _bracket(tier_names: dict[int, dict], badge_min: int, badge_max: int) -> dict:
+    """One decade bracket. Badges 0-9 are games with no recorded rank, so no name."""
+    named = tier_names.get(badge_min // 10) if badge_min >= 10 else None
+    return {"badge_min": badge_min, "badge_max": badge_max, **(named or _NO_RANK_NAME)}
 
 
 def _baseline_eras(conn: sqlite3.Connection, scope: Scope) -> list[dict]:
@@ -1760,6 +1836,48 @@ def season_for(seasons: list[dict], when: str) -> dict | None:
     return found
 
 
+def _seasons_between(seasons: list[dict], first: str | None, last: str) -> list[dict]:
+    """The seasons from the one `first` falls in to the one `last` falls in, oldest first.
+    `first` None, or before every season, means from the start."""
+    start, end = first and season_for(seasons, first), season_for(seasons, last)
+    if end is None:
+        return []
+    return seasons[seasons.index(start) if start else 0:seasons.index(end) + 1]
+
+
+def _seasons_of_eras(conn: sqlite3.Connection, era_ids: tuple[int, ...] | None) -> list[dict]:
+    """The seasons that whole eras overlap, oldest first; None -> all time."""
+    seasons, now = queries.list_ranked_seasons(conn), utcnow().isoformat()
+    if era_ids is None:
+        return _seasons_between(seasons, None, now)
+    covered = []
+    for era in _eras_with_ends(conn, era_ids):
+        # An era ends the instant the next begins, so that instant is not part of it.
+        last = (now if era["ended_at"] is None else
+                (_instant(era["ended_at"]) - timedelta(microseconds=1)).isoformat())
+        covered += _seasons_between(seasons, era["started_at"], last)
+    return covered
+
+
+def _tier_names(conn: sqlite3.Connection, covered: list[dict]) -> dict[int, dict]:
+    """tier -> {name, earlier_name, renamed_at} for games played over the covered seasons
+    (oldest first). The newest ladder gives the name; earlier_name is what an older one
+    called that tier until renamed_at. With no season covered, the current ladder names it."""
+    seasons = queries.list_ranked_seasons(conn)
+    covered = covered or _seasons_between(seasons, utcnow().isoformat(), utcnow().isoformat())
+    if not covered:
+        return {}
+    oldest, newest = covered[0]["rank_system"], covered[-1]["rank_system"]
+    renamed_at = next(s["started_at"] for s in seasons if s["rank_system"] == newest)
+    ladders: dict[str, dict[int, str]] = {}
+    for r in queries.list_ranks(conn):
+        ladders.setdefault(r["rank_system"], {})[r["tier"]] = r["name"]
+    earlier = ladders.get(oldest, {})
+    return {tier: {"name": name, "earlier_name": earlier[tier], "renamed_at": renamed_at}
+            if earlier.get(tier, name) != name else {**_NO_RANK_NAME, "name": name}
+            for tier, name in ladders.get(newest, {}).items()}
+
+
 def rank_timeline(conn: sqlite3.Connection, account_id: int, *, now=utcnow) -> dict:
     """The rank-over-time block shared by overview() and player_profile().
 
@@ -1803,23 +1921,19 @@ def _season_entry(season: dict, series: list[dict], *, is_current: bool) -> dict
     return {**season, "is_current": is_current, "peak": peak}
 
 
-def ranks(conn: sqlite3.Connection) -> list[dict]:
+def ranks(conn: sqlite3.Connection, scope: Scope) -> list[dict]:
     """Rank tiers (name + color from the DB) plus a derived badge-art URL. One
     entry per tier: the analytics badge filter only partitions cleanly at decade
     (tier) granularity, so the rank selector is tier-granular (api-findings
-    finding 6). The current (seasonal) ladder only. Its art is still the legacy
-    path the selector always used -- /api/ranks is deliberately unchanged by the
-    season work (a Follow-up)."""
-    return [
-        {
-            "tier": r["tier"],
-            "name": r["name"],
-            "color": r["color"],
-            "badge_url": _rank_badge_url(r["tier"], "legacy"),
-        }
-        for r in queries.list_ranks(conn)
-        if r["rank_system"] == "seasonal"
-    ]
+    finding 6). Named for the eras the scope's baselines cover. Colors are the same
+    in both ladders. The art is still the legacy path the selector always used (a
+    Follow-up)."""
+    scope = _with_window(conn, _drop_account_settings(scope)[0])
+    names = _tier_names(conn, _seasons_of_eras(conn, scope.baseline_era_ids))
+    colors = {r["tier"]: r["color"] for r in queries.list_ranks(conn)}
+    return [{"tier": tier, **named, "color": colors[tier],
+             "badge_url": _rank_badge_url(tier, "legacy")}
+            for tier, named in sorted(names.items())]
 
 
 # ── Tracked accounts (the account switcher) ──────────────────────────────────

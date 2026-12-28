@@ -22,7 +22,7 @@ export function ScopeBar() {
   const pin = usePlayerPin()
   const eras = useEras()
   const heroesQuery = usePlayedHeroes(scope)
-  const ranksQuery = useRanks()
+  const ranksQuery = useRanks(scope)
   const accountsQuery = useAccounts()
   const dateWindow = useScopeWindow(scope).data
   const baselineNote = scope.dateWindow === null ? null : baselineLabel(dateWindow)

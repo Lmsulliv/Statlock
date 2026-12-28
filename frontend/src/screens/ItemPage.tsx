@@ -2,7 +2,16 @@ import { useMemo, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { ApiError } from '../api/client'
 import { useEffectiveAccountId, useItemPage, useItemUse } from '../api/queries'
-import type { ItemBuyer, ItemPopulation, ItemReference, ItemSection, ItemUse } from '../api/types'
+import type {
+  BoughtAgainst,
+  BoughtAgainstSide,
+  ItemBuyer,
+  ItemNote,
+  ItemPopulation,
+  ItemReference,
+  ItemSection,
+  ItemUse,
+} from '../api/types'
 import { EmptyState } from '../components/EmptyState'
 import { HeroIcon } from '../components/HeroIcon'
 import { IntervalBar } from '../components/IntervalBar'
@@ -10,15 +19,23 @@ import { ItemLink } from '../components/ItemLink'
 import { QueryBoundary } from '../components/QueryBoundary'
 import { SampleSize } from '../components/SampleSize'
 import { VerdictBadge } from '../components/VerdictBadge'
-import { fmtClock, fmtTiming } from '../format'
+import { fmtClock, fmtDay, fmtTiming } from '../format'
 import { useHref } from '../player/PlayerContext'
 import { NO_GROUP } from '../scope/comparison'
 import { GAME_MODE_NORMAL, useScope } from '../scope/useScope'
-import { coverageHeadline, coveredRanks, eraName, hasGap, missingPhrases } from './itemCoverage'
+import {
+  coverageHeadline,
+  coveredRanks,
+  eraName,
+  hasGap,
+  missingPhrases,
+  rankSpans,
+} from './itemCoverage'
 
-// One item: what it does, who buys it and when, and your own use of it. The first two
-// are not about any account, so they come from a public endpoint and render for
-// everyone; `publicOnly` leaves out the third where the profile can't be shown.
+// One item: what it does, who buys it and when, who it is bought against, the author's
+// notes, and your own use of it. All but the last are not about any account, so they come
+// from a public endpoint and render for everyone; `publicOnly` leaves out the last where
+// the profile can't be shown.
 export function ItemPage({ publicOnly = false }: { publicOnly?: boolean }) {
   const itemId = Number(useParams().itemId)
   const { scope } = useScope()
@@ -41,7 +58,7 @@ export function ItemPage({ publicOnly = false }: { publicOnly?: boolean }) {
         </EmptyState>
       ) : (
         <QueryBoundary query={page}>
-          {({ item, population }) => (
+          {({ item, population, bought_against, notes }) => (
             <div className="item-page">
               <h1 className="screen-title enemy-cell">
                 <HeroIcon name={item.name} url={item.image_url} />
@@ -49,6 +66,10 @@ export function ItemPage({ publicOnly = false }: { publicOnly?: boolean }) {
               </h1>
               <WhatItDoes item={item} />
               <WhoBuysIt item={item} population={population} />
+              {bought_against.reason !== 'street_brawl' && (
+                <BoughtMoreAgainst item={item} data={bought_against} population={population} />
+              )}
+              {notes.length > 0 && <Notes notes={notes} />}
               {showUse && <YourUse itemId={itemId} name={item.name} accountId={accountId} />}
             </div>
           )}
@@ -130,7 +151,7 @@ function emptyMessage(item: ItemReference, population: ItemPopulation): string |
     case null:
       return null
     case 'street_brawl':
-      return 'Who buys an item, and your own use of it, cover Normal matches only. Switch Mode back to Normal in the scope bar to see them.'
+      return 'Who buys an item, who it is bought against, and your own use of it cover Normal matches only. Switch Mode back to Normal in the scope bar to see them.'
     case 'no_comparison':
       return population.comparison_reason && NO_GROUP[population.comparison_reason]
     case 'no_eras':
@@ -295,6 +316,131 @@ function Unranked({ population }: { population: ItemPopulation }) {
         </p>
       )}
     </>
+  )
+}
+
+// ── Bought more often against ────────────────────────────────────────────────
+
+// What players do, never whether it works: the wording stays with "bought", and nothing
+// here takes a verdict color.
+const CORRECTED_TIP =
+  'Widened to allow for every item and enemy hero pair tested at this scope, so that a listed hero is unlikely to be there by chance.'
+
+const points = (x: number) => `${x < 0 ? '−' : '+'}${Math.abs(x * 100).toFixed(1)}`
+
+const boughtBy = ({ buyers, players, matches }: BoughtAgainstSide) =>
+  `${buyers.toLocaleString()} of ${players.toLocaleString()} players, ${matches.toLocaleString()} matches`
+
+function againstMessage(data: BoughtAgainst, item: ItemReference, population: ItemPopulation) {
+  switch (data.reason) {
+    case null:
+      return null
+    case 'too_few_matches':
+      return `Too few matches at this scope. An enemy hero needs at least ${data.floor} matches with a player facing it and ${data.floor} with one who isn’t.`
+    case 'too_few_purchases':
+      return `Too few purchases to compare: bought ${data.purchases?.toLocaleString()} times in these matches, and at least ${data.floor} are needed.`
+    case 'none_found':
+      return `Nothing stands out. Compared across ${data.heroes_tested} enemy heroes, no difference was large enough to rule out chance. With this many matches only large differences show, so smaller ones may exist.`
+    default:
+      return emptyMessage(item, population)
+  }
+}
+
+function BoughtMoreAgainst({
+  item,
+  data,
+  population,
+}: {
+  item: ItemReference
+  data: BoughtAgainst
+  population: ItemPopulation
+}) {
+  const message = againstMessage(data, item, population)
+  return (
+    <section className="card">
+      <h2 className="card-title">Bought more often against</h2>
+      {data.matches !== null && (
+        <p className="muted">
+          From the {data.matches.toLocaleString()} Normal matches analyzed on this site, not all of Deadlock:{' '}
+          {data.all_time ? 'all eras' : data.eras.map(eraName).join(', ')},{' '}
+          {data.brackets === null ? 'all ranks' : rankSpans(data.brackets)}.
+        </p>
+      )}
+      {data.unranked_matches_left_out !== null && data.unranked_matches_left_out > 0 && (
+        <p className="muted">
+          Recent matches carry no rank, and some old ones don’t either. This rank range leaves out{' '}
+          {data.unranked_matches_left_out.toLocaleString()} matches for that reason.
+        </p>
+      )}
+      {message && <p>{message}</p>}
+      {data.heroes.length > 0 && (
+        <>
+          <p className="muted">
+            How much more often {item.name} is bought by players facing each hero than by players who aren’t, comparing
+            only players on the same hero in the same patch era. This is what players buy, not proof that the item works
+            against that hero.
+          </p>
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th className="col-hero">Enemy hero</th>
+                  <th>Bought more often by</th>
+                  <th title={CORRECTED_TIP}>95% interval, corrected</th>
+                  <th>Bought when facing it</th>
+                  <th>Bought when not facing it</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.heroes.map((h) => (
+                  <tr key={h.hero_id}>
+                    <td className="col-hero">
+                      <span className="enemy-cell">
+                        <HeroIcon name={h.hero_name} url={h.hero_image_url} />
+                        {h.hero_name}
+                      </span>
+                    </td>
+                    <td>{points(h.difference)} points</td>
+                    <td>
+                      {points(h.ci_low)} to {points(h.ci_high)} points
+                    </td>
+                    <td className="muted">{boughtBy(h.facing)}</td>
+                    <td className="muted">{boughtBy(h.not_facing)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
+// ── Notes ────────────────────────────────────────────────────────────────────
+
+function Notes({ notes }: { notes: ItemNote[] }) {
+  return (
+    <section className="card item-notes">
+      <h2 className="card-title">Notes</h2>
+      <p className="muted">The site author’s opinion, not statistics.</p>
+      {notes.map((note, i) => {
+        const era = note.era.label ?? `the patch of ${fmtDay(note.era.started_at)}`
+        return (
+          <article key={i} className="item-note">
+            {note.enemy_hero && <h3 className="item-section-title">Against {note.enemy_hero.hero_name}</h3>}
+            <p className="item-text">{note.text}</p>
+            <p className="muted item-note-meta">
+              {note.is_stale && <span className="item-note-stale">Older patch: written for {era}</span>}
+              <span>
+                Written {fmtDay(note.written_on)}
+                {!note.is_stale && ` for ${era}`}
+              </span>
+            </p>
+          </article>
+        )
+      })}
+    </section>
   )
 }
 

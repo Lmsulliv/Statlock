@@ -8,7 +8,8 @@ Two families of baseline read repeat identical work under concurrent load:
   every user sharing a scope and the data only changes when the nightly refresh
   runs.
 
-- The LIVE baselines (`baseline_performance`, `baseline_laning`) AVG over every
+- The LIVE baselines (`baseline_performance`, `baseline_laning`, and the item page's
+  `bought_against_population`) AVG over every
   match_players / laning_stats row -- there is no stored continuous baseline --
   so they slow down linearly as matches accumulate, and the laning `lane_deaths`
   metric adds a correlated kill_events subquery per row. They change only when a
@@ -48,6 +49,7 @@ import sqlite3
 
 from api import queries
 from api.scope import Scope
+from stats.bought_against import bought_more_against
 
 # How many distinct (lookup, snapshot, scope) results to retain. Scopes cluster
 # tightly in practice (a handful of badge ranges x eras x heroes), so a few
@@ -226,3 +228,24 @@ def cached_baseline_early_deaths(conn: sqlite3.Connection, scope: Scope,
            scope.baseline_badges, tuple(my_hero_ids))
     return LIVE_BASELINE_CACHE.get_or_load(
         conn, key, lambda: queries.baseline_early_deaths(conn, scope, my_hero_ids))
+
+
+def cached_bought_against(conn: sqlite3.Connection, scope: Scope, item_id: int) -> dict:
+    """`stats.bought_against.bought_more_against` for one item, plus the size of its
+    population (`matches`, `unranked_matches_left_out`) and the dates of its ranked
+    matches (`ranked_from`, `ranked_to`).
+
+    The result is cached instead of the population, which is thousands of rows per item.
+    No account_id in the key, unlike the other live baselines: this population excludes
+    nobody, so every account shares one entry."""
+    key = ("bought_against", item_id, scope.game_mode, scope.baseline_era_ids,
+           scope.baseline_badges)
+
+    def load() -> dict:
+        population = queries.bought_against_population(conn, scope, item_id)
+        described = ("matches", "unranked_matches_left_out", "ranked_from", "ranked_to")
+        return {**bought_more_against(population["games"], population["purchases_by_item"],
+                                      item_id),
+                **{key: population[key] for key in described}}
+
+    return LIVE_BASELINE_CACHE.get_or_load(conn, key, load)
