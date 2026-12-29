@@ -1,1 +1,162 @@
-//! Filled in by the port of ingest/maintenance.py.
+//! Nightly maintenance: second chances for unavailable matches, reference data,
+//! personas and era candidates. The expensive baseline refresh lives in `baselines`
+//! and runs in the daemon's idle gaps instead (docs/ingestion-spec.md, Loop 3).
+
+pub mod archive;
+mod baseline_calls;
+pub mod baselines;
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use rusqlite::{Connection, OptionalExtension};
+use tracker::config::Config;
+use tracker::http::HttpGet;
+use tracker::refresh_assets::refresh_assets;
+use tracker::time::{Clock, to_iso};
+
+use crate::eras::detect_era_candidates;
+use crate::personas::refresh_personas_if_configured;
+use crate::{Error, Result};
+
+pub const REQUEUE_WINDOW_S: i64 = 24 * 3600;
+/// How often matches that were given up on get another chance.
+pub const MONTHLY_REVIVE_S: i64 = 30 * 24 * 3600;
+
+/// The `last_error` the drain loop writes when a match stayed unparsed for its whole
+/// deferral window. The nightly revive skips these rows, so both sides share the text.
+pub const GAVE_UP_ERROR: &str = "not parsed (gave up)";
+
+/// Re-queue unavailable matches last tried over 24 h ago: Valve releases old match
+/// reports in batches, so yesterday's failure may work today.
+///
+/// Given-up matches are left out. Their old `deferred_since` would send them straight
+/// back to unavailable, wasting a request each night; see `revive_gave_up`.
+pub fn revive_unavailable(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
+    let cutoff = to_iso(now - TimeDelta::seconds(REQUEUE_WINDOW_S));
+    // COALESCE because `NULL != x` is NULL, which would drop every row without an error.
+    let revived = conn.execute(
+        "UPDATE fetch_queue SET status = 'pending', attempts = 0, next_retry_at = NULL
+          WHERE status = 'unavailable' AND last_attempt_at < ?
+            AND COALESCE(last_error, '') != ?",
+        (cutoff, GAVE_UP_ERROR),
+    )?;
+    if revived > 0 {
+        tracing::info!("maintenance: revived {revived} unavailable match(es)");
+    }
+    Ok(revived)
+}
+
+/// Monthly second chance for given-up matches. Clearing `deferred_since` is the point:
+/// it restarts the patient deferral clock. Returns 0 when it is not due yet.
+pub fn revive_gave_up(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
+    let due_at = to_iso(now - TimeDelta::seconds(MONTHLY_REVIVE_S));
+    if worker_meta(conn, "last_gave_up_revive_at")?.is_some_and(|last_run| last_run >= due_at) {
+        return Ok(0);
+    }
+    let tx = conn.unchecked_transaction()?;
+    let revived = tx.execute(
+        "UPDATE fetch_queue
+            SET status = 'pending', attempts = 0, next_retry_at = NULL,
+                deferred_since = NULL, last_error = NULL
+          WHERE status = 'unavailable' AND last_error = ?",
+        [GAVE_UP_ERROR],
+    )?;
+    set_worker_meta(&tx, "last_gave_up_revive_at", &to_iso(now))?;
+    tx.commit()?;
+    if revived > 0 {
+        tracing::info!("maintenance: monthly pass revived {revived} gave-up match(es)");
+    }
+    Ok(revived)
+}
+
+/// Delete every expired login session. A session is otherwise only removed when its
+/// own token is presented again, so abandoned ones would stay forever.
+pub fn delete_expired_sessions(conn: &Connection, now: DateTime<Utc>) -> rusqlite::Result<usize> {
+    conn.execute("DELETE FROM sessions WHERE expires_at <= ?", [to_iso(now)])
+}
+
+/// A value the worker keeps between runs.
+pub(crate) fn worker_meta(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row("SELECT value FROM worker_meta WHERE key = ?", [key], |row| row.get(0)).optional()
+}
+
+pub(crate) fn set_worker_meta(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO worker_meta(key, value) VALUES(?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )?;
+    Ok(())
+}
+
+/// What one maintenance run did, and the queue it left behind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaintenanceSummary {
+    pub revived: usize,
+    pub revived_gave_up: usize,
+    pub expired_sessions: usize,
+    pub era_candidates: usize,
+    pub personas: usize,
+    /// Rows per fetch_queue status.
+    pub queue: BTreeMap<String, i64>,
+}
+
+impl MaintenanceSummary {
+    fn queued(&self, status: &str) -> i64 {
+        self.queue.get(status).copied().unwrap_or(0)
+    }
+
+    fn log(&self) {
+        tracing::info!(
+            "maintenance summary: fetched {}, failed {}, backfill {}, deferred {}, unavailable {}, \
+             queue depth {}, revived {} (+{} gave-up), new era candidates {}, personas {}, expired sessions {}",
+            self.queued("fetched"),
+            self.queued("failed"),
+            self.queued("backfill"),
+            self.queued("deferred"),
+            self.queued("unavailable"),
+            queue_depth(&self.queue),
+            self.revived,
+            self.revived_gave_up,
+            self.era_candidates,
+            self.personas,
+            self.expired_sessions,
+        );
+    }
+}
+
+/// Rows per fetch_queue status.
+pub fn queue_counts(conn: &Connection) -> rusqlite::Result<BTreeMap<String, i64>> {
+    conn.prepare("SELECT status, COUNT(*) FROM fetch_queue GROUP BY status")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
+/// The fresh backlog a user is waiting on. Backfill and deferred rows are background
+/// work and do not count.
+pub fn queue_depth(counts: &BTreeMap<String, i64>) -> i64 {
+    ["pending", "failed"].iter().filter_map(|status| counts.get(*status)).sum()
+}
+
+/// The nightly job without the baselines. It is stamped as done only at the end, so a
+/// run that fails part way is repeated.
+pub fn run_fast_maintenance(
+    conn: &Connection,
+    client: &dyn HttpGet,
+    config: &Config,
+    clock: &dyn Clock,
+) -> Result<MaintenanceSummary> {
+    let revived = revive_unavailable(conn, clock.now())?;
+    let revived_gave_up = revive_gave_up(conn, clock.now())?;
+    let expired_sessions = delete_expired_sessions(conn, clock.now())?;
+    refresh_assets(conn, client, clock.now()).map_err(|e| Error::Shape(e.to_string()))?;
+    let personas = refresh_personas_if_configured(conn, config, clock.now())?;
+    let era_candidates = detect_era_candidates(conn, client, clock.now())?;
+    let queue = queue_counts(conn)?;
+    set_worker_meta(conn, "last_maintenance_at", &to_iso(clock.now()))?;
+
+    let summary = MaintenanceSummary { revived, revived_gave_up, expired_sessions, era_candidates, personas, queue };
+    summary.log();
+    Ok(summary)
+}
