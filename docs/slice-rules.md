@@ -8,7 +8,7 @@ These apply to every feature slice. CLAUDE.md still applies in full; this file a
 2. Read. Read the spec sections and code the prompt names. The prompt's notes about the code came from a quick read and may be wrong or out of date. Where they disagree with what you find, trust the code and tell me.
 3. Propose, then stop. In chat only, give me: the spec amendment (which doc, which section, the wording of each new acceptance scenario), the files you expect to touch, any schema or API contract change, and anything in the prompt you would do differently or think is a mistake. Then wait for my go-ahead. Do not edit files before it.
 4. Build. Write the spec amendment, then a failing test for each new acceptance scenario, then the implementation.
-5. Check. From the repo root: python -m pytest. In frontend/: npm run typecheck, then npm test. Fix anything this slice broke. If a test looks wrong, tell me instead of changing it to pass.
+5. Check. From the repo root: cargo test --workspace. In frontend/: npm run typecheck, then npm test. Fix anything this slice broke. If a test looks wrong, tell me instead of changing it to pass.
 6. Report. Give the PR-style summary CLAUDE.md asks for, plus: every file changed, each new acceptance scenario with the test that covers it, how I can see the change in the running app, and a list headed Not done / noticed.
 7. Leave everything uncommitted. No git add, commit, push, stash, or branch changes. I review the diff and commit myself.
 

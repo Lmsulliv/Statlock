@@ -161,7 +161,7 @@ CREATE TABLE matches (
 > `TEXT`, which SQLite's dynamic typing allows with no migration. Legacy rows
 > predating compression remain plain TEXT; the `compress-raw-json` maintenance
 > task converts them in batches. Always read this column through
-> `tracker/rawstore.load` (Python), which transparently handles both forms —
+> `tracker::rawstore::load`, which transparently handles both forms —
 > **SQL-level `json_each(raw_json)` / `json_extract` no longer work on compressed
 > rows.** Migration 005 (which walks `raw_json` in SQL) is unaffected: it only
 > runs when upgrading a schema <5 database, which predates compression.

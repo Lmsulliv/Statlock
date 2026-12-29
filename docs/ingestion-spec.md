@@ -1,6 +1,6 @@
 # Deadlock Stat Tracker: Ingestion Worker Behavior Spec
 
-Companion to the data model doc. This describes how the background process that keeps the database fresh should behave. No language is assumed, though the notes lean Python since that's the likely starting point.
+Companion to the data model doc. This describes how the background process that keeps the database fresh should behave. The implementation is the `ingest` crate (crates/ingest).
 
 ## What the worker is
 
@@ -53,7 +53,7 @@ A flat 30-minute poll costs one API call per tracked account forever, and accoun
 - The daemon's discovery pass selects only accounts **due** by `next_discovery_at` (`NULL` = due now, so accounts predating the migration are visited once and then scheduled). Total calls per cycle track the *active* account count, so the registry can grow without discovery swallowing the budget.
 - **A non-200 reschedules on the active cadence too** (30 min), not "due now" — otherwise a persistently-erroring account would be retried every single iteration instead of every 30 min.
 - 30 minutes for an active account is deliberate. Deadlock matches run 25 to 45 minutes, so polling faster buys almost nothing and just burns the API's goodwill.
-- The manual **run-once** path (`python ingest.py`) still visits *everyone* regardless of schedule — the "catch up when you play" shape — and stamps the same schedule as a side effect, so a manual run and the daemon share one cadence.
+- The manual **run-once** path (`statlock ingest run-once`) still visits *everyone* regardless of schedule — the "catch up when you play" shape — and stamps the same schedule as a side effect, so a manual run and the daemon share one cadence.
 
 ### The `discovery_requests` mailbox (web → daemon)
 
@@ -261,7 +261,7 @@ That nightly re-queue line is the entire automation story for your old match rep
 
 Three reasonable shapes, in order of complexity:
 
-1. **A script you run when you play** (`python ingest.py`): runs discovery once, drains until the queue is empty, exits. Simplest possible start, and totally fine for week one.
+1. **A script you run when you play** (`statlock ingest run-once`): runs discovery once, drains until the queue is empty, exits. Simplest possible start, and totally fine for week one.
 2. **A scheduled task** (Windows Task Scheduler / cron) running that same script hourly. Set-and-forget without long-running process headaches. Probably the right MVP shape.
 3. **A persistent daemon** with an internal scheduler (e.g. APScheduler) running all three loops. The "real" shape, and what you'd want once a web UI reads the database live.
 

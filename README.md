@@ -44,7 +44,7 @@ unfurl with the player's name and rank badge.
 
 ## Stack
 
-Python 3.12 + FastAPI over SQLite, with a separate ingestion worker that drains
+Rust (axum) over SQLite, with a separate ingestion worker that drains
 match data from deadlock-api.com under a strict rate limit. The frontend is
 React + Vite + TypeScript, served by the API from a single origin, so there is
 no separate frontend server and no CORS.
@@ -61,7 +61,7 @@ docker compose up --build
 Then register your account so the worker has something to ingest:
 
 ```sh
-docker compose run --rm worker python -m ingest --db /data/tracker.db \
+docker compose run --rm worker statlock ingest --db /data/tracker.db \
   add-account <account-id-or-SteamID64-or-profile-url> --self
 ```
 
@@ -78,7 +78,7 @@ directly. Vite serves the app at <http://localhost:5173> and forwards every
 
 **Writes are off unless you turn them on.** Without `DEADLOCK_OPEN_WRITES=1` in
 the API's environment, reads work but every write (adding an account, renaming
-one, confirming or dismissing an era) is refused with a 403. uvicorn does not
+one, confirming or dismissing an era) is refused with a 403. The server does not
 read `.env`, so set the variable in the shell that starts it.
 
 PowerShell (Windows), one terminal each:
@@ -86,22 +86,22 @@ PowerShell (Windows), one terminal each:
 ```powershell
 # 1. API: writes open, no login, reachable from this machine only
 $env:DEADLOCK_OPEN_WRITES = "1"
-python -m uvicorn api.app:app --host 127.0.0.1 --port 8000
+cargo run -- serve --host 127.0.0.1 --port 8000
 
 # 2. Frontend dev server
 cd frontend
 npm run dev
 
 # 3. Optional: the worker that actually ingests matches
-python -m ingest --db data/tracker.db run-daemon
+cargo run -- ingest --db data/tracker.db run-daemon
 ```
 
 bash / zsh:
 
 ```sh
-DEADLOCK_OPEN_WRITES=1 python -m uvicorn api.app:app --host 127.0.0.1 --port 8000
+DEADLOCK_OPEN_WRITES=1 cargo run -- serve --host 127.0.0.1 --port 8000
 (cd frontend && npm run dev)
-python -m ingest --db data/tracker.db run-daemon
+cargo run -- ingest --db data/tracker.db run-daemon
 ```
 
 Keep `--host 127.0.0.1` while writes are open: `0.0.0.0` would let anyone on

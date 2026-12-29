@@ -79,8 +79,8 @@ function LaningEmpty() {
             {s.fetched === 0 ? (
               <p>
                 The worker hasn't ingested any matches yet. Add an account with{' '}
-                <code>python -m ingest add-account &lt;id&gt; --self</code>, run{' '}
-                <code>python -m ingest run-daemon</code>, and come back in an hour.
+                <code>statlock ingest add-account &lt;id&gt; --self</code>, run{' '}
+                <code>statlock ingest run-daemon</code>, and come back in an hour.
               </p>
             ) : (
               <p>

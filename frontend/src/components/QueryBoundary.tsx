@@ -22,7 +22,7 @@ export function QueryBoundary<T>({ query, children }: Props<T>) {
     return (
       <div className="state-msg state-error">
         Couldn’t reach the API. Is the backend running on{' '}
-        <code>localhost:8000</code> (<code>python -m uvicorn api.app:app --reload</code>)?
+        <code>localhost:8000</code> (<code>statlock serve</code>)?
       </div>
     )
   }

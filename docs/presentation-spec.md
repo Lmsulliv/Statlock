@@ -11,7 +11,7 @@ Three layers, with a strict one-way flow:
 ```
 
 - The **worker** (already specced) is the only thing that writes match data.
-- The **backend API** is a thin web server exposing read-only JSON endpoints. It owns all SQL and all statistics math (Wilson intervals, shrinkage). Suggested stack: FastAPI (Python), since the worker will share its codebase and its statistical helpers.
+- The **backend API** is a thin web server exposing read-only JSON endpoints. It owns all SQL and all statistics math (Wilson intervals, shrinkage). It is the `api` crate (axum), which shares the `stats` and `tracker` crates with the worker.
 - The **frontend** is a single-page app (React + Vite is the default suggestion, and matches your existing fantasy analyzer experience) that renders tables and charts. It contains zero statistics logic; it displays what the API computed.
 
 Deployment path, restated from our discussion: everything runs on `localhost` first, then the identical stack moves to a small VPS when friends join. The only change at that point is adding simple authentication and pointing a domain at it.
@@ -52,7 +52,7 @@ The **Dates** control narrows every analytical screen to a recent stretch of pla
 - **With an era selection, both apply.** Personal matches must fall in a selected era and in the window.
 - **Baselines use whole eras.** Every population baseline, stored or live, covers each era the window overlaps (and that is selected, when eras are selected), in full. Your games are compared with the field on the same patches, though over wider dates than yours, so the scope names those eras and their dates. The stored baselines exist only per era; the live ones follow the same rule so there is one rule to print, and because a 30-day population is often too small for a verdict. With no era selected, a window that starts before the first era uses the all-time baseline.
 - **Self-baselines stay in the window.** Tilt, Recurring players and hero records compare against your own record over the same windowed matches.
-- **On the command line,** every `python -m stats` command takes the same presets as `--date-window`, and its header prints the resolved dates and the era ids the baselines cover.
+- **On the command line,** every `statlock stats` command takes the same presets as `--date-window`, and its header prints the resolved dates and the era ids the baselines cover.
 - **Not windowed:** the rank chart, the last 10 matches, the hero picker and match detail, which ignore the era selection too.
 
 ### Comparison group
@@ -68,7 +68,7 @@ The **Compare against** control chooses who the population baselines describe. I
   - **`no_rank`**: the account has no rank point, or its latest one is from an earlier rank *system*, where the same badge names a different rank. A rank from an earlier season of the current system still counts.
   - **`street_brawl`**: ranks come from Ranked Normal games, and Brawl matches carry no team rank (api-findings).
 - **Local games can be old.** Matchup and item baselines come from deadlock-api's analytics. The live ones (Performance, Laning, Over time, Deaths) come from matches recorded here, and match metadata has carried no team rank since the Jul 30 2026 ranked launch, so that group is made of older matches. The scope bar prints how many games it holds and the date of the newest, plus the bracket's old name when the newest predates the current rank system.
-- **On the command line,** every `python -m stats` command takes `--compare-to bracket-above`, and its header prints the bracket or the reason there is none.
+- **On the command line,** every `statlock stats` command takes `--compare-to bracket-above`, and its header prints the bracket or the reason there is none.
 
 ## Navigation: six tabs and a management gear
 

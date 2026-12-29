@@ -1,6 +1,6 @@
 import type { Scope } from '../scope/useScope'
 
-// `detail` is the server's own explanation (FastAPI's {"detail": "..."} body),
+// `detail` is the server's own explanation (its {"detail": "..."} body),
 // when it sent a human-readable one. It names the real cause -- e.g. "Writes are
 // disabled: set DEADLOCK_OPEN_WRITES=1..." -- where a status code alone is
 // ambiguous (403 means both "stale CSRF token" and "writes not enabled").
@@ -39,7 +39,7 @@ export function serverDetail(error: unknown): string | null {
 }
 
 // The one body the API answers every read scoped to a private profile with (a
-// 404 detail; api/privacy.py NOT_AVAILABLE -- keep the two in step). Matching
+// 404 detail; crates/api/src/privacy.rs NOT_AVAILABLE -- keep the two in step). Matching
 // the exact detail, not just the 404, keeps "no such match" and an unknown
 // path from reading as "private".
 export const PROFILE_UNAVAILABLE = "This profile isn't available."

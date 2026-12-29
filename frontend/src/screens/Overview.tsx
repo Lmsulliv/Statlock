@@ -551,8 +551,8 @@ function OverviewEmpty({ data }: { data: OverviewData }) {
         </p>
       ) : (
         <p>
-          Add one with <code>python -m ingest add-account &lt;id&gt; --self</code>,
-          then run <code>python -m ingest run-daemon</code>.
+          Add one with <code>statlock ingest add-account &lt;id&gt; --self</code>,
+          then run <code>statlock ingest run-daemon</code>.
         </p>
       )}
       <SyncBadge sync={data.sync} />
