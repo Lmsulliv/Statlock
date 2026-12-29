@@ -1,0 +1,12 @@
+Matchups - hero 7, Normal, all eras, all ranks, min 3 games (12 games shown)
+
+Skill order (descriptive -- what you did, not a verdict):
+Opening (first 4): Splatter -> Card Trick -> Fixation -> Smoke Bomb  (6/12 games)
+First maxed: Splatter  (6/12 games)
+
+In wins (6 games):
+  Opening (first 4): Splatter -> Card Trick -> Fixation -> Smoke Bomb  (6/6 games)
+  First maxed: Splatter  (6/6 games)
+In losses (6 games):
+  Opening (first 4): Card Trick -> Splatter -> Fixation -> Smoke Bomb  (6/6 games)
+  First maxed: Card Trick  (6/6 games)

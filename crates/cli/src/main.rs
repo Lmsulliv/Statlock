@@ -4,6 +4,7 @@ mod db_cmd;
 mod healthcheck;
 mod ingest_cmd;
 mod signals;
+mod stats_cmd;
 
 use std::io::IsTerminal;
 use std::net::{IpAddr, SocketAddr};
@@ -16,6 +17,7 @@ use tracker::time::SystemClock;
 
 use healthcheck::Service;
 use ingest_cmd::IngestArgs;
+use stats_cmd::StatsArgs;
 
 /// Any failure a command can end with; `main` prints it and exits with 1.
 type CliResult = Result<(), Box<dyn std::error::Error>>;
@@ -44,6 +46,8 @@ enum Command {
     RefreshAssets { db: PathBuf },
     /// Fetch match data, and manage what is fetched
     Ingest(IngestArgs),
+    /// Print a statistics report, with the numbers the website shows
+    Stats(StatsArgs),
     /// Rewrite a database file without its unused space (stop the server and worker first)
     Vacuum { db: PathBuf },
     /// Run SQLite's integrity check on a database file, for example a restored backup
@@ -81,6 +85,7 @@ fn run(command: Command) -> CliResult {
         Command::Migrate { db } => db_cmd::migrate(out, &db),
         Command::RefreshAssets { db } => db_cmd::refresh_assets(out, &db, &config),
         Command::Ingest(args) => ingest_cmd::run(out, args, &config, &SystemClock),
+        Command::Stats(args) => stats_cmd::run(out, args, &config, &SystemClock),
         Command::Vacuum { db } => db_cmd::vacuum(out, &db),
         Command::CheckDb { db } => db_cmd::check(out, &db),
         Command::Healthcheck { service } => healthcheck::run(service, &config),

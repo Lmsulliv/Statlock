@@ -1,0 +1,67 @@
+Trends (calendar/month) - Normal, all eras, all ranks
+
+== Win rate (baseline 60.0%) ==
+Bucket           n     Value
+Apr 2026         3     33.3%  (thin)
+May 2026         6     50.0%
+Jun 2026         6     83.3%
+
+== Net worth / min (baseline 314.08) ==
+Bucket           n     Value
+Apr 2026         3    322.83  (thin)
+May 2026         6    312.94
+Jun 2026         6    318.27
+
+== Kills (baseline 20.21) ==
+Bucket           n     Value
+Apr 2026         3      5.00  (thin)
+May 2026         6      4.50
+Jun 2026         6      6.50
+
+== Deaths (baseline 2.00) ==
+Bucket           n     Value
+Apr 2026         3      2.00  (thin)
+May 2026         6      2.00
+Jun 2026         6      2.00
+
+== Assists (baseline no baseline) ==
+Bucket           n     Value
+Apr 2026         0            (thin)
+May 2026         0            (thin)
+Jun 2026         0            (thin)
+
+== Last hits (baseline no baseline) ==
+Bucket           n     Value
+Apr 2026         0            (thin)
+May 2026         0            (thin)
+Jun 2026         0            (thin)
+
+== Denies (baseline no baseline) ==
+Bucket           n     Value
+Apr 2026         0            (thin)
+May 2026         0            (thin)
+Jun 2026         0            (thin)
+
+== Player damage (baseline 25484.80) ==
+Bucket           n     Value
+Apr 2026         3  20110.00  (thin)
+May 2026         6  20105.50
+Jun 2026         6  20151.00
+
+== Obj damage (baseline no baseline) ==
+Bucket           n     Value
+Apr 2026         0            (thin)
+May 2026         0            (thin)
+Jun 2026         0            (thin)
+
+== Healing (baseline no baseline) ==
+Bucket           n     Value
+Apr 2026         0            (thin)
+May 2026         0            (thin)
+Jun 2026         0            (thin)
+
+== Damage taken (baseline no baseline) ==
+Bucket           n     Value
+Apr 2026         0            (thin)
+May 2026         0            (thin)
+Jun 2026         0            (thin)

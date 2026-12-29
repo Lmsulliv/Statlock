@@ -1,0 +1,26 @@
+Deaths - Normal, all eras, all ranks (15 games)
+
+Deaths by enemy hero (raw counts, no verdict):
+Enemy             Faced  Deaths
+Lash                 11      16
+Señor Überlange       4       4
+
+Damage taken by enemy hero (gross avg/game, no verdict):
+Enemy             Faced    Avg/game
+Señor Überlange       4      504.50
+Lash                 11      503.20
+
+Death timing vs the field (deaths per game by game-minute):
+Bin        Deaths     Mean            95% CI  Baseline    Delta  Verdict
+0-1m            0     0.00         0.00-0.00      0.00    +0.00  -
+1-2m           15     1.00         1.00-1.00      0.46    +0.54  WEAKNESS
+2-3m            0     0.00         0.00-0.00      0.00    +0.00  -
+3-4m            0     0.00         0.00-0.00      0.00    +0.00  -
+4-5m            0     0.00         0.00-0.00      0.00    +0.00  -
+5-6m            0     0.00         0.00-0.00      0.00    +0.00  -
+6-7m            0     0.00         0.00-0.00      0.00    +0.00  -
+7-8m            0     0.00         0.00-0.00      0.00    +0.00  -
+8-9m            0     0.00         0.00-0.00      0.00    +0.00  -
+9-10m           0     0.00         0.00-0.00      0.00    +0.00  -
+10-11m          0     0.00         0.00-0.00      0.00    +0.00  -
+11-12m          5     0.33         0.06-0.60      0.16    +0.18  weakness?

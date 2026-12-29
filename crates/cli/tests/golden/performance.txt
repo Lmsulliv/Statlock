@@ -1,0 +1,40 @@
+Performance - Normal, all eras, all ranks
+
+== Overall (15 games) ==
+Metric                   n        Mean                95% CI    Baseline     Delta  Verdict
+Net worth / min         15      317.05         312.32-321.78      314.08     +2.97  strength?
+Kills                   15        5.40             4.22-6.58       20.21    -14.81  WEAKNESS
+Deaths                  15        2.00             2.00-2.00        2.00     +0.00  -
+Assists                  0                                                          -
+Last hits                0                                                          -
+Denies                   0                                                          -
+Player damage           15    20124.60     20102.63-20146.57    25484.80  -5360.20  WEAKNESS
+Obj damage               0                                                          -
+Healing                  0                                                          -
+Damage taken             0                                                          -
+
+== Solo (3 games) ==
+Metric                   n        Mean                95% CI    Baseline     Delta  Verdict
+Net worth / min          3      322.83         311.49-334.18                        -
+Kills                    3        9.00             9.00-9.00                        -
+Deaths                   3        2.00             2.00-2.00                        -
+Assists                  0                                                          -
+Last hits                0                                                          -
+Denies                   0                                                          -
+Player damage            3    20201.00     20198.52-20203.48                        -
+Obj damage               0                                                          -
+Healing                  0                                                          -
+Damage taken             0                                                          -
+
+== Wraith (12 games) ==
+Metric                   n        Mean                95% CI    Baseline     Delta  Verdict
+Net worth / min         12      315.60         310.01-321.20      314.08     +1.53  -
+Kills                   12        4.50             3.76-5.24       20.21    -15.71  WEAKNESS
+Deaths                  12        2.00             2.00-2.00        2.00     +0.00  -
+Assists                  0                                                          -
+Last hits                0                                                          -
+Denies                   0                                                          -
+Player damage           12    20105.50     20103.21-20107.79    25484.80  -5379.30  WEAKNESS
+Obj damage               0                                                          -
+Healing                  0                                                          -
+Damage taken             0                                                          -
