@@ -77,8 +77,19 @@ impl Client {
     }
 }
 
+/// In test builds (the `testing` feature), refuse every address but this machine: no
+/// test may hit a live API (hard rule 3), not even one that forgets to pass a fake.
+/// Does nothing in a normal build. Every request in the workspace asks here first.
+pub fn refuse_live_requests_in_tests(url: &str) -> Result<(), NetworkError> {
+    if cfg!(feature = "testing") && !url.starts_with("http://127.0.0.1:") {
+        return Err(NetworkError(format!("a test build tried to reach {url}; pass a fake client instead")));
+    }
+    Ok(())
+}
+
 impl HttpGet for Client {
     fn get(&self, url: &str) -> Result<HttpResponse, NetworkError> {
+        refuse_live_requests_in_tests(url)?;
         let failed = |e: &dyn std::fmt::Display| NetworkError(e.to_string());
         self.bucket.acquire().map_err(|e| failed(&e))?;
         tracing::debug!("GET {}", url.split('?').next().unwrap_or(url));

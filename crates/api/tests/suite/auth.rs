@@ -346,3 +346,8 @@ fn writes_fail_closed_and_reads_stay_open() {
     assert!(detail.contains("DEADLOCK_BASE_URL") && detail.contains("DEADLOCK_OPEN_WRITES"), "{detail}");
     assert_eq!(server.client().get("/api/matchups").status, 200);
 }
+
+#[test]
+fn a_test_build_never_reaches_steam() {
+    assert!(api::auth::post_to_steam(&[]).unwrap_err().to_string().contains("test build"));
+}

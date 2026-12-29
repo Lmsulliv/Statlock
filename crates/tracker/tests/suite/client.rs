@@ -141,3 +141,15 @@ fn a_response_is_archived_as_it_came() {
         db.query_row("SELECT url, status_code, body, fetched_at FROM raw_api_responses", [], |r| r.try_into()).unwrap();
     assert_eq!(row, ("http://x/y".into(), 500, "<html>".into(), "2026-06-15T12:00:00+00:00".into()));
 }
+
+/// The safety net behind "no test may hit the live API".
+#[test]
+fn a_test_build_refuses_live_addresses() {
+    for url in [tracker::http::BASE_URL, "https://api.steampowered.com/x", "http://127.0.0.1.example.com/"] {
+        let error = tracker::http::refuse_live_requests_in_tests(url).unwrap_err();
+        assert!(error.to_string().contains("test build"), "{url}");
+    }
+    let config = tracker::config::Config::from_lookup(|_| None);
+    let client = Client::for_deadlock_api(&config).unwrap();
+    assert!(client.get(tracker::http::BASE_URL).unwrap_err().to_string().contains("test build"));
+}

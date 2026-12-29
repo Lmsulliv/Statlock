@@ -71,6 +71,8 @@ pub fn login_redirect_url(return_to: &str, realm: &str) -> String {
 pub type SteamPost = dyn Fn(&[(String, String)]) -> Result<String> + Send + Sync;
 
 pub fn post_to_steam(form: &[(String, String)]) -> Result<String> {
+    tracker::http::refuse_live_requests_in_tests(STEAM_OPENID_URL)
+        .map_err(|e| Error::Internal(format!("Steam login check failed: {e}")))?;
     let unreachable = |e: ureq::Error| Error::Internal(format!("Steam login check failed: {e}"));
     ureq::post(STEAM_OPENID_URL)
         .config()
