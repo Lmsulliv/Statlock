@@ -12,9 +12,9 @@ use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::{Connection, OptionalExtension};
 use tracker::config::Config;
 use tracker::http::HttpGet;
-use tracker::refresh_assets::refresh_assets;
 use tracker::time::{Clock, to_iso};
 
+use crate::drain::GAVE_UP_ERROR;
 use crate::eras::detect_era_candidates;
 use crate::personas::refresh_personas_if_configured;
 use crate::{Error, Result};
@@ -22,10 +22,6 @@ use crate::{Error, Result};
 pub const REQUEUE_WINDOW_S: i64 = 24 * 3600;
 /// How often matches that were given up on get another chance.
 pub const MONTHLY_REVIVE_S: i64 = 30 * 24 * 3600;
-
-/// The `last_error` the drain loop writes when a match stayed unparsed for its whole
-/// deferral window. The nightly revive skips these rows, so both sides share the text.
-pub const GAVE_UP_ERROR: &str = "not parsed (gave up)";
 
 /// Re-queue unavailable matches last tried over 24 h ago: Valve releases old match
 /// reports in batches, so yesterday's failure may work today.
@@ -90,6 +86,12 @@ pub(crate) fn set_worker_meta(conn: &Connection, key: &str, value: &str) -> rusq
     Ok(())
 }
 
+/// Reload heroes, items, abilities and ranks from the assets API.
+pub fn refresh_assets(conn: &Connection, client: &dyn HttpGet, now: DateTime<Utc>) -> Result<()> {
+    tracker::refresh_assets::refresh_assets(conn, client, now).map_err(|e| Error::Shape(format!("assets: {e}")))?;
+    Ok(())
+}
+
 /// What one maintenance run did, and the queue it left behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MaintenanceSummary {
@@ -150,7 +152,7 @@ pub fn run_fast_maintenance(
     let revived = revive_unavailable(conn, clock.now())?;
     let revived_gave_up = revive_gave_up(conn, clock.now())?;
     let expired_sessions = delete_expired_sessions(conn, clock.now())?;
-    refresh_assets(conn, client, clock.now()).map_err(|e| Error::Shape(e.to_string()))?;
+    refresh_assets(conn, client, clock.now())?;
     let personas = refresh_personas_if_configured(conn, config, clock.now())?;
     let era_candidates = detect_era_candidates(conn, client, clock.now())?;
     let queue = queue_counts(conn)?;

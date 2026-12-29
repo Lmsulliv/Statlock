@@ -3,15 +3,14 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
-use ingest::drain::{DrainWorker, Outcome};
+use ingest::drain::{DrainWorker, GAVE_UP_ERROR, Outcome};
 use ingest::maintenance::baselines::{
     ALL_TIME_ERA_ID, DAY_S, DECADE_BRACKETS, EraSpan, MONTHLY_S, WEEKLY_S, refresh_baselines, refresh_due,
 };
 use ingest::maintenance::{
-    GAVE_UP_ERROR, MONTHLY_REVIVE_S, delete_expired_sessions, revive_gave_up, revive_unavailable, run_fast_maintenance,
+    MONTHLY_REVIVE_S, delete_expired_sessions, refresh_assets, revive_gave_up, revive_unavailable, run_fast_maintenance,
 };
 use tracker::config::Config;
-use tracker::refresh_assets::refresh_assets;
 use tracker::testing::{FakeClient, ManualClock, TestDb, fixture_text, load_fixture, ok, status};
 use tracker::time::{Clock, to_iso};
 
@@ -163,8 +162,9 @@ fn five_404s_then_unavailable_then_revived() {
     let mut worker = DrainWorker::new(&db, &missing, &clock);
 
     for attempt in 1..=5 {
-        assert!(worker.step().unwrap().is_some());
-        let expected = if attempt < 5 { "failed" } else { "unavailable" };
+        let (outcome, expected) =
+            if attempt < 5 { (Outcome::Failed, "failed") } else { (Outcome::Unavailable, "unavailable") };
+        assert_eq!(worker.step().unwrap(), Some(outcome));
         assert_eq!(queue_status(&db, MATCH), (expected.into(), attempt));
         if attempt < 5 {
             let retry_at: String = db.query_row("SELECT next_retry_at FROM fetch_queue", [], |row| row.get(0)).unwrap();
@@ -172,7 +172,7 @@ fn five_404s_then_unavailable_then_revived() {
             clock.advance(2.0 * 86_400.0); // past any backoff
         }
     }
-    assert_eq!(worker.step().unwrap(), None::<Outcome>); // unavailable rows are left alone
+    assert_eq!(worker.step().unwrap(), None); // unavailable rows are left alone
 
     clock.advance(25.0 * 3600.0);
     assert_eq!(revive_unavailable(&db, clock.now()).unwrap(), 1);
@@ -180,7 +180,7 @@ fn five_404s_then_unavailable_then_revived() {
 
     let found = FakeClient::new();
     found.add("/metadata", [ok(fixture_text("match_metadata_86714494.json"))]);
-    assert!(DrainWorker::new(&db, &found, &clock).step().unwrap().is_some());
+    assert_eq!(DrainWorker::new(&db, &found, &clock).step().unwrap(), Some(Outcome::Fetched));
     assert_eq!(queue_status(&db, MATCH).0, "fetched");
 }
 
@@ -541,7 +541,7 @@ fn refreshing_assets_leaves_legacy_ranks_untouched() {
     let client = FakeClient::new();
     client.add("/v1/assets/heroes", [ok(fixture_text("assets_heroes_match.json"))]);
     client.add("/v1/assets/items", [ok(fixture_text("assets_items_match.json"))]);
-    client.add("/v1/assets/ranks", [ok(fixture_text("assets_ranks_seasonal.json   # trimmed from archive 5782"))]);
+    client.add("/v1/assets/ranks", [ok(fixture_text("assets_ranks_seasonal.json"))]);
 
     refresh_assets(&db, &client, noon()).unwrap();
 
