@@ -36,10 +36,8 @@ fn hand_computed_world() -> World {
     }
     crate::world::set_eras(&world.db, &[("Era1", "2026-01-01T00:00:00Z"), ("Era2", "2026-04-01T00:00:00Z")]).unwrap();
     for (account, is_self) in [(SELF_ACCOUNT, 1), (BYSTANDER, 0)] {
-        world.exec(
-            "INSERT INTO tracked_accounts(account_id, is_self, added_at) VALUES (?, ?, 't')",
-            [account, is_self],
-        );
+        world
+            .exec("INSERT INTO tracked_accounts(account_id, is_self, added_at) VALUES (?, ?, 't')", [account, is_self]);
     }
     world.exec(
         "INSERT INTO user_accounts(user_id, account_id, is_self, added_at) VALUES (1, ?, 1, 't')",

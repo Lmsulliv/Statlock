@@ -68,16 +68,9 @@ impl Default for DrainParts {
     fn default() -> Self {
         DrainParts {
             jitter: Box::new(|| rand::random_range(0.0..BACKOFF_JITTER_S)),
-            refresh_assets: refresh_not_available,
+            refresh_assets: crate::maintenance::refresh_assets,
         }
     }
-}
-
-// TODO(integration): replace with `crate::maintenance::refresh_assets` once it exists.
-// Until then a match with a new hero is stored with a placeholder name.
-fn refresh_not_available(_conn: &Connection, _client: &dyn HttpGet, _now: DateTime<Utc>) -> Result<()> {
-    tracing::warn!("asset refresh is not wired into the drain loop yet");
-    Ok(())
 }
 
 pub struct DrainWorker<'a> {

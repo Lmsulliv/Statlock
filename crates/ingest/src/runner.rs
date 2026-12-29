@@ -47,7 +47,7 @@ pub fn run_once(conn: &Connection, client: &dyn HttpGet, config: &Config, clock:
         tracing::info!("run-once: maintenance is due");
         run_fast_maintenance(conn, client, config, clock)?;
     }
-    let discovered = discover_all(conn, client, clock.now())?.values().sum();
+    let discovered = discover_all(conn, client, clock)?.values().sum();
     let drained = DrainWorker::new(conn, client, clock).drain(None)?;
     refresh_baselines(conn, client, clock, None)?;
     retry_failed_baselines(conn, client, clock, None)?;
@@ -101,7 +101,7 @@ fn run_pass(
     }
     // Every pass, so a refresh asked for on the website is picked up on the next one.
     // It costs one small query when no account is due.
-    discover_due(conn, client, clock.now())?;
+    discover_due(conn, client, clock)?;
     // A new account gets its first import at once instead of waiting for a schedule.
     for account_id in never_synced_accounts(conn)? {
         discover_account(conn, client, account_id, clock.now())?;

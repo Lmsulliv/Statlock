@@ -416,10 +416,7 @@ fn use_follows_the_personal_scope() {
 #[test]
 fn use_heroes_are_ordered_by_games() {
     let world = item_world();
-    world.exec(
-        "UPDATE match_players SET hero_id = ? WHERE account_id = ? AND match_id IN (1000, 1001)",
-        [BEBOP, ME],
-    );
+    world.exec("UPDATE match_players SET hero_id = ? WHERE account_id = ? AND match_id IN (1000, 1001)", [BEBOP, ME]);
     let body = use_of(&world, IT_WEAK, Scope::default());
     assert_eq!(pick(&body["heroes"], &["hero_id"]), json!([[HERO_ME], [BEBOP]]));
 }

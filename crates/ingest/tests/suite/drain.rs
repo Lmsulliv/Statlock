@@ -251,7 +251,7 @@ fn a_match_two_accounts_share_is_fetched_once_and_counts_for_both() {
     for match_id in [86704689, 86707774, MATCH] {
         client.add(&format!("/v1/matches/{match_id}/metadata"), [ok(metadata_body(match_id))]);
     }
-    discover_all(&db, &client, clock.now()).unwrap();
+    discover_all(&db, &client, &clock).unwrap();
     worker(&db, &client, &clock).drain(None).unwrap();
     assert_eq!(client.calls_matching(&format!("/v1/matches/{MATCH}/metadata")).len(), 1);
     assert!(has_player(&db, MATCH, ME) && has_player(&db, MATCH, BROTHER));
@@ -509,7 +509,6 @@ fn assets_are_refreshed_at_most_once_per_run() {
 
 /// The whole path with the real refresh, as `DrainWorker::new` sets it up.
 #[test]
-#[ignore = "DrainWorker::new has no asset refresh until maintenance::refresh_assets is wired in"]
 fn the_default_worker_learns_a_new_hero_from_the_assets_api() {
     let (db, clock) = (populated_db(), ManualClock::default());
     enqueue(&db, MATCH, &clock, &[]);

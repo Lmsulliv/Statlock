@@ -146,7 +146,7 @@ fn a_hero_is_ranked_only_with_enough_games_and_known_buyers() {
         (Some(20), BASELINE_FLOOR, RankStatus::Ranked),
         (Some(20), BASELINE_FLOOR - 1, RankStatus::TooFewGames),
         (None, BASELINE_FLOOR, RankStatus::FewPurchases),
-        (None, 1, RankStatus::TooFewGames), // the game count explains more
+        (None, 1, RankStatus::TooFewGames),            // the game count explains more
         (Some(0), BASELINE_FLOOR, RankStatus::Ranked), // a known zero is a real 0%
     ];
     for (buyers, games, status) in cases {

@@ -6,7 +6,7 @@ use ingest::discovery::{
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use tracker::testing::{FakeClient, TestDb, status};
+use tracker::testing::{FakeClient, ManualClock, TestDb, status};
 use tracker::time::to_iso;
 
 use crate::discovery::{history_client, now, track};
@@ -87,7 +87,7 @@ fn a_failed_call_waits_for_the_active_cadence() {
     client.add("match-history", [status(500, "")]);
     assert_eq!(discover_account(&db, &client, ACCT, now()).unwrap(), 0);
     assert_eq!(next_at(&db, ACCT), Some(in_seconds(INTERVAL_ACTIVE_S)));
-    assert!(discover_due(&db, &client, now()).unwrap().is_empty());
+    assert!(discover_due(&db, &client, &ManualClock::default()).unwrap().is_empty());
     assert_eq!(client.calls().len(), 1);
 }
 
@@ -99,7 +99,7 @@ fn only_due_accounts_are_visited() {
     synced_account(&db, 3, None, 1);
     track(&db, 4); // never synced: the runner imports it separately
     let client = history_client(played(1, 1));
-    let visited = discover_due(&db, &client, now()).unwrap();
+    let visited = discover_due(&db, &client, &ManualClock::default()).unwrap();
     assert_eq!(visited.into_keys().collect::<Vec<_>>(), [1, 3]);
     let urls: Vec<_> = [1, 3].map(|id| format!("https://api.deadlock-api.com/v1/players/{id}/match-history")).to_vec();
     assert_eq!(client.calls(), urls);
@@ -110,9 +110,12 @@ fn a_dormant_account_is_visited_once_per_schedule() {
     let db = TestDb::new();
     synced_account(&db, ACCT, Some(in_seconds(-60)), 20);
     let client = history_client(played(1, 20));
-    assert_eq!(discover_due(&db, &client, now()).unwrap().into_iter().collect::<Vec<_>>(), [(ACCT, 0)]);
+    assert_eq!(
+        discover_due(&db, &client, &ManualClock::default()).unwrap().into_iter().collect::<Vec<_>>(),
+        [(ACCT, 0)]
+    );
     assert_eq!(next_at(&db, ACCT), Some(in_seconds(INTERVAL_DORMANT_S)));
-    assert!(discover_due(&db, &client, now()).unwrap().is_empty());
+    assert!(discover_due(&db, &client, &ManualClock::default()).unwrap().is_empty());
 }
 
 /// The request is used up even when the call fails, or it would repeat on every pass.
@@ -126,8 +129,8 @@ fn a_request_makes_an_account_due_once() {
         let db = TestDb::new();
         synced_account(&db, ACCT, Some(in_seconds(6 * 3600)), 1);
         db.execute("INSERT INTO discovery_requests(account_id, requested_at) VALUES (?, 't')", [ACCT]).unwrap();
-        assert!(discover_due(&db, &client, now()).unwrap().contains_key(&ACCT));
+        assert!(discover_due(&db, &client, &ManualClock::default()).unwrap().contains_key(&ACCT));
         assert_eq!(db.count("SELECT COUNT(*) FROM discovery_requests"), 0);
-        assert!(discover_due(&db, &client, now()).unwrap().is_empty());
+        assert!(discover_due(&db, &client, &ManualClock::default()).unwrap().is_empty());
     }
 }

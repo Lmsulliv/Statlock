@@ -28,9 +28,12 @@ const NICHE: i64 = 504;
 fn items_world() -> World {
     let world = World::seeded();
     world.exec("DELETE FROM baseline_hero_item_stats", []);
-    for (id, name, disabled) in
-        [(NEVER, "Cold Front", 0), (RETIRED, "Spirit Armor", 1), (INTERNAL, "upgrade_secret", 0), (NICHE, "Warp Stone", 0)]
-    {
+    for (id, name, disabled) in [
+        (NEVER, "Cold Front", 0),
+        (RETIRED, "Spirit Armor", 1),
+        (INTERNAL, "upgrade_secret", 0),
+        (NICHE, "Warp Stone", 0),
+    ] {
         world.exec(
             "INSERT INTO items(item_id, name, is_disabled, fetched_at) VALUES (?, ?, ?, 't')",
             params![id, name, disabled],
@@ -211,10 +214,7 @@ fn a_thin_baseline() {
     let world = items_world();
     add_bracket(&world, Totals { games: Some(BASELINE_FLOOR - 1), ..TOTALS }, &[(NEVER, 25)]);
     let body = popular(&world);
-    assert_eq!(
-        (&body["reason"], &body["population_games"]),
-        (&json!("thin_baseline"), &json!(BASELINE_FLOOR - 1))
-    );
+    assert_eq!((&body["reason"], &body["population_games"]), (&json!("thin_baseline"), &json!(BASELINE_FLOOR - 1)));
     assert_eq!((&body["games_needed"], &body["items"]), (&json!(null), &json!([])));
 }
 
@@ -244,9 +244,7 @@ fn scopes_without_a_population() {
     add_bracket(&world, TOTALS, &[(NEVER, 900)]);
     let brawl = Scope { game_mode: "4".into(), ..Default::default() };
     let above = Scope { compare_to: Some(CompareTo::BracketAbove), ..Default::default() };
-    for (scope, reason, why) in
-        [(brawl, "street_brawl", json!(null)), (above, "no_comparison", json!("no_rank"))]
-    {
+    for (scope, reason, why) in [(brawl, "street_brawl", json!(null)), (above, "no_comparison", json!("no_rank"))] {
         let body = popular_at(&world, scope);
         assert_eq!((&body["reason"], &body["comparison_reason"]), (&json!(reason), &why));
         assert_eq!((&body["coverage"], &body["population_games"]), (&json!(null), &json!(null)), "{reason}");

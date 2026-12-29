@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use tracker::http::{BASE_URL, HttpGet, archive_response};
 use tracker::modes::reports;
-use tracker::time::to_iso;
+use tracker::time::{Clock, to_iso};
 
 use crate::Result;
 use crate::parse::{int, mode_text, start_time_iso};
@@ -78,25 +78,25 @@ pub fn discover_account(conn: &Connection, client: &dyn HttpGet, account_id: i64
 
 /// `discover_account` for every tracked account: account id -> new matches. It ignores
 /// the schedule, as the manual "catch up now" run wants, but still updates it.
-pub fn discover_all(conn: &Connection, client: &dyn HttpGet, now: DateTime<Utc>) -> Result<BTreeMap<i64, i64>> {
+pub fn discover_all(conn: &Connection, client: &dyn HttpGet, clock: &dyn Clock) -> Result<BTreeMap<i64, i64>> {
     let accounts = account_ids(conn, "SELECT account_id FROM tracked_accounts", [])?;
-    accounts.into_iter().map(|id| Ok((id, discover_account(conn, client, id, now)?))).collect()
+    accounts.into_iter().map(|id| Ok((id, discover_account(conn, client, id, clock.now())?))).collect()
 }
 
 /// `discover_account` for the accounts whose next check is due or was asked for.
 /// Never-synced accounts are left to the runner, which imports them at once.
-pub fn discover_due(conn: &Connection, client: &dyn HttpGet, now: DateTime<Utc>) -> Result<BTreeMap<i64, i64>> {
+pub fn discover_due(conn: &Connection, client: &dyn HttpGet, clock: &dyn Clock) -> Result<BTreeMap<i64, i64>> {
     let due = account_ids(
         conn,
         "SELECT account_id FROM sync_state
          WHERE last_synced_at IS NOT NULL
            AND (next_discovery_at IS NULL OR next_discovery_at <= ?
                 OR account_id IN (SELECT account_id FROM discovery_requests))",
-        [to_iso(now)],
+        [to_iso(clock.now())],
     )?;
     let mut found = BTreeMap::new();
     for account_id in due {
-        found.insert(account_id, discover_account(conn, client, account_id, now)?);
+        found.insert(account_id, discover_account(conn, client, account_id, clock.now())?);
         // Answered even if the fetch failed: that already scheduled a retry, and keeping
         // the request would repeat it on every pass.
         conn.execute("DELETE FROM discovery_requests WHERE account_id = ?", [account_id])?;

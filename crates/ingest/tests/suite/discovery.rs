@@ -6,6 +6,7 @@ use ingest::accounts::{NewAccount, add_account};
 use ingest::discovery::{PRIORITY_IMPORT_COUNT, discover_account, discover_all};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use tracker::http::{HttpGet, HttpResponse, NetworkError};
 use tracker::testing::{FakeClient, ManualClock, TestDb, fixture_text, load_fixture, network_error, ok, status};
 use tracker::time::{Clock, to_iso};
 
@@ -85,7 +86,7 @@ fn summary(conn: &Connection, match_id: i64, column: &str) -> Option<i64> {
 fn discovery_twice_queues_no_duplicates() {
     let db = tracked_db();
     let client = history_client(my_history());
-    let total = || discover_all(&db, &client, now()).unwrap().values().sum::<i64>();
+    let total = || discover_all(&db, &client, &ManualClock::default()).unwrap().values().sum::<i64>();
     assert_eq!((total(), total()), (3, 0));
     assert_eq!(db.count("SELECT COUNT(*) FROM fetch_queue"), 3);
     assert_eq!(db.count("SELECT last_match_id FROM sync_state"), SHARED_MATCH);
@@ -114,7 +115,7 @@ fn a_match_two_accounts_share_is_queued_once() {
     let client = FakeClient::new();
     client.add("/v1/players/891231519/match-history", [ok(my_history())]);
     client.add("/v1/players/890069947/match-history", [ok(fixture_text("match_history_890069947.json"))]);
-    let found = discover_all(&db, &client, now()).unwrap();
+    let found = discover_all(&db, &client, &ManualClock::default()).unwrap();
     assert!(found[&ME] > 0 && found[&BROTHER] > 0);
     assert_eq!(db.count("SELECT COUNT(*) FROM fetch_queue WHERE match_id = 86714494"), 1);
 }
@@ -285,4 +286,22 @@ fn a_street_brawl_summary_has_no_denies_and_a_normal_zero_stays() {
     assert_eq!(summary(&db, 86704689, "denies"), None);
     assert_eq!(summary(&db, normal_id + 1, "denies"), Some(0));
     assert_eq!(json!(summary(&db, normal_id, "denies")), normal["denies"]);
+}
+
+/// Each request takes seconds behind the rate limiter, so one timestamp for the whole
+/// pass would date the later accounts too early.
+#[test]
+fn every_account_is_stamped_with_its_own_visit_time() {
+    /// Every request takes five seconds.
+    struct SlowClient<'a>(FakeClient, &'a ManualClock);
+    impl HttpGet for SlowClient<'_> {
+        fn get(&self, url: &str) -> Result<HttpResponse, NetworkError> {
+            self.1.sleep(5.0);
+            self.0.get(url)
+        }
+    }
+    let (db, clock) = (tracked_db(), ManualClock::default());
+    track(&db, BROTHER);
+    discover_all(&db, &SlowClient(history_client(my_history()), &clock), &clock).unwrap();
+    assert_eq!(db.count("SELECT COUNT(DISTINCT last_synced_at) FROM sync_state"), 2);
 }
