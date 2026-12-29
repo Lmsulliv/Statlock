@@ -5,7 +5,12 @@
 /// result. Use it for every sum of floats that ends up in a response.
 pub fn fsum(values: impl IntoIterator<Item = f64>) -> f64 {
     let mut partials: Vec<f64> = Vec::new();
+    let mut not_finite = 0.0;
     for mut x in values {
+        if !x.is_finite() {
+            not_finite += x;
+            continue;
+        }
         let mut kept = 0;
         for i in 0..partials.len() {
             let mut y = partials[i];
@@ -21,7 +26,13 @@ pub fn fsum(values: impl IntoIterator<Item = f64>) -> f64 {
             x = high;
         }
         partials.truncate(kept);
-        partials.push(x);
+        // A zero adds nothing, and a -0.0 left alone would come out as "-0.0".
+        if x != 0.0 {
+            partials.push(x);
+        }
+    }
+    if not_finite != 0.0 {
+        return not_finite; // infinity, or NaN when both infinities or a NaN went in
     }
     // Add from the largest down, stopping at the first part that rounds. If exactly
     // half a unit was lost, the next part decides which way it should have gone.
@@ -56,12 +67,12 @@ pub fn fmean(values: &[f64]) -> Option<f64> {
 }
 
 /// Sample standard deviation (n - 1 in the denominator), or None below two values.
-/// Exactly 0 when all values are equal, which callers rely on.
+/// Exactly 0 when all values are equal, which callers rely on. NaN when one is infinite.
 pub fn stdev(values: &[f64]) -> Option<f64> {
     if values.len() < 2 {
         return None;
     }
-    if values.iter().all(|v| *v == values[0]) {
+    if values.iter().all(|v| v - values[0] == 0.0) {
         return Some(0.0);
     }
     let n = values.len() as f64;

@@ -288,7 +288,7 @@ fn near_edge_gap(estimate: f64, low: f64, high: f64, baseline: f64) -> f64 {
 
 /// Digest priority of a continuous metric. None without any spread to divide by.
 pub fn mean_priority(values: &[f64], baseline_mean: f64) -> Option<f64> {
-    let spread = stdev(values).filter(|s| *s != 0.0)?;
+    let spread = stdev(values).filter(|s| *s > 0.0)?;
     let i = mean_interval(values, Confidence::P95)?;
     Some(near_edge_gap(i.mean, i.low, i.high, baseline_mean) / spread)
 }
