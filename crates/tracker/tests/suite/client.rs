@@ -88,12 +88,15 @@ fn a_body_cut_short_is_a_network_error() {
 // ── The deadlock-api client is built from the config ─────────────────────────
 
 #[test]
-fn the_deadlock_client_carries_the_configured_key() {
+fn the_deadlock_client_carries_the_configured_rate_and_key() {
     let db = TestDb::unmigrated(); // only for its temporary folder
     let state = db.path.parent().unwrap().to_str().unwrap();
+    let plain = Client::for_deadlock_api(&config_with(&[("DEADLOCK_STATE_DIR", state)])).unwrap();
+    assert_eq!((plain.requests_per_second(), plain.extra_headers()), (0.2, vec![])); // one per 5 s
+
     let vars = [("DEADLOCK_STATE_DIR", state), ("DEADLOCK_REQUESTS_PER_SECOND", "1.0"), ("DEADLOCK_API_KEY", "k")];
     let client = Client::for_deadlock_api(&config_with(&vars)).unwrap();
-    assert_eq!(client.extra_headers(), [("X-API-Key", "k")]);
+    assert_eq!((client.requests_per_second(), client.extra_headers()), (1.0, vec![("X-API-Key", "k")]));
 }
 
 #[test]

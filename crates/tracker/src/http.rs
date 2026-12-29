@@ -65,6 +65,11 @@ impl Client {
         Ok(Client::new(bucket, config.deadlock_api_key.clone()))
     }
 
+    /// The rate this client was built with.
+    pub fn requests_per_second(&self) -> f64 {
+        self.bucket.rate()
+    }
+
     /// The headers sent besides User-Agent. Only a client given a key carries one, so
     /// Steam never sees the deadlock-api key.
     pub fn extra_headers(&self) -> Vec<(&'static str, &str)> {

@@ -64,6 +64,11 @@ impl TokenBucket {
         }
     }
 
+    /// Requests per second.
+    pub fn rate(&self) -> f64 {
+        self.rate
+    }
+
     fn refill(&self) {
         let now = unix_seconds(self.clock.now());
         let earned = (now - self.last_refill.get()) * self.rate;
