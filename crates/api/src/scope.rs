@@ -229,11 +229,13 @@ pub fn overlapped_era_ids(eras: &[Era], date_from: NaiveDate, selected: Option<&
 /// finest partition the analytics badge filter supports (api-findings finding 6). The
 /// full range stays the full range.
 pub fn snap_badge_range(badge_min: i64, badge_max: i64) -> (i64, i64) {
-    (badge_min.div_euclid(10) * 10, (badge_max.div_euclid(10) * 10 + 9).min(FULL_BADGE_MAX))
+    // Saturating, because the values come from the query string and can be any integer.
+    let floor = |badge: i64| badge.div_euclid(10).saturating_mul(10);
+    (floor(badge_min), floor(badge_max).saturating_add(9).min(FULL_BADGE_MAX))
 }
 
 /// The decade bracket one above the one `badge` is in, or None from the top one.
 pub fn bracket_above(badge: i64) -> Option<(i64, i64)> {
-    let floor = (badge.div_euclid(10) + 1) * 10;
+    let floor = (badge.div_euclid(10) + 1).saturating_mul(10);
     (floor <= FULL_BADGE_MAX).then(|| snap_badge_range(floor, floor))
 }

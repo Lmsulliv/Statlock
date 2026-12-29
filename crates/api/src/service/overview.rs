@@ -121,7 +121,7 @@ pub fn overview(ctx: &Ctx<'_>, scope: &Scope, nudge: bool) -> Result<Overview> {
             last_matches: Vec::new(),
             sync,
             provisional: false,
-            message: Some("No tracked account yet. Add one with: python -m ingest add-account <id> --self"),
+            message: Some("No tracked account yet. Add one with: statlock ingest add-account <id> --self"),
         });
     };
     if nudge {

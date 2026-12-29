@@ -22,6 +22,10 @@ thiserror = "2.0.27"
 tracing = "0.1.45"
 ureq = "3.6.1"
 
+# A crate may depend on itself here: it turns `testing` on for its own tests.
+[dev-dependencies]
+tracker = { path = ".", features = ["testing"] }
+
 [features]
 testing = ["dep:tempfile"]
 

@@ -134,7 +134,7 @@ mod improvement_digest {
 
         add_second_hero(&world);
         assert_eq!(heroes(&Scope::default()), j!([abrams, wraith]));
-}
+    }
 }
 
 mod matchups_and_items {

@@ -87,7 +87,7 @@ fn run(command: Command) -> CliResult {
     }
 }
 
-fn serve(_config: Config, addr: SocketAddr) -> CliResult {
-    // TODO(slice F): replace with tokio::runtime::Runtime::new()?.block_on(api::app::serve(_config, addr))
-    Err(format!("serve is not available yet (asked to listen on {addr})").into())
+fn serve(config: Config, addr: SocketAddr) -> CliResult {
+    tokio::runtime::Runtime::new()?.block_on(api::app::serve(config, addr))?;
+    Ok(())
 }

@@ -72,7 +72,7 @@ pub struct StatFields {
 
 pub fn stat_fields(wins: i64, games: i64, global_wins: i64, global_matches: i64, baseline: Baseline) -> StatFields {
     let (low, high) = stats::wilson_interval(wins, games, Z_CLEAR);
-    let winrate = (games > 0).then(|| wins as f64 / games as f64);
+    let winrate = (games > 0).then_some(wins as f64 / games as f64);
     let mut fields = StatFields {
         winrate: winrate.map(round_rate),
         ci_low: round_rate(low),

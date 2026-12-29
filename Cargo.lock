@@ -1519,6 +1519,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tracing",
+ "tracker",
  "ureq",
 ]
 
