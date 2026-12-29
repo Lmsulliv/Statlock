@@ -19,8 +19,7 @@
 {$DOMAIN} {
 	encode gzip
 
-	# Preserve the real client IP and https scheme for uvicorn (which runs with
-	# --proxy-headers). This is what lets Secure login cookies and Steam's
-	# redirect URL see the outside origin rather than the container's.
+	# The app takes its public origin from DEADLOCK_BASE_URL, not from forwarded
+	# headers: that is what makes login cookies Secure and Steam redirect here.
 	reverse_proxy api:8000
 }

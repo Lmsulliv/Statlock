@@ -59,27 +59,10 @@ services:
       # harmless on api. Leave both unset for the default unauthenticated 1 req/5 s.
       DEADLOCK_API_KEY: ${DEADLOCK_API_KEY:-}
       DEADLOCK_REQUESTS_PER_SECOND: ${DEADLOCK_REQUESTS_PER_SECOND:-}
-    # Override the image CMD to trust the proxy's forwarded headers. --proxy-headers
-    # makes uvicorn read X-Forwarded-*; --forwarded-allow-ips=* trusts them from any
-    # peer (safe here because only Caddy can reach this port). This is what lets the
-    # app see the real client IP and the https scheme (Secure cookies, Steam redirect).
-    command:
-      - uvicorn
-      - api.app:app
-      - --host
-      - "0.0.0.0"
-      - --port
-      - "8000"
-      - --proxy-headers
-      - --forwarded-allow-ips=*
     healthcheck:
-      # python:3.12-slim has no curl, so probe /api/sync-status (an always-open
-      # read) with the stdlib. Non-200 or an exception -> unhealthy.
-      test:
-        - CMD
-        - python
-        - -c
-        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/sync-status', timeout=5).status==200 else 1)"
+      # The image has no curl, so the binary requests /api/sync-status (an
+      # always-open read) itself. Anything but a 200 -> unhealthy.
+      test: ["CMD", "statlock", "healthcheck", "api"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -101,17 +84,13 @@ services:
       # rate must only be raised with the deadlock-api maintainers' blessing.
       DEADLOCK_API_KEY: ${DEADLOCK_API_KEY:-}
       DEADLOCK_REQUESTS_PER_SECOND: ${DEADLOCK_REQUESTS_PER_SECOND:-}
-    command: ["python", "-m", "ingest", "--db", "/data/tracker.db", "run-daemon"]
+    command: ["statlock", "ingest", "--db", "/data/tracker.db", "run-daemon"]
     healthcheck:
       # Liveness via the heartbeat file the daemon touches every loop. A worker
       # that is running but wedged goes stale here even though it never crashed
-      # (which restart-on-crash could never catch). 900s = 15 min of slack over
-      # the ~4-min worst-case idle baseline span.
-      test:
-        - CMD
-        - python
-        - -c
-        - "import os,time,sys; sys.exit(0 if time.time()-os.path.getmtime('/data/.worker_heartbeat')<900 else 1)"
+      # (which restart-on-crash could never catch). Unhealthy after 15 min without
+      # one: plenty of slack over the ~4-min worst-case idle baseline span.
+      test: ["CMD", "statlock", "healthcheck", "worker"]
       interval: 60s
       timeout: 10s
       retries: 3

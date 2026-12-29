@@ -48,7 +48,7 @@ services:
       # rate must only be raised with the deadlock-api maintainers' blessing.
       DEADLOCK_API_KEY: ${DEADLOCK_API_KEY:-}
       DEADLOCK_REQUESTS_PER_SECOND: ${DEADLOCK_REQUESTS_PER_SECOND:-}
-    command: ["python", "-m", "ingest", "--db", "/data/tracker.db", "run-daemon"]
+    command: ["statlock", "ingest", "--db", "/data/tracker.db", "run-daemon"]
     restart: unless-stopped
 
 volumes:

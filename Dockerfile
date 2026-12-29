@@ -18,26 +18,34 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build   # tsc && vite build -> /app/frontend/dist
 
-# --- Stage 2: Python runtime serving the API + the built SPA --------------
-FROM python:3.12-slim
+# --- Stage 2: build the Rust binary ----------------------------------------
+FROM rust:1-slim-trixie AS backend
 WORKDIR /app
-ENV PYTHONUNBUFFERED=1
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ ./crates/
+# The schema and migrations are compiled into the binary.
+COPY db/ ./db/
+# The cache mounts keep downloaded crates and compiled dependencies between builds,
+# so a source change recompiles only this workspace. A mount is not part of the
+# image, hence the copy out of it.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/app/target \
+    cargo build --release --locked -p statlock \
+    && cp target/release/statlock /usr/local/bin/statlock
+
+# --- Stage 3: runtime with the binary + the built SPA ----------------------
+FROM debian:trixie-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
 # Default DB path; the entrypoint migrates this on boot and a volume mounted at
 # /data persists it. Overridable at run time (see docs/deploy.md).
 ENV DEADLOCK_DB=/data/tracker.db
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Only what the API and the worker import at runtime. db/ ships because
-# tracker/migrate.py reads schema.sql + migrations/ from it.
-COPY api/ ./api/
-COPY ingest/ ./ingest/
-COPY stats/ ./stats/
-COPY tracker/ ./tracker/
-COPY db/ ./db/
-
-# Built frontend from the node stage; api/app.py serves frontend/dist.
+COPY --from=backend /usr/local/bin/statlock /usr/local/bin/statlock
+# The server reads these two relative to the working directory.
+COPY db/seeds/item_notes.json ./db/seeds/item_notes.json
 COPY --from=frontend /app/frontend/dist ./frontend/dist
 
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
@@ -47,4 +55,4 @@ EXPOSE 8000
 # The entrypoint migrates the DB, then execs whatever command is given. Default
 # is the API; the worker overrides the command (see docker-compose.yml).
 ENTRYPOINT ["docker-entrypoint.sh"]
-CMD ["uvicorn", "api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["statlock", "serve", "--host", "0.0.0.0", "--port", "8000"]

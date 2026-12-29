@@ -13,6 +13,9 @@ frontend/.env.local
 # Local SQLite DB and rate-limit state.
 data/
 
+# Rust build output (gigabytes; rebuilt in-image).
+target/
+
 # Python caches / virtualenvs.
 **/__pycache__
 **/*.pyc
@@ -25,4 +28,5 @@ venv
 tests/
 spikes/
 scripts/
+docs/
 .claude

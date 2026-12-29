@@ -11,7 +11,7 @@ The production stack is [docker-compose.prod.yml](../docker-compose.prod.yml):
 | Service | Role |
 |---------|------|
 | `caddy` | HTTPS reverse proxy on :80/:443, automatic Let's Encrypt certs |
-| `api` | FastAPI serving the JSON API + built SPA on one origin (not published to the host) |
+| `api` | `statlock serve`: the JSON API + built SPA on one origin (not published to the host) |
 | `worker` | ingestion daemon |
 | `litestream` | streams the SQLite WAL to S3-compatible storage continuously |
 
@@ -123,7 +123,8 @@ LITESTREAM_SECRET_ACCESS_KEY=...
 > with no login. Use `DEADLOCK_BASE_URL` (Steam login) instead. With neither set,
 > writes fail closed (403) — a safe default, but then nobody can add accounts.
 
-Build and start everything detached:
+Build and start everything detached. The first build compiles the Rust binary and
+its dependencies, which takes a while on a small server; later ones reuse them:
 
 ```sh
 docker compose -f docker-compose.prod.yml up -d --build
@@ -157,7 +158,7 @@ URL). Run it as a one-off container against the running stack:
 
 ```sh
 docker compose -f docker-compose.prod.yml run --rm worker \
-  python -m ingest --db /data/tracker.db add-account <id-or-SteamID64-or-url> --self
+  statlock ingest --db /data/tracker.db add-account <id-or-SteamID64-or-url> --self
 ```
 
 The daemon picks up brand-new accounts within one loop, so match data starts
@@ -166,7 +167,7 @@ Check progress:
 
 ```sh
 docker compose -f docker-compose.prod.yml run --rm worker \
-  python -m ingest --db /data/tracker.db status
+  statlock ingest --db /data/tracker.db status
 ```
 
 ## 8. Backups: set up Litestream and drill the restore
@@ -210,11 +211,11 @@ docker compose -f docker-compose.prod.yml exec litestream \
 
 # 2. SQLite's own integrity check must print "ok".
 docker compose -f docker-compose.prod.yml exec api \
-  python -c "import sqlite3; print(sqlite3.connect('/data/restore-drill.db').execute('PRAGMA integrity_check').fetchone()[0])"
+  statlock check-db /data/restore-drill.db
 
 # 3. The app's own status command must run against it (schema + data are sane).
 docker compose -f docker-compose.prod.yml exec api \
-  python -m ingest --db /data/restore-drill.db status
+  statlock ingest --db /data/restore-drill.db status
 
 # 4. Clean up the scratch file.
 docker compose -f docker-compose.prod.yml exec litestream rm /data/restore-drill.db

@@ -5,10 +5,11 @@
 > — Caddy/TLS, Litestream backups, firewall, and a full VPS runbook — see
 > [deploy-production.md](deploy-production.md).
 
-In production the FastAPI app serves **both** the JSON API (under `/api/*`) and
-the built React SPA (everything else) from one origin. There is no separate
-frontend server and no CORS — the browser sees a single host. The ingestion
-worker runs alongside the API as a second process sharing the same SQLite file.
+In production one binary, `statlock`, does everything. `statlock serve` serves
+**both** the JSON API (under `/api/*`) and the built React SPA (everything else)
+from one origin. There is no separate frontend server and no CORS — the browser
+sees a single host. The ingestion worker (`statlock ingest ... run-daemon`) runs
+alongside it as a second process sharing the same SQLite file.
 
 > Authentication is **Steam OpenID**, opt-in via `DEADLOCK_BASE_URL`. Set it to the
 > app's public origin to require login (and CSRF) on every write.
@@ -24,13 +25,14 @@ worker runs alongside the API as a second process sharing the same SQLite file.
 | Variable            | Used by | Required | Meaning |
 |---------------------|---------|----------|---------|
 | `DEADLOCK_DB`       | API     | No (image defaults to `/data/tracker.db`) | Path to the SQLite database the API reads. The worker uses its own `--db` flag instead (see below). |
-| `DEADLOCK_BASE_URL` | API     | No (unset → auth off) | The app's public origin (e.g. `https://stats.example.com`). When set, Steam login is required: writes go through `require_user` (401 without a session) and are CSRF-protected. Steam redirects back to `<base>/api/auth/callback`. Use `https://` in production so the login cookies are `Secure`. |
+| `DEADLOCK_BASE_URL` | API     | No (unset → auth off) | The app's public origin (e.g. `https://stats.example.com`). When set, Steam login is required: writes need a session (401 without one) and are CSRF-protected. Steam redirects back to `<base>/api/auth/callback`. Use `https://` in production so the login cookies are `Secure`. |
 | `DEADLOCK_OPEN_WRITES` | API  | No (unset → writes closed unless `DEADLOCK_BASE_URL` is set) | Set to `1` for a private single-user deploy: writes are open with **no login**, running as one local user. Ignored when `DEADLOCK_BASE_URL` is set (Steam login wins). With **neither** variable set, writes fail closed — every write returns `403` while reads stay open — so a deploy that forgets to configure auth can't expose a shared admin panel. |
 | `STEAM_API_KEY`     | Worker  | No (clean no-op when unset) | Steam Web API key for persona (display-name) enrichment during worker maintenance. Without it, accounts fall back to bare ids. (Not needed for login — Steam OpenID doesn't use it.) |
 | `DEMO_ACCOUNT_ID`   | API     | No (unset → no demo button) | Account id highlighted as a live demo to signed-out visitors. When set, the empty landing shows a "View a live demo profile" button linking to `/player/<id>` (a public, read-only profile), and link previews for `/player/<id>` pages are personalized. Any tracked account (or any account we hold match data for) works. |
 
-All are read fresh from the environment at runtime (`api/config.py`), so a
-deploy sets them without any code change.
+All are read from the environment once, when the process starts
+(`crates/tracker/src/config.rs`), so changing one means restarting the service,
+not rebuilding it.
 
 ### Public profiles & link previews
 
@@ -40,7 +42,7 @@ hidden. This is the link you share; `DEMO_ACCOUNT_ID` just points the landing
 button at one such profile.
 
 The API injects Open Graph / Twitter card tags into the SPA shell per request
-(`api/meta.py`), so a pasted link unfurls with a real title instead of a generic
+(`crates/api/src/meta.rs`), so a pasted link unfurls with a real title instead of a generic
 one. A `/player/<id>` link is personalized with the account's public display name
 (Steam persona or bare id — never anyone's private label) and current rank;
 everything else gets generic site tags, as does any lookup that misses or errors.
@@ -49,8 +51,10 @@ rather than guessed.
 
 ## Run with Docker Compose (recommended)
 
-The image is multi-stage: a Node stage builds `frontend/dist`, then a Python
-stage installs `requirements.txt` and serves the API + built SPA with uvicorn.
+The image is multi-stage: a Node stage builds `frontend/dist`, a Rust stage
+compiles the `statlock` binary, and a slim Debian stage holds only the results. The
+first build compiles every dependency and is slow; later ones reuse them from
+BuildKit's cache. (BuildKit is Docker's build engine, the default since Docker 23.)
 [docker-compose.yml](../docker-compose.yml) defines two services — `api` and
 `worker` — sharing one named volume (`deadlock-data`) for the database.
 
@@ -75,7 +79,7 @@ The app is now at `http://localhost:8000` — the SPA at `/`, the API at `/api/*
 
 ### Database migration & persistence
 
-The container entrypoint runs `python -m tracker.migrate "$DEADLOCK_DB"` on every
+The container entrypoint runs `statlock migrate "$DEADLOCK_DB"` on every
 boot before starting its process. Migration is idempotent, so:
 
 - the **API** container creates and migrates the DB on first boot (it works
@@ -94,9 +98,9 @@ converge an existing database onto the deduplicated + compressed layout:
 
 ```sh
 # 1. Compress any legacy uncompressed raw_json rows (batched, resumable).
-docker compose run --rm worker python -m ingest --db /data/tracker.db compress-raw-json
+docker compose run --rm worker statlock ingest --db /data/tracker.db compress-raw-json
 # 2. Delete the now-redundant duplicate metadata bodies from raw_api_responses.
-docker compose run --rm worker python -m ingest --db /data/tracker.db prune-archive
+docker compose run --rm worker statlock ingest --db /data/tracker.db prune-archive
 ```
 
 Both are idempotent and safe to run on a live stack (they batch their writes so
@@ -109,14 +113,14 @@ file and therefore needs *exclusive* access (stop every writer first) and up to
 ```sh
 # Docker: stop both services, VACUUM via a one-off container, restart.
 docker compose stop
-docker compose run --rm worker python -c "import sqlite3; sqlite3.connect('/data/tracker.db').execute('VACUUM')"
+docker compose run --rm worker statlock vacuum /data/tracker.db
 docker compose up -d
 ```
 
-Bare metal — stop the API (uvicorn) and the worker daemon, then:
+Bare metal — stop the API and the worker daemon, then:
 
 ```sh
-python -c "import sqlite3; sqlite3.connect('data/tracker.db').execute('VACUUM')"
+statlock vacuum data/tracker.db
 ```
 
 After the initial cleanup these commands are a permanent no-op: the worker no
@@ -128,7 +132,7 @@ longer double-writes metadata, so there is nothing left to prune, and new
 The `worker` service runs the ingestion daemon continuously:
 
 ```
-python -m ingest --db /data/tracker.db run-daemon
+statlock ingest --db /data/tracker.db run-daemon
 ```
 
 It points at the **same** `/data/tracker.db` on the shared volume via `--db`
@@ -136,7 +140,7 @@ It points at the **same** `/data/tracker.db` on the shared volume via `--db`
 account so there's something to ingest, run a one-off against the running stack:
 
 ```sh
-docker compose run --rm worker python -m ingest --db /data/tracker.db \
+docker compose run --rm worker statlock ingest --db /data/tracker.db \
   add-account <account-id-or-SteamID64-or-profile-url> --self
 ```
 
@@ -160,19 +164,20 @@ See [frontend/.env.example](../frontend/.env.example) for the frontend-side flag
 ## Run without Docker (bare metal)
 
 ```sh
-# 1. Build the frontend (FastAPI serves frontend/dist/).
+# 1. Build the frontend (the server reads frontend/dist/).
 npm --prefix frontend ci
 npm --prefix frontend run build
 
-# 2. Install runtime deps and migrate the DB.
-pip install -r requirements.txt
-python -m tracker.migrate data/tracker.db          # DEADLOCK_DB default is data/tracker.db
+# 2. Build the binary, put it on the PATH, and migrate the DB.
+cargo install --locked --path crates/cli
+statlock migrate data/tracker.db                   # DEADLOCK_DB default is data/tracker.db
 
-# 3. Serve the API + SPA on one origin. Set DEADLOCK_BASE_URL or
+# 3. Serve the API + SPA on one origin, from the repository folder: frontend/dist
+#    and db/seeds/item_notes.json are found relative to it. Set DEADLOCK_BASE_URL or
 #    DEADLOCK_OPEN_WRITES=1 in this process's environment first, or every
 #    write returns 403 (see the table above).
-uvicorn api.app:app --host 0.0.0.0 --port 8000
+statlock serve --host 0.0.0.0 --port 8000
 
 # 4. In a second process, run the worker against the same DB.
-python -m ingest --db data/tracker.db run-daemon
+statlock ingest --db data/tracker.db run-daemon
 ```
