@@ -152,6 +152,7 @@ mod matchups_and_items {
     use api::scope::Scope;
     use api::service::items::items;
     use api::service::matchups::{MatchupRow, matchups};
+    use api::service::overview::rebin_eras;
     use api::service::ranks::ranks;
     use stats::Verdict;
 
@@ -199,11 +200,7 @@ mod matchups_and_items {
         assert_eq!(against(&world, &in_eras(&[ERA2]), E_ERA).games, 2); // the June ones
 
         world.exec("UPDATE patch_eras SET started_at = '2026-05-01T00:00:00+00:00' WHERE era_id = ?", [ERA2]);
-        world.exec(
-            "UPDATE matches SET era_id = (SELECT e.era_id FROM patch_eras e
-                WHERE e.started_at <= matches.start_time ORDER BY e.started_at DESC LIMIT 1)",
-            [],
-        );
+        rebin_eras(&world.ctx()).unwrap();
         assert_eq!(against(&world, &in_eras(&[ERA2]), E_ERA).games, 4); // and now the May ones
     }
 

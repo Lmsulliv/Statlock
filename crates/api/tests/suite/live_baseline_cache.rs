@@ -12,8 +12,9 @@ use api::cache::{BaselineCache, LIVE_TTL};
 use api::queries::abilities::ability_path_population;
 use api::queries::ingest_version;
 use api::scope::Scope;
+use api::service::improvement::cached_baseline_early_deaths;
 use api::service::item_page::cached_bought_against;
-use api::service::metrics::cached_baseline_performance;
+use api::service::metrics::{cached_baseline_laning, cached_baseline_performance};
 use api::service::skill_order::cached_ability_paths;
 use stats::ability_order::path_summary;
 
@@ -60,15 +61,18 @@ fn a_second_read_hits_and_the_stats_show_it() {
     assert!(stats.maxsize > 0);
 }
 
-/// The same id is an item to one and a hero to the other.
+/// The same id is an item to one and a hero to the others.
 #[test]
 fn different_kinds_never_share_a_key() {
     let world = world_with_a_match();
     for _ in 0..2 {
         read_paths(&world, &account(1), 7);
         cached_bought_against(&world.ctx(), &account(1), 7).unwrap();
+        cached_baseline_performance(&world.ctx(), &account(1), &[7]).unwrap();
+        cached_baseline_laning(&world.ctx(), &account(1), &[7]).unwrap();
+        cached_baseline_early_deaths(&world.ctx(), &account(1), &[7]).unwrap();
     }
-    assert_eq!(hits_and_misses(&world), (2, 2));
+    assert_eq!(hits_and_misses(&world), (5, 5));
 }
 
 /// The population leaves out the scoped account, so two accounts can't share an entry.

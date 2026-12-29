@@ -3,19 +3,27 @@
 
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use api::app::{AppState, router};
+use api::Ctx;
+use api::app::{AppState, ROUTES, router};
 use api::cache::Caches;
+use api::scope::Scope;
+use api::service::{
+    accounts, deaths, heroes, improvement, item_page, items, matches, matchups, metrics, overview, ranks, recurring,
+    scoping, skill_order, tilt, trends,
+};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, Request, StatusCode, header};
 use ingest::accounts::to_steamid64;
+use serde::Serialize;
 use serde_json::Value;
+use stats::trends::TRENDS_WINDOW_DEFAULT;
 use tower::ServiceExt;
 
-use crate::world::World;
+use crate::world::{E_ERA, ENEMY, ERA2, HERO_ME, IT_WEAK, ME, World};
 
 /// http, not https, as in a local test deployment.
 pub const BASE: &str = "http://stats.example.com";
@@ -330,4 +338,171 @@ fn a_database_error_is_a_500_that_says_nothing_about_it() {
     server.world.exec("DROP TABLE era_candidates", []);
     let reply = server.client().get("/api/eras");
     assert_eq!((reply.status, reply.body.as_str()), (500, "Internal Server Error"));
+}
+
+// ── Every read answers with its service function's result ────────────────────
+
+/// The user of a server without login.
+const LOCAL_USER: i64 = 1;
+const A_MATCH: i64 = 1000;
+
+/// Each read's path with its required parameters, and the body its service function gives.
+/// None stands for a 404.
+fn reads(ctx: &Ctx<'_>, scope: &Scope) -> Vec<(&'static str, String, Option<String>)> {
+    fn text(answer: api::Result<impl Serialize>) -> Option<String> {
+        Some(serde_json::to_string(&answer.unwrap()).unwrap())
+    }
+    fn found(answer: api::Result<Option<impl Serialize>>) -> Option<String> {
+        answer.unwrap().map(|value| serde_json::to_string(&value).unwrap())
+    }
+    let on_hero = |path: &str| format!("{path}?hero_id={HERO_ME}");
+    let (week, window) = ("week", TRENDS_WINDOW_DEFAULT);
+    vec![
+        ("/api/matchups", "/api/matchups?".into(), text(matchups::matchups(ctx, scope, None))),
+        (
+            "/api/matchups/{enemy_hero_id}/games",
+            on_hero(&format!("/api/matchups/{E_ERA}/games")),
+            text(matchups::matchup_games(ctx, scope, HERO_ME, E_ERA)),
+        ),
+        ("/api/items", on_hero("/api/items"), text(items::items(ctx, scope, HERO_ME))),
+        ("/api/popular-items", on_hero("/api/popular-items"), text(items::popular_items(ctx, scope, HERO_ME))),
+        ("/api/item-list", "/api/item-list?".into(), text(items::item_list(ctx))),
+        ("/api/items/{item_id}", format!("/api/items/{IT_WEAK}?"), found(item_page::item_page(ctx, scope, IT_WEAK))),
+        (
+            "/api/items/{item_id}/use",
+            format!("/api/items/{IT_WEAK}/use?"),
+            found(item_page::item_use(ctx, scope, IT_WEAK)),
+        ),
+        (
+            "/api/hero-skill-order",
+            on_hero("/api/hero-skill-order"),
+            text(skill_order::hero_skill_order(ctx, scope, HERO_ME)),
+        ),
+        ("/api/heroes", "/api/heroes?".into(), text(heroes::played_heroes(ctx, scope))),
+        ("/api/hero-records", "/api/hero-records?".into(), text(heroes::hero_records(ctx, scope))),
+        ("/api/performance", "/api/performance?".into(), text(metrics::performance(ctx, scope))),
+        ("/api/laning", "/api/laning?".into(), text(metrics::laning(ctx, scope))),
+        ("/api/trends", "/api/trends?".into(), text(trends::trends(ctx, scope, "rolling", week, window, None))),
+        ("/api/death-patterns", "/api/death-patterns?".into(), text(deaths::death_patterns(ctx, scope))),
+        ("/api/improvement", "/api/improvement?".into(), text(improvement::improvement_with_summary(ctx, scope, None))),
+        ("/api/tilt", "/api/tilt?".into(), text(tilt::tilt(ctx, scope))),
+        (
+            "/api/recurring-players",
+            "/api/recurring-players?".into(),
+            text(recurring::recurring_players(ctx, scope, None, Some(LOCAL_USER))),
+        ),
+        ("/api/scope-window", "/api/scope-window?".into(), text(scoping::scope_window(ctx, scope))),
+        ("/api/scope-comparison", "/api/scope-comparison?".into(), text(scoping::scope_comparison(ctx, scope))),
+        ("/api/ranks", "/api/ranks?".into(), text(ranks::ranks(ctx, scope))),
+        // A nudge would write, and so change the next answer.
+        ("/api/overview", "/api/overview?nudge=false".into(), text(overview::overview(ctx, scope, false))),
+        (
+            "/api/matches/{match_id}",
+            format!("/api/matches/{A_MATCH}?"),
+            found(matches::match_detail(ctx, A_MATCH, None, Some(LOCAL_USER))),
+        ),
+        ("/api/sync-status", "/api/sync-status?".into(), text(overview::sync_status(ctx))),
+        ("/api/accounts", "/api/accounts?".into(), text(accounts::accounts(ctx, LOCAL_USER))),
+        (
+            "/api/accounts/{account_id}/progress",
+            format!("/api/accounts/{ME}/progress?"),
+            text(accounts::account_progress(ctx, ME)),
+        ),
+        (
+            "/api/players/{account_id}/profile",
+            format!("/api/players/{ME}/profile?"),
+            text(accounts::player_profile(ctx, ME)),
+        ),
+        (
+            "/api/players/{account_id}/coverage",
+            format!("/api/players/{ME}/coverage?"),
+            text(accounts::account_coverage(ctx, ME)),
+        ),
+        ("/api/eras", "/api/eras?".into(), text(overview::eras(ctx))),
+    ]
+}
+
+/// The body of a read, or None for a 404.
+fn read(server: &Server, path: &str) -> Option<String> {
+    let reply = server.client().get(path);
+    if reply.status == 404 {
+        return None;
+    }
+    assert_eq!(reply.status, 200, "{path}: {}", reply.body);
+    Some(reply.body)
+}
+
+#[test]
+fn every_read_answers_with_its_service_functions_result() {
+    let narrow = Scope {
+        account_id: Some(ME),
+        era_ids: Some(vec![ERA2]),
+        badge_min: 50,
+        badge_max: 59,
+        min_games: 1,
+        ..Scope::default()
+    };
+    let query = format!("&account_id={ME}&era_ids={ERA2}&badge_min=50&badge_max=59&min_games=1");
+    for server in [Server::local(), Server::new(World::empty())] {
+        for (scope, query) in [(&Scope::default(), ""), (&narrow, query.as_str())] {
+            for (_, path, expected) in reads(&server.world.ctx(), scope) {
+                let path = path + query;
+                assert_eq!(read(&server, &path), expected, "{path}");
+            }
+        }
+    }
+    // A new route has to join the table. The login routes have no service function.
+    let world = World::empty();
+    let listed: BTreeSet<&str> = reads(&world.ctx(), &Scope::default()).iter().map(|(route, ..)| *route).collect();
+    let gets = ROUTES.iter().filter(|route| route.method == Method::GET && !route.path.starts_with("/api/auth/"));
+    assert_eq!(listed, gets.map(|route| route.path).collect());
+}
+
+/// Each path differs from the plain one, so a parameter that got lost would show.
+#[test]
+fn a_reads_own_parameters_reach_its_service_function() {
+    fn text(answer: api::Result<impl Serialize>) -> String {
+        serde_json::to_string(&answer.unwrap()).unwrap()
+    }
+    let server = Server::local();
+    server.world.exec("UPDATE match_players SET kills = match_id % 7, deaths = 5, assists = 6", []);
+    let (ctx, scope) = (server.world.ctx(), Scope::default());
+    let window = TRENDS_WINDOW_DEFAULT;
+    // A hero I never played in this mode.
+    let other = E_ERA;
+    let cases = [
+        ("/api/matchups", format!("hero_id={other}"), text(matchups::matchups(&ctx, &scope, Some(other)))),
+        (
+            "/api/improvement",
+            format!("hero_id={other}"),
+            text(improvement::improvement_with_summary(&ctx, &scope, Some(other))),
+        ),
+        (
+            "/api/recurring-players",
+            format!("hero_id={other}"),
+            text(recurring::recurring_players(&ctx, &scope, Some(other), Some(LOCAL_USER))),
+        ),
+        (
+            "/api/trends",
+            format!("hero_id={other}"),
+            text(trends::trends(&ctx, &scope, "rolling", "week", window, Some(other))),
+        ),
+        ("/api/trends", "window_games=5".into(), text(trends::trends(&ctx, &scope, "rolling", "week", 5, None))),
+        ("/api/trends", "mode=calendar".into(), text(trends::trends(&ctx, &scope, "calendar", "week", window, None))),
+        (
+            "/api/trends?mode=calendar",
+            "granularity=month".into(),
+            text(trends::trends(&ctx, &scope, "calendar", "month", window, None)),
+        ),
+        (
+            "/api/matches/1000",
+            format!("account_id={ENEMY}"),
+            text(matches::match_detail(&ctx, A_MATCH, Some(ENEMY), Some(LOCAL_USER))),
+        ),
+    ];
+    for (plain, parameter, expected) in cases {
+        let path = format!("{plain}{}{parameter}", if plain.contains('?') { '&' } else { '?' });
+        assert_eq!(read(&server, &path).as_deref(), Some(expected.as_str()), "{path}");
+        assert_ne!(read(&server, plain).as_deref(), Some(expected.as_str()), "{parameter} changes nothing");
+    }
 }
