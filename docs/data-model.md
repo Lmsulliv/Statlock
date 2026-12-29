@@ -341,6 +341,37 @@ summed over the same (era, bracket) pairs on both sides.
 - **The two sides can differ in age.** A failed call keeps its old rows, so for the open
   era one side may be some days older than the other. The rate is capped at 1.
 
+### Popular items bought less often (slice 3.4)
+
+Which popular items a player buys clearly less often on a hero than the scope's baseline
+population does (`stats/items.py`). It describes a difference. It is not advice to buy
+the item, and gets no verdict, for the reason given under "A player's own buy rate".
+
+- **Popular** (`is_popular`): bought in at least `POPULAR_SHARE` (40%) of the hero's
+  baseline games, using the buy rate above and so its `used` brackets. On the dev DB
+  (2026-12) that is 8 to 19 items for the heroes checked. The hero needs `BASELINE_FLOOR`
+  baseline games.
+- **Clearly less** (`bought_clearly_less`): the player's whole 95% Wilson interval lies
+  below the population rate, **and** their own rate is at most half of it
+  (`CLEARLY_LESS_RATIO`). The interval rules out chance; the ratio rules out a gap that is
+  real but small, which many games would otherwise surface.
+- **Minimum** (`games_to_compare`): `MIN_GAMES_TO_COMPARE` (10) analyzed games on the
+  hero. Below 6 games even a never-bought item at 40% has an interval reaching past 40%,
+  so an empty list would mean nothing.
+- **Left out:** disabled items, and items with only an internal name.
+- **Many comparisons.** There is no correction. For a player who truly buys like the
+  population, the chance of listing one given popular item averages 1.5% at 10 games
+  (4.8% at worst) and 0.5% at 20. Without the ratio it is about 3% at every size.
+
+Its limits:
+
+- **Era and rank mix.** The population rate is the scope's plain one, the same number the
+  item page shows. Over several eras, the player's games may fall in different ones from
+  the population's. On the dev DB (2026-12), at all time and with only badges 110-116
+  fetched, 13 of 40 listed items no longer qualified once the population was weighted by
+  the player's own era mix. The screen says so whenever the baseline covers several eras.
+- **An item missing from the reference data is not listed**, because it has no name or page.
+
 Redrawing era boundaries triggers a re-bin: a single UPDATE recomputing era_id from start_time, no re-ingestion
 
 ## Ingestion state
@@ -750,13 +781,38 @@ Choices mirror `kill_events`:
 - **`hero_id` is the played hero**, stored from the roster row (never inferred from the ability's `heroes` list); `account`/`team`/`won` resolve by joining `match_players` on `(match_id, player_slot)` at read time.
 - **Ability name / slot / icon** come from the `abilities` reference table (loaded from the same `/v1/assets/items` response as `items`), since `items` holds only shop upgrades.
 
-**No baseline, no verdict.** Skill order has no population baseline; both readers present raw sequences and game counts descriptively, gating any wins-vs-losses split behind the usual `VERDICT_FLOOR` — never a Wilson verdict (`stats/ability_order.py` is pure aggregation, no significance math).
+**Descriptive comparison, no verdict.** `stats/ability_order.py` is pure aggregation with no significance math. Match Detail shows one match's order and compares it with nothing. The Heroes section shows the player's own habits beside what other players of the hero do (slice 3.5, below). Neither calls a skill order a strength or a weakness, and the wins-vs-losses split stays behind the usual `VERDICT_FLOOR`.
+
+### Ability paths (slice 3.5)
+
+A whole upgrade order almost never repeats point for point, so two games count as the **same path when the same two abilities are maxed first, in the same order** (`PATH_LENGTH = 2`). Maxed means the ability's 4th point. Measured on the dev DB (2026-12, 5,915 Normal player-games):
+
+| Abilities compared | Games that qualify | Median share of a hero's top path |
+|---|---|---|
+| First two | 90% | 33% |
+| First three | 66% | 26% |
+| All four | 27% | 29%, but 17 of 44 heroes drop under 30 games |
+
+Two keeps nearly every game. Longer paths would describe only the long matches. Each path also carries its most common third max, counted over the path's games that maxed a third.
+
+- **Ties.** `point_number` is arbitrary within a second, so this reads `game_time_s` instead. When a shared second (or a missing time) leaves the first two maxed abilities or their order unclear, the game counts toward no path and is reported as `order_unknown`. Points sharing a second elsewhere change nothing, since the second an ability reached its 4th point is still exact. No game in the dev DB is affected.
+- **Too short.** A game with fewer than two maxed abilities has no path and is reported as `too_short`.
+- **Common.** The top path is called common when at least `COMMON_SHARE = 0.25` of the games with a path share it. Below that the most frequent paths are still listed, under a statement that none is common.
+- **Timing.** For each ability, the median `game_time_s` of its 1st point (unlocked) and 4th (maxed). A maxed time covers only the games that got that far, so it leans toward longer matches. A time needs `VERDICT_FLOOR` games on the player's side and `BASELINE_FLOOR` on the population's.
+
+**The population** is every other player of the hero in the ingested matches, at the scope's mode and `Scope.baseline_era_ids` / `Scope.baseline_badges`, the scoped account excluded: the predicates of the other live baselines. It is whoever shared a match with a tracked player, not a sample of Deadlock, and nearly all of it is unranked (no match after Jul 10 2026 has a team rank).
+
+- **Floor: `BASELINE_FLOOR` different players**, not games. The floor's reasoning assumes independent observations, and one player's games are not: on the dev DB one player has 27 of the 43 games on Deadman Danny's top path. For the same reason each path reports its players beside its games. All-time, 42 of 44 heroes clear it. Inside the 50-59 bracket, one does.
+- **Anonymized players** (`account_id` 0) can't be told apart, so their games count but they add nobody to the player count. It is then a minimum.
+- **Below the floor** no path or time is returned, only how many players there are, and how many of the hero's games the rank range leaves out for having no rank.
 
 ### Caching the live baselines
 
 Because the Performance and Laning baselines `AVG` over *every* `match_players` / `laning_stats` row, they slow down linearly as matches accumulate, so `api/cache.py` memoizes them (`cached_baseline_performance` / `cached_baseline_laning`) in a version-gated LRU separate from the snapshot-baseline cache. Its invalidation token is **`queries.ingest_version` = `MAX(match_id)`** (O(1) on the integer primary key, moves on every ingest), paired with a **5-minute TTL floor** so a burst of ingestion doesn't churn the cache — a population mean over thousands of matches doesn't meaningfully move with one more game. Unlike the snapshot cache, the key includes `account_id` (the live baseline *excludes* the scoped account — "you vs the field"). Both caches key on the eras the baseline actually covers, not the raw era selection, so a date window never reuses another scope's baseline, while two windows over the same eras share one entry. Caveat: a `reprocess-archive` backfill rewrites `kill_events` (the `lane_deaths` metric) without moving `MAX(match_id)`, so a stale `lane_deaths` mean survives until the floor lapses or a real match ingests.
 
 "Bought against" (`cached_bought_against`) shares this cache, one entry per item. Its key has no `account_id`, because it excludes nobody.
+
+Ability paths (`cached_ability_paths`) share it too, one entry per hero, with `account_id` in the key. Like "Bought against", the entry holds the aggregated result, not the population's rows.
 
 ## What's deliberately not here yet
 

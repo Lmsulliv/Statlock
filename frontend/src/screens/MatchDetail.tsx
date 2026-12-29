@@ -170,7 +170,7 @@ function Purchases({ purchases }: { purchases: MatchPurchase[] }) {
 
 // The perspective player's ability level-up order, one row per point spent, in
 // game order. Descriptive only — a factual record of what you leveled and when,
-// with no verdict (there is no baseline for skill order). Renders nothing broken
+// with no verdict and no comparison (the hero page has one). Renders nothing broken
 // for matches with no ability data (old/summary-only matches, or another account).
 function AbilityOrder({ abilities }: { abilities: AbilityLevelUp[] }) {
   if (abilities.length === 0) {

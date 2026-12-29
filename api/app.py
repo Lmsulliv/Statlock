@@ -178,10 +178,24 @@ def get_matchups(hero_id: int | None = None, scope: Scope = Depends(get_scope),
     return service.matchups(conn, scope, hero_id=hero_id)
 
 
+@app.get("/api/matchups/{enemy_hero_id}/games")
+def get_matchup_games(enemy_hero_id: int, hero_id: int, scope: Scope = Depends(get_scope),
+                      conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
+    """The scoped account's games on one hero against one enemy hero, newest first."""
+    return service.matchup_games(conn, scope, hero_id, enemy_hero_id)
+
+
 @app.get("/api/items")
 def get_items(hero_id: int, scope: Scope = Depends(get_scope),
               conn: sqlite3.Connection = Depends(get_conn)) -> list[dict]:
     return service.items(conn, scope, hero_id)
+
+
+@app.get("/api/popular-items")
+def get_popular_items(hero_id: int, scope: Scope = Depends(get_scope),
+                      conn: sqlite3.Connection = Depends(get_conn)) -> dict:
+    """Items popular on a hero that the scoped account buys clearly less often."""
+    return service.popular_items(conn, scope, hero_id)
 
 
 @app.get("/api/item-list")
@@ -216,7 +230,8 @@ def get_hero_skill_order(hero_id: int, scope: Scope = Depends(get_scope),
                          conn: sqlite3.Connection = Depends(get_conn)) -> dict:
     """The scoped account's own skill order on one hero: most common opening
     sequence + first-maxed ability, with a wins/losses split when each side clears
-    the sample-size floor. Descriptive (what you did), never a verdict."""
+    the sample-size floor, and its ability paths beside other players'. A descriptive
+    comparison (what you did, what they did), never a verdict."""
     return service.hero_skill_order(conn, scope, hero_id)
 
 

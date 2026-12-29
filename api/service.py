@@ -45,7 +45,17 @@ from stats.sessions import (
     group_sessions,
 )
 from stats.deaths import build_timeline
-from stats.items import RANK_RANKED, buy_rate, coverage_share, rank_status
+from stats.items import (
+    MIN_GAMES_TO_COMPARE,
+    POPULAR_SHARE,
+    RANK_RANKED,
+    bought_clearly_less,
+    buy_rate,
+    coverage_share,
+    games_to_compare,
+    is_popular,
+    rank_status,
+)
 from stats import ability_order
 from stats.recurring import MIN_CO_OCCURRENCE, split_recurring
 from stats.trends import (
@@ -374,6 +384,16 @@ def matchups(conn: sqlite3.Connection, scope: Scope,
     # Default order is alphabetical by enemy hero; the UI re-sorts on click.
     rows.sort(key=lambda r: r["enemy_hero_name"].lower())
     return rows
+
+
+def matchup_games(conn: sqlite3.Connection, scope: Scope, hero_id: int,
+                  enemy_hero_id: int) -> list[dict]:
+    """The games behind one hero-page matchup row: as many as the row counts."""
+    scope = _resolved(conn, scope)
+    if scope is None:
+        return []
+    return [{**game, "won": _bool(game["won"])}
+            for game in queries.personal_matchup_games(conn, scope, hero_id, enemy_hero_id)]
 
 
 # ── Death patterns (kill_events aggregated for coaching) ─────────────────────
@@ -808,55 +828,197 @@ def _buy_rate_fields(buyers: int, games: int) -> dict:
             "ci_low": _round(low), "ci_high": _round(high)}
 
 
+# ── Popular items bought less often (presentation-spec, "Heroes") ─────────────
+
+def popular_items(conn: sqlite3.Connection, scope: Scope, hero_id: int) -> dict:
+    """Items popular on a hero in the baseline population that the scoped account buys
+    clearly less often, or the reason there are none. Describes a difference, no verdict."""
+    out = {"reason": None, "comparison_reason": None, "games": 0,
+           "games_minimum": MIN_GAMES_TO_COMPARE, "games_needed": None,
+           "popular_share": POPULAR_SHARE, "popular_count": None,
+           "population_games": None, "coverage": None, "items": []}
+    scope = _resolved(conn, scope)
+    if scope is None:
+        return {**out, "reason": "too_few_games", "games_needed": games_to_compare(0)}
+    games = out["games"] = queries.personal_hero_games(conn, scope, hero_id)
+    out["reason"] = _no_population_reason(scope)
+    if out["reason"] == "no_comparison":
+        out["comparison_reason"] = scope.resolved_comparison.reason
+    if out["reason"]:
+        return out
+
+    snapshot = queries.latest_snapshot_id(conn) or 0      # ids start at 1, so 0 has no rows
+    population = cache.cached_baseline_hero_buy_counts(conn, scope, snapshot, hero_id)
+    out["population_games"] = population["games"]
+    out["coverage"] = _item_coverage(conn, scope, snapshot, population)
+    # A baseline problem is named first: more games would not fix it.
+    if population["games"] == 0:
+        return {**out, "reason": "no_baseline"}
+    if baseline_is_thin(population["games"]):
+        return {**out, "reason": "thin_baseline"}
+    out["games_needed"] = games_to_compare(games)
+    if out["games_needed"] > 0:
+        return {**out, "reason": "too_few_games"}
+
+    popular = _popular_on_hero(conn, population)
+    bought = {row["item_id"]: row["games"]
+              for row in queries.personal_item_stats(conn, scope, hero_id)}
+    items = [{"item_id": item["item_id"], "name": item["name"], "image_url": item["image_url"],
+              "games": games, **_buy_rate_fields(bought.get(item["item_id"], 0), games),
+              "population_buy_rate": _round(rate), "population_games": population["games"]}
+             for item, rate in popular
+             if bought_clearly_less(bought.get(item["item_id"], 0), games, rate)]
+    reason = None if items else "none_below" if popular else "nothing_popular"
+    return {**out, "reason": reason, "popular_count": len(popular), "items": items}
+
+
+def _popular_on_hero(conn: sqlite3.Connection, population: dict) -> list[tuple[dict, float]]:
+    """(item, population buy rate) of every popular item still in the shop, most popular
+    first. item_list leaves out the items with only an internal name."""
+    rated = [(item, buy_rate(population["buyers"].get(item["item_id"]), population["games"]))
+             for item in queries.item_list(conn) if not item["is_disabled"]]
+    return sorted(((item, rate) for item, rate in rated if is_popular(rate)),
+                  key=lambda pair: (-pair[1], pair[0]["name"].lower()))
+
+
 def hero_skill_order(conn: sqlite3.Connection, scope: Scope, hero_id: int) -> dict:
     """The scoped account's skill order on one hero: its most common opening
     sequence and first-maxed ability, plus a wins/losses split when each side
-    clears the sample-size floor. Descriptive only -- raw sequences and game
-    counts, no verdict (there is no baseline for skill order). Empty games=0 state
-    when the account/hero has no ability data."""
+    clears the sample-size floor. Then its ability paths and their timing beside the
+    live population's (docs/data-model.md, "Ability paths"). A descriptive comparison:
+    raw sequences, times and game counts, never a verdict. Empty games=0 state when the
+    account/hero has no ability data; population is None only with no account at all."""
     scope = _resolved(conn, scope)
-    empty = {"hero_id": hero_id, "games": 0, "opening": None,
-             "first_maxed": None, "split": None}
     if scope is None:
-        return empty
+        return {"hero_id": hero_id, "games": 0, "opening": None, "first_maxed": None,
+                "split": None, "path": _own_paths([], {}), "population": None, "timing": []}
 
-    rows = queries.personal_ability_points(conn, scope, hero_id)
     # Group the flat point rows into one ordered sequence per match. The query
     # already orders by (match_id, point_number), so points append in skill order.
     games_by_match: dict[int, dict] = {}
-    for r in rows:
+    for r in queries.personal_ability_points(conn, scope, hero_id):
         g = games_by_match.setdefault(r["match_id"], {"won": bool(r["won"]), "points": []})
-        g["points"].append(r["ability_id"])
-    games = [ability_order.Game(won=g["won"], points=tuple(g["points"]))
+        g["points"].append((r["ability_id"], r["game_time_s"]))
+    games = [ability_order.Game(won=g["won"], points=tuple(a for a, _ in g["points"]))
+             for g in games_by_match.values()]
+    timed = [ability_order.PathGame(scope.account_id, tuple(g["points"]))
              for g in games_by_match.values()]
 
     summary = ability_order.summarize(games)
     lookup = queries.ability_assets(conn)
-
-    def _ability(ability_id: int) -> dict:
-        asset = lookup.get(ability_id, {})
-        return {"ability_id": ability_id,
-                "ability_name": asset.get("name") or str(ability_id),
-                "ability_type": asset.get("ability_type"),
-                "image_url": asset.get("image_url")}
 
     def _decorate(facts: dict) -> dict:
         opening, first_maxed = facts["opening"], facts["first_maxed"]
         return {
             "games": facts["games"],
             "opening": None if opening is None else {
-                "sequence": [_ability(a) for a in opening["sequence"]],
+                "sequence": [_ability(lookup, a) for a in opening["sequence"]],
                 "games": opening["games"], "considered": opening["considered"]},
             "first_maxed": None if first_maxed is None else {
-                "ability": _ability(first_maxed["ability_id"]),
+                "ability": _ability(lookup, first_maxed["ability_id"]),
                 "games": first_maxed["games"], "considered": first_maxed["considered"]},
         }
 
-    out = {"hero_id": hero_id, **_decorate(summary), "split": None}
+    population, their_times = _population_paths(conn, scope, hero_id, lookup)
+    out = {"hero_id": hero_id, **_decorate(summary), "split": None,
+           "path": _own_paths(timed, lookup), "population": population,
+           "timing": _timing_rows(ability_order.ability_timings(timed, floor=VERDICT_FLOOR),
+                                  their_times, lookup)}
     if summary["split"] is not None:
         out["split"] = {"wins": _decorate(summary["split"]["wins"]),
                         "losses": _decorate(summary["split"]["losses"])}
     return out
+
+
+def _ability(lookup: dict[int, dict], ability_id: int) -> dict:
+    asset = lookup.get(ability_id, {})
+    return {"ability_id": ability_id,
+            "ability_name": asset.get("name") or str(ability_id),
+            "ability_type": asset.get("ability_type"),
+            "image_url": asset.get("image_url")}
+
+
+def _decorated_paths(paths: list[dict], lookup: dict[int, dict]) -> list[dict]:
+    return [{"abilities": [_ability(lookup, a) for a in path["abilities"]],
+             "games": path["games"], "players": path["players"], "share": _round(path["share"]),
+             "third": path["third"] and {
+                 "ability": _ability(lookup, path["third"]["ability_id"]),
+                 "games": path["third"]["games"],
+                 "considered": path["third"]["considered"]}}
+            for path in paths]
+
+
+def _own_paths(games: list[ability_order.PathGame], lookup: dict[int, dict]) -> dict:
+    """The player's own most common paths, or how many more games they need."""
+    found = ability_order.path_summary(games)
+    needed = games_to_floor(found["qualifying"])
+    return {"games": found["games"], "qualifying": found["qualifying"],
+            "too_short": found["too_short"], "order_unknown": found["order_unknown"],
+            "floor": VERDICT_FLOOR, "games_needed": needed,
+            "paths": [] if needed else _decorated_paths(found["paths"], lookup)}
+
+
+def _population_paths(conn: sqlite3.Connection, scope: Scope, hero_id: int,
+                      lookup: dict[int, dict]) -> tuple[dict, dict[int, dict]]:
+    """The other players' paths on a hero, or the reason they are hidden, and their
+    ability timings (empty when hidden). The scope is already resolved."""
+    out = {"reason": None, "comparison_reason": None, "floor": BASELINE_FLOOR,
+           "common_share": ability_order.COMMON_SHARE,
+           "games": None, "qualifying": None, "too_short": None, "order_unknown": None,
+           "players": None, "unidentified_games": None, "ranked_games": None,
+           "unranked_games_left_out": None, "brackets": [],
+           "all_time": scope.baseline_era_ids is None,
+           "eras": _eras_with_ends(conn, scope.baseline_era_ids or ()),
+           "has_common": None, "paths": []}
+    # Not _no_population_reason: these matches are ingested here, Street Brawl included.
+    if scope.baseline_badges is None:
+        return {**out, "reason": "no_comparison",
+                "comparison_reason": scope.resolved_comparison.reason}, {}
+    if scope.baseline_era_ids == ():
+        return {**out, "reason": "no_eras"}, {}
+
+    found = cache.cached_ability_paths(conn, scope, hero_id)
+    out.update({key: found[key] for key in (
+        "games", "qualifying", "too_short", "order_unknown", "players", "unidentified_games",
+        "ranked_games", "unranked_games_left_out")})
+    if not ability_order.enough_players(found["players"]):
+        return {**out, "reason": "too_few_players"}, {}
+    return {**out, "brackets": _brackets_seen(conn, found), "has_common": found["has_common"],
+            "paths": _decorated_paths(found["paths"], lookup)}, found["timings"]
+
+
+def _brackets_seen(conn: sqlite3.Connection, found: dict) -> list[dict]:
+    """The decade brackets the ranked games fall in, named for the dates they were played."""
+    if not found["badges"]:
+        return []
+    names = _tier_names(conn, _seasons_between(
+        queries.list_ranked_seasons(conn), found["ranked_from"], found["ranked_to"]))
+    return [_bracket(names, *decade)
+            for decade in sorted({snap_badge_range(b, b) for b in found["badges"]})]
+
+
+def _timing_rows(mine: dict[int, dict], theirs: dict[int, dict],
+                 lookup: dict[int, dict]) -> list[dict]:
+    """One row per ability with either side's typical times, in the order the player maxes
+    them (the population's order for a player with too few games). An ability with no
+    time on either side is left out: a stray one from a transformed hero, say."""
+    def times(side: dict[int, dict], ability_id: int) -> dict:
+        return side.get(ability_id, {"unlocked": {"median_s": None, "games": 0},
+                                     "maxed": {"median_s": None, "games": 0}})
+
+    def known(side: dict[int, dict], ability_id: int) -> bool:
+        return any(t["median_s"] is not None for t in times(side, ability_id).values())
+
+    order_by = mine if any(known(mine, a) for a in mine) else theirs
+
+    def when_maxed(ability_id: int) -> tuple:
+        median_s = times(order_by, ability_id)["maxed"]["median_s"]
+        return (median_s is None, median_s or 0, ability_id)
+
+    return [{"ability": _ability(lookup, a), "you": times(mine, a),
+             "population": times(theirs, a) if theirs else None}
+            for a in sorted(mine.keys() | theirs.keys(), key=when_maxed)
+            if known(mine, a) or known(theirs, a)]
 
 
 # ── Performance (continuous metrics per hero and overall) ────────────────────
@@ -2407,7 +2569,7 @@ def match_detail(conn: sqlite3.Connection, match_id: int,
 
     # The perspective player's ability level-up order (skill order), decorated with
     # names/icons from the abilities reference table. Descriptive only: raw sequence
-    # in game order, no verdict (there is no baseline for skill order).
+    # in game order, compared with nothing here (the Heroes tab has the comparison).
     ability_lookup = queries.ability_assets(conn)
     abilities = []
     if perspective_slot is not None:

@@ -2221,6 +2221,39 @@ a.btn {
   margin: 0;
 }
 
+/* Ability paths: yours beside other players', stacked on a narrow screen. */
+.ability-paths {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.ability-paths-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 16px 32px;
+}
+
+.ability-paths-sides h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.ability-path-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 12px 0;
+  padding-left: 20px;
+}
+
+.ability-path-list .skill-count,
+.ability-path-third {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.8rem;
+}
+
 /* ── Five-tab restructure: header tools, composites, split layouts ────────── */
 
 /* Right cluster of the header: sync pill, management gear, auth controls.
@@ -2923,6 +2956,96 @@ a.focus-card:hover {
   .anchor-section {
     scroll-margin-top: 60px;
   }
+}
+
+/* ── Hero page: pinned header ─────────────────────────────────────────────── */
+
+/* The heights are fixed so the header, the section bar and the jump offsets can be
+   stacked by adding them up. --section-bar-h is the bar's natural height below 1100px. */
+.hero-detail {
+  --hero-pinned-h: 50px;
+  --section-bar-h: 49px;
+}
+
+/* Under the section bar's z-index (15), over the tables' sticky first column (1). Opaque,
+   so the cards pass behind it. */
+.hero-pinned {
+  position: sticky;
+  top: 0;
+  z-index: 14;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: var(--hero-pinned-h);
+  padding: 0 18px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.hero-pinned-name {
+  margin: 0;
+  font-size: 16px;
+}
+
+.hero-detail .anchor-section {
+  scroll-margin-top: calc(var(--hero-pinned-h) + 12px);
+}
+
+@media (max-width: 1100px) {
+  .hero-pinned {
+    top: var(--section-bar-h);
+  }
+  .hero-detail .anchor-section {
+    scroll-margin-top: calc(var(--section-bar-h) + var(--hero-pinned-h) + 12px);
+  }
+}
+
+/* ── Hero page: the games behind a matchup ────────────────────────────────── */
+
+.matchup-toggle {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.matchup-toggle:hover {
+  text-decoration: underline;
+}
+
+.matchup-caret {
+  color: var(--text-muted);
+}
+
+.matchup-games-note {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+}
+
+.matchup-games ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.matchup-game {
+  display: grid;
+  grid-template-columns: 44px 80px 60px auto;
+  gap: 12px;
+  width: fit-content;
+  padding: 4px 0;
+  color: inherit;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.matchup-game:hover,
+.matchup-game:focus-visible {
+  text-decoration: underline;
 }
 
 /* ── Item page ─────────────────────────────────────────────────────────────── */

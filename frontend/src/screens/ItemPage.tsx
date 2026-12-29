@@ -23,14 +23,8 @@ import { fmtClock, fmtDay, fmtTiming } from '../format'
 import { useHref } from '../player/PlayerContext'
 import { NO_GROUP } from '../scope/comparison'
 import { GAME_MODE_NORMAL, useScope } from '../scope/useScope'
-import {
-  coverageHeadline,
-  coveredRanks,
-  eraName,
-  hasGap,
-  missingPhrases,
-  rankSpans,
-} from './itemCoverage'
+import { CoverageBlock } from './CoverageBlock'
+import { eraName, rankSpans } from './itemCoverage'
 
 // One item: what it does, who buys it and when, who it is bought against, the author's
 // notes, and your own use of it. All but the last are not about any account, so they come
@@ -176,46 +170,11 @@ function WhoBuysIt({ item, population }: { item: ItemReference; population: Item
           {NOT_APPLIED[setting]}
         </p>
       ))}
-      <Coverage population={population} />
+      {population.coverage && <CoverageBlock coverage={population.coverage} />}
       {message && <p className="muted">{message}</p>}
       {ranked.length > 0 && <BuyersTable rows={ranked} />}
       <Unranked population={population} />
     </section>
-  )
-}
-
-// Amber when a gap may still fill in, like the scope bar's coverage line: it marks
-// missing data, never a verdict. A long era list starts folded; the headline doesn't.
-function Coverage({ population }: { population: ItemPopulation }) {
-  const { coverage } = population
-  if (!coverage) return null
-  const missing = coverage.eras.filter((e) => e.missing.length > 0).length
-  return (
-    <div className={hasGap(coverage) ? 'item-coverage coverage-warn' : 'item-coverage'}>
-      <p className="item-coverage-headline">
-        {hasGap(coverage) && <span className="coverage-dot" aria-hidden="true" />}
-        {coverageHeadline(coverage)}
-      </p>
-      {coverage.eras.length > 0 && (
-        <details open={coverage.eras.length <= 3}>
-          <summary>
-            Eras and ranks covered
-            {missing > 0 && coverage.eras.length > 1 &&
-              ` (${missing} of ${coverage.eras.length} eras have missing ranks)`}
-          </summary>
-          <ul>
-            {coverage.eras.map((era) => (
-              <li key={era.era_id ?? 'all'}>
-                {eraName(era)}: {coveredRanks(era)}.
-                {era.missing.length > 0 && (
-                  <span className="muted"> Missing: {missingPhrases(era).join('; ')}.</span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </div>
   )
 }
 

@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from api import app as app_module
 from api import auth, meta, privacy
 from api.app import app
-from tests.conftest import HERO_ME, IT_WEAK, ME
+from tests.conftest import E_TWO, HERO_ME, IT_WEAK, ME
 from tests.test_spa_meta import SHELL, _og_title, _seed_rank
 
 BASE = "http://stats.example.com"      # http:// so login cookies aren't Secure-only
@@ -30,7 +30,9 @@ NOT_AVAILABLE = {"detail": "This profile isn't available."}
 # Every read that takes the scope params. account_id is appended per test.
 SCOPED = [
     "/api/matchups",
+    f"/api/matchups/{E_TWO}/games?hero_id={HERO_ME}",
     f"/api/items?hero_id={HERO_ME}",
+    f"/api/popular-items?hero_id={HERO_ME}",
     f"/api/items/{IT_WEAK}/use",
     f"/api/hero-skill-order?hero_id={HERO_ME}",
     "/api/heroes",

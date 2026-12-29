@@ -50,6 +50,17 @@ export interface MatchupRow extends StatFields {
   kills_by_you_on_them: number
 }
 
+// One game behind a matchup row (api/service.matchup_games).
+export interface MatchupGame {
+  match_id: number
+  start_time: string
+  won: boolean | null
+  kills: number | null
+  deaths: number | null
+  assists: number | null
+  duration_s: number | null
+}
+
 // ── Performance (api/service.performance) ────────────────────────────────────
 
 // One continuous metric (net worth/min, kills, deaths, ...) for one scope row.
@@ -432,6 +443,43 @@ export interface ItemPopulation {
   heroes: ItemBuyer[]
 }
 
+// Popular items on one hero that the player buys clearly less often
+// (api/service.popular_items).
+export interface PopularItem {
+  item_id: number
+  name: string
+  image_url: string | null
+  games: number
+  buyers: number
+  buy_rate: number
+  ci_low: number
+  ci_high: number
+  population_buy_rate: number
+  population_games: number
+}
+
+export interface PopularItems {
+  reason:
+    | 'street_brawl'
+    | 'no_comparison'
+    | 'no_eras'
+    | 'no_baseline'
+    | 'thin_baseline'
+    | 'too_few_games'
+    | 'nothing_popular'
+    | 'none_below'
+    | null
+  comparison_reason: ComparisonReason | null
+  games: number
+  games_minimum: number
+  games_needed: number | null // null -> the baseline is the problem, not the player's games
+  popular_share: number
+  popular_count: number | null
+  population_games: number | null
+  coverage: PopulationCoverage | null
+  items: PopularItem[]
+}
+
 export interface HeroRef {
   hero_id: number
   hero_name: string
@@ -512,8 +560,8 @@ export interface ItemUse extends BuyRateFields {
 }
 
 // Skill order for one hero (api/service.hero_skill_order). Descriptive only:
-// modal sequences with raw game counts, NO StatFields / verdict — there is no
-// baseline for skill order. `considered` is how many games qualified for the fact
+// modal sequences with raw game counts, NO StatFields / verdict. The ability paths
+// add what other players do, as a comparison and never a judgement. `considered` is how many games qualified for the fact
 // (a game needs 4 points for an opening, a maxed ability for first-maxed).
 export interface SkillAbility {
   ability_id: number
@@ -544,6 +592,59 @@ export interface HeroSkillOrder extends SkillFacts {
   hero_id: number
   // Present only when each side clears the sample-size floor.
   split: { wins: SkillFacts; losses: SkillFacts } | null
+  path: OwnAbilityPaths
+  population: PopulationAbilityPaths | null // null only with no account at all
+  timing: AbilityTiming[]
+}
+
+// A path is the first two abilities maxed, in order (stats/ability_order.py).
+export interface AbilityPath {
+  abilities: SkillAbility[]
+  games: number
+  players: number
+  share: number // of the games with a path
+  third: SkillFirstMaxed | null // the most common next max, over the games that got there
+}
+
+interface AbilityPathCounts {
+  games: number
+  qualifying: number // games with a path; the next two say why the others have none
+  too_short: number
+  order_unknown: number
+}
+
+export interface OwnAbilityPaths extends AbilityPathCounts {
+  floor: number
+  games_needed: number // above 0, paths is empty
+  paths: AbilityPath[]
+}
+
+export interface PopulationAbilityPaths extends Record<keyof AbilityPathCounts, number | null> {
+  reason: 'no_comparison' | 'no_eras' | 'too_few_players' | null // set -> paths is empty
+  comparison_reason: ComparisonReason | null
+  floor: number // different players
+  common_share: number
+  players: number | null // different players behind the qualifying games
+  unidentified_games: number | null // by anonymized players, so `players` is a minimum
+  ranked_games: number | null // of the qualifying ones
+  unranked_games_left_out: number | null
+  brackets: CoverageBracket[] // the ranks seen among the ranked games
+  all_time: boolean
+  eras: Omit<CoverageEra, 'used' | 'missing'>[]
+  has_common: boolean | null
+  paths: AbilityPath[]
+}
+
+// median_s is null below the side's floor; games is how many reached that point.
+export interface TypicalTime {
+  median_s: number | null
+  games: number
+}
+
+export interface AbilityTiming {
+  ability: SkillAbility
+  you: { unlocked: TypicalTime; maxed: TypicalTime }
+  population: { unlocked: TypicalTime; maxed: TypicalTime } | null
 }
 
 // The improvement digest (api/service.improvement). The server flattens matchup
@@ -906,7 +1007,7 @@ export interface MatchPurchase {
 
 // One ability point in the perspective player's skill-up order for a match.
 // point_number is the 1-based ordinal by game time (server-derived); game_time_s
-// may be null. Descriptive only — no verdict; there is no baseline for skill order.
+// may be null. Descriptive only — no verdict, and compared with nothing here.
 export interface AbilityLevelUp {
   ability_id: number
   ability_name: string

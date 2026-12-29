@@ -17,12 +17,14 @@ import type {
   ItemUse,
   LaningRow,
   MatchDetail,
+  MatchupGame,
   MatchupRow,
   Me,
   Overview,
   PerformanceResponse,
   PlayedHero,
   PlayerProfile,
+  PopularItems,
   ProfilePrivacy,
   Rank,
   RecurringPlayersResponse,
@@ -47,6 +49,16 @@ export function useMatchups(scope: Scope) {
   })
 }
 
+// The games behind one matchup row. Same scope params as the row, so the same games.
+export function useMatchupGames(scope: Scope, enemyHeroId: number) {
+  const params = scopeParams(scope)
+  return useQuery({
+    queryKey: ['matchup-games', enemyHeroId, params],
+    queryFn: () => fetchJson<MatchupGame[]>(`/api/matchups/${enemyHeroId}/games`, params),
+    enabled: scope.heroId !== null,
+  })
+}
+
 // Items for one chosen hero. hero_id is required by the endpoint, so the query
 // is gated with `enabled`: TanStack Query won't run the fetch until a hero is
 // picked, which keeps us from sending an invalid request (and lets the screen
@@ -56,6 +68,16 @@ export function useItems(scope: Scope) {
   return useQuery({
     queryKey: ['items', params],
     queryFn: () => fetchJson<ItemRow[]>('/api/items', params),
+    enabled: scope.heroId !== null,
+  })
+}
+
+// Popular items on one hero that the player buys clearly less often.
+export function usePopularItems(scope: Scope) {
+  const params = scopeParams(scope)
+  return useQuery({
+    queryKey: ['popular-items', params],
+    queryFn: () => fetchJson<PopularItems>('/api/popular-items', params),
     enabled: scope.heroId !== null,
   })
 }

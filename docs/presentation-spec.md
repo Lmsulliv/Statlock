@@ -146,7 +146,9 @@ Merges the old Matchups and Items tabs into one hero-centric screen: a played-he
 
 **Selection.** The selected hero is the scope's `hero_id` — the same parameter the scope bar's "My hero" control writes, so the list and the control can never disagree. With no hero selected the detail opens on the **most-played hero** (resolved in memory from the hero-records rows; the URL only changes when the user picks), so a user with data never sees an empty picker. An **"All heroes"** entry (`/heroes/all`) renders the aggregate matchup grid instead of a detail; there the path is authoritative — changing "My hero" filters the grid exactly as the old Matchups screen did, without leaving the aggregate view.
 
-The detail view has four sections, each reusing the endpoint its old standalone screen used, narrowed to the hero — matchups and items via `hero_id`, laning and performance by keeping only that hero's row of the account-wide response:
+The detail view has seven sections: Record, Matchups, Items, Popular items, Skill order, Laning and Performance. Those that had a standalone screen reuse its endpoint, narrowed to the hero: matchups and items via `hero_id`, laning and performance by keeping only that hero's row of the account-wide response.
+
+**Pinned hero header** (slice 3.4). The hero's icon, name and wins/games stay at the top of the screen while the detail scrolls, so it is always clear whose data is on it. At 1100px and below it sits directly under the pinned section bar, and jump links clear both. It shows raw counts, not a win rate, because a rate would need its interval. The counts are the hero list's, so they include provisional games that the sections below may not cover.
 
 **Thin samples say what is missing.** On the hero's record, and in its Laning and Performance sections, a row below `VERDICT_FLOOR` reads "Not enough games yet: 2 of 5". Its explanation names the hero and says a verdict becomes possible at that point, not certain. The number still missing is the server's `games_needed`. When it is `null` (the baseline is missing or thin, so more games can't help) the badge names no number and reads **No comparison** or **Too few baseline games**. Matchup and item rows read the same way, and their explanation says the games must be against that enemy or with that item. The API sends no `games_needed` for them, so theirs names only the floor.
 
@@ -189,11 +191,26 @@ Same table pattern, one row per item for the selected hero:
 
 Verdict labels and the direction marker work exactly as in the matchup table.
 
+**Games behind a matchup** (slice 3.4). On the hero page, an enemy hero's name opens the list of the player's games against that enemy on this hero, newest first, each linking to Match detail. It uses the row's own scope, In-lane included, so its length is the row's game count. The all-heroes grid has no such list, since one of its rows covers several of the player's heroes.
+
+#### Popular items you buy less often (per hero, slice 3.4)
+
+Items that are popular on the hero in the scope's baseline population and that the player buys clearly less often, by the rules of data-model.md, "Popular items bought less often". Most popular first, each with the player's buy rate and interval, the population rate, and the games behind both, linking to its item page. The text describes a difference: it never says to buy the item, and the bar never takes a verdict color. The section prints the eras and ranks its numbers cover, like the item page. When they span several eras it adds that part of a gap can come from playing in different eras from the population.
+
+An empty list says why. A missing or thin baseline is named before a thin personal sample, which more games would not fix.
+
 Items are inherently per-hero (`hero_id` is required by the endpoint); the most-played default means the section always has a concrete hero, so the old "pick a hero" prompt no longer exists.
 
 #### Skill order (per hero)
 
-Your own skill-up habits on the selected hero, from `/api/hero-skill-order?hero_id=`: the most common **opening sequence** (first four points) and the ability you **max first**, each with the game count it rests on, then the same two facts split by **wins vs losses**. **Descriptive, not a verdict** — there is no population baseline for skill order, so this is a record of *what you did*, presented as raw sequences and counts with no Wilson interval or verdict color (an InfoTip says so). The wins/losses split appears only once **each** side clears the sample-size floor (`VERDICT_FLOOR`); below it, a note explains why. Empty state when the hero has no ability data (old or summary-only matches). Underlying rows come from `ability_events` (see data-model.md); the aggregation is pure `stats.ability_order`.
+Your own skill-up habits on the selected hero, from `/api/hero-skill-order?hero_id=`: the most common **opening sequence** (first four points) and the ability you **max first**, each with the game count it rests on, then the same two facts split by **wins vs losses**. The split appears only once **each** side clears the sample-size floor (`VERDICT_FLOOR`); below it, a note explains why. Underlying rows come from `ability_events` (see data-model.md); the aggregation is pure `stats.ability_order`.
+
+**Ability paths** (slice 3.5) follow, by the rules of data-model.md, "Ability paths": the order you max abilities in, beside the most common orders of the hero's other players. Each path shows its games, the population's also their players, and the third ability that usually comes next. A table then gives the typical time each ability is unlocked and maxed, yours beside theirs, each with its games.
+
+- **A descriptive comparison, never a verdict.** It says what you did and what others did. No strength or weakness, no verdict color, no win rate by path, no advice (an InfoTip says so).
+- **The population is stated in words**: how many games, from how many players, over which eras and at which ranks, with the number of games that have no known rank. The text says these are matches analyzed on this site, not all of Deadlock, and never calls the players high-rank.
+- **A hidden comparison says why.** Below the floor it names the players it has and needs. When the rank range dropped games because they have no rank, it says how many, and that recent matches carry none.
+- With no ability data of your own (old or summary-only matches), the section says so and still shows the population.
 
 #### Laning and Performance sections
 
@@ -367,11 +384,13 @@ All endpoints are GET, all take the scope params (`account_id`, `era_ids`, `date
 ```
 GET /api/overview               (optional nudge=false skips the discovery-request write; last_matches[].analysis_state)
 GET /api/matchups?hero_id=optional
+GET /api/matchups/{enemy_hero_id}/games?hero_id=required   (the games behind one matchup row, newest first)
 GET /api/items?hero_id=required
+GET /api/popular-items?hero_id=required   (popular items on a hero that the account buys clearly less often)
 GET /api/item-list             (public, takes no scope params: every named shop item, for the Items tab)
 GET /api/items/{item_id}       (public: what an item does, who buys it and when; never 404s for a private account)
 GET /api/items/{item_id}/use   (the scoped account's own use of the item, per hero)
-GET /api/hero-skill-order?hero_id=required   (your opening sequence + first-maxed ability on a hero, wins/losses split; descriptive, no verdict)
+GET /api/hero-skill-order?hero_id=required   (your opening sequence + first-maxed ability on a hero, wins/losses split; `path` = your ability paths, `population` = the live population's, `timing` = both sides' unlock and max times; a descriptive comparison, no verdict)
 GET /api/performance            (continuous metrics per hero + overall, population-baselined)
 GET /api/laning                 (net worth / last hits / denies at the lane-end mark, population-baselined)
 GET /api/death-patterns         (deaths by enemy hero [raw], + death timing per game-minute vs live population)
@@ -462,6 +481,16 @@ With `compare_to=bracket-above`, a population-baselined row with **zero** baseli
 - `notes` (slice 3.3): `[{text, written_on, enemy_hero, era, is_stale}]`, general notes first. `enemy_hero` is `{hero_id, hero_name, hero_image_url}` or `null`. `era` is `{label, started_at}`, with a `null` label when no confirmed era starts then.
 
 `/api/items/{item_id}/use` returns `{reason, games, buyers, buy_rate, ci_low, ci_high, heroes}`. `reason` is `"street_brawl"` or `null`. Each hero is `{hero_id, hero_name, hero_image_url, hero_games, buyers, buy_rate, ci_low, ci_high, population_buy_rate, population_games, item}`, most games first, where `item` is that hero's `/api/items` row for this item, or `null` when it was never bought.
+
+`/api/matchups/{enemy_hero_id}/games` (slice 3.4) returns `[{match_id, start_time, won, kills, deaths, assists, duration_s}]`, newest first, for the scoped account's games on `hero_id` against that enemy hero. It has one entry for every game the `/api/matchups?hero_id=` row counts at the same scope, `in_lane` included, and is empty when there are none.
+
+`/api/popular-items` (slice 3.4) returns `{reason, comparison_reason, games, games_minimum, games_needed, popular_share, popular_count, population_games, coverage, items}`.
+
+- `reason` is `null` when items are listed. Otherwise it is the first that applies of `"street_brawl"`, `"no_comparison"`, `"no_eras"` (these three as for the item page's `population`), `"no_baseline"` (no usable bracket has games on this hero), `"thin_baseline"` (fewer than `BASELINE_FLOOR`), `"too_few_games"` (the player's own), `"nothing_popular"` or `"none_below"` (popular items exist, and none is bought clearly less often).
+- `games` counts the player's analyzed games on the hero. `games_needed` is how many more are needed to reach `games_minimum`, and `null` when a baseline reason applies.
+- `popular_share` is the threshold for popular. `popular_count` is how many popular items were compared, and `null` when none were.
+- `population_games` is the hero's baseline games. It and `coverage` (as for `/api/items/{item_id}`) are `null` for the first three reasons.
+- `items` is `[{item_id, name, image_url, games, buyers, buy_rate, ci_low, ci_high, population_buy_rate, population_games}]`, most popular first.
 
 Note the response carries everything the UI needs pre-computed, including the verdict. The frontend never recomputes statistics, which keeps the math in exactly one tested place.
 
@@ -685,3 +714,20 @@ Carried over from earlier discussion, the things the first hour of implementatio
 92. At eras that ended before Jul 30 2026, badges 50-59 read "Ritualist" in the rank selector, the printed scope and the item page. At eras that started after it, they read "Mystic".
 93. When the eras fall on both sides of the change, the names read "Mystic (Ritualist before Jul 30, 2026)". A rank whose name didn't change prints once.
 94. "Bought more often against" names ranks from its own matches: when every ranked match it counts predates the change, badges 50-59 read "Ritualist" alone, even in an era that runs past it.
+95. On the hero page, the hero's name, icon and wins/games stay visible while scrolling, on wide and narrow screens. On narrow screens the section bar stays visible too, and a jump link lands its heading below both.
+96. With fewer than 10 analyzed games on the hero, the popular-items block says how many there are and how many are needed, and lists nothing.
+97. An item bought in at least 40% of the hero's baseline games, where the player's 95% interval is wholly below that rate and their own rate is at most half of it, is listed with both rates, the interval and both game counts, and links to its item page. Disabled items are never listed.
+98. For a player who buys every popular item, the block says none is bought clearly less often, and how many popular items it compared.
+99. With no usable buy-rate baseline for the hero at the scope, the block says so, even when the player is also below the minimum. It never shows 0%.
+100. The block names the eras and rank brackets its numbers cover, and any that are missing. Over several eras it adds that part of a gap can come from the era mix. Its text describes a difference and never advises buying.
+101. Opening a matchup row on the hero page lists the games against that enemy on that hero, newest first, each linking to Match detail with the scope and the `/player` base kept. The list is as long as the row's game count, including for a matchup with one or two games.
+102. With In-lane on, the list holds only games in the same lane pair, and is still as long as the row's count.
+103. The all-heroes grid has no expandable rows and requests no game lists.
+104. On a hero where at least 25% of the population's games with a path share one, the Skill order section shows that path beside the player's own, each with its game count, and the population's with its player count.
+105. On a hero where no path reaches 25%, the section says there is no common path and still lists the most frequent ones with their counts.
+106. Points taken in the same second have no known order. A game where that leaves the first two maxed abilities unclear counts toward no path, and the section says how many were left out.
+107. With fewer than 30 different players in the population, no population path or time is shown, and the section says how many there are and how many are needed.
+108. When a rank range or comparison bracket removes every ranked match, the comparison is hidden. The reason says how many of the hero's games were left out for having no rank, and that recent matches carry none.
+109. With fewer than 5 games with a path, the player's own path reads "2 of 5 games", and the population's paths still show.
+110. The section states the population's games, players, eras and ranks, and says how many games have no known rank. It never calls the population high-rank or typical of all Deadlock, and shows no verdict, verdict color or win rate by path.
+111. The scoped player's games are never in the population, and the wins and losses split is unchanged.

@@ -3,13 +3,13 @@
 Two families of baseline read repeat identical work under concurrent load:
 
 - The SNAPSHOT baselines (`baseline_matchups`, `baseline_item_stats`,
-  `baseline_item_population`) re-`SUM`
+  `baseline_item_population`, `baseline_hero_buy_counts`) re-`SUM`
   the decade-bracket baseline rows on every request. That work is identical for
   every user sharing a scope and the data only changes when the nightly refresh
   runs.
 
-- The LIVE baselines (`baseline_performance`, `baseline_laning`, and the item page's
-  `bought_against_population`) AVG over every
+- The LIVE baselines (`baseline_performance`, `baseline_laning`, the item page's
+  `bought_against_population` and the hero page's `ability_path_population`) read every
   match_players / laning_stats row -- there is no stored continuous baseline --
   so they slow down linearly as matches accumulate, and the laning `lane_deaths`
   metric adds a correlated kill_events subquery per row. They change only when a
@@ -49,6 +49,8 @@ import sqlite3
 
 from api import queries
 from api.scope import Scope
+from stats import BASELINE_FLOOR
+from stats.ability_order import ability_timings, has_path, path_summary
 from stats.bought_against import bought_more_against
 
 # How many distinct (lookup, snapshot, scope) results to retain. Scopes cluster
@@ -187,6 +189,16 @@ def cached_baseline_item_population(conn: sqlite3.Connection, scope: Scope,
         lambda: queries.baseline_item_population(conn, scope, snapshot_id, item_id))
 
 
+def cached_baseline_hero_buy_counts(conn: sqlite3.Connection, scope: Scope,
+                                    snapshot_id: int, hero_id: int) -> dict:
+    """Cached `queries.baseline_hero_buy_counts`. Same signature and return shape."""
+    key = ("hero_buy_counts", snapshot_id, hero_id, scope.baseline_era_ids,
+           scope.baseline_badges)
+    return BASELINE_CACHE.get_or_load(
+        conn, key,
+        lambda: queries.baseline_hero_buy_counts(conn, scope, snapshot_id, hero_id))
+
+
 # ── Live (continuous) baseline cache ─────────────────────────────────────────
 # A SEPARATE instance from BASELINE_CACHE: it invalidates on ingestion
 # (queries.ingest_version) rather than on the nightly refresh, and it carries a
@@ -247,5 +259,32 @@ def cached_bought_against(conn: sqlite3.Connection, scope: Scope, item_id: int) 
         return {**bought_more_against(population["games"], population["purchases_by_item"],
                                       item_id),
                 **{key: population[key] for key in described}}
+
+    return LIVE_BASELINE_CACHE.get_or_load(conn, key, load)
+
+
+def cached_ability_paths(conn: sqlite3.Connection, scope: Scope, hero_id: int) -> dict:
+    """`stats.ability_order`'s path summary and `timings` for everyone else on one hero,
+    plus what is known of their ranks: `ranked_games` (of the qualifying ones), the
+    `badges` seen, and the dates of the ranked games (`ranked_from`, `ranked_to`).
+
+    The result is cached instead of the population, like cached_bought_against. The
+    population excludes the scoped account, so account_id is in the key."""
+    key = ("ability_paths", scope.account_id, hero_id, scope.game_mode,
+           scope.baseline_era_ids, scope.baseline_badges)
+
+    def load() -> dict:
+        population = queries.ability_path_population(conn, scope, hero_id)
+        games = population["games"]
+        ranked = [(badge, start) for game, (badge, start) in zip(games, population["ranks"])
+                  if badge is not None and has_path(game)]
+        starts = [start for _, start in ranked]
+        return {**path_summary(games),
+                "timings": ability_timings(games, floor=BASELINE_FLOOR),
+                "ranked_games": len(ranked),
+                "badges": sorted({badge for badge, _ in ranked}),
+                "ranked_from": min(starts, default=None),
+                "ranked_to": max(starts, default=None),
+                "unranked_games_left_out": population["unranked_games_left_out"]}
 
     return LIVE_BASELINE_CACHE.get_or_load(conn, key, load)

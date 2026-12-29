@@ -65,6 +65,38 @@ export const emptySkillOrder = {
   opening: null,
   first_maxed: null,
   split: null,
+  path: { games: 0, qualifying: 0, too_short: 0, order_unknown: 0, floor: 5, games_needed: 5, paths: [] },
+  population: null,
+  timing: [],
+}
+
+// A hero whose popular items the player buys about as often as everyone else.
+export const noPopularItems = {
+  reason: 'none_below',
+  comparison_reason: null,
+  games: 30,
+  games_minimum: 10,
+  games_needed: 0,
+  popular_share: 0.4,
+  popular_count: 12,
+  population_games: 1000,
+  coverage: {
+    all_time: false,
+    games_used: 9000,
+    games_in_scope: 9000,
+    share: 1,
+    eras: [
+      {
+        era_id: 2,
+        label: 'E2',
+        started_at: '2026-06-01T00:00:00Z',
+        ended_at: null,
+        used: [{ badge_min: 50, badge_max: 59, name: 'Mystic', earlier_name: null, renamed_at: null }],
+        missing: [],
+      },
+    ],
+  },
+  items: [],
 }
 
 // Everything App + ScopeBar + header touch on any route; individual tests
@@ -78,6 +110,7 @@ export const baseRoutes = {
   '/api/sync-status': sync,
   '/api/hero-records': heroRecords,
   '/api/hero-skill-order': emptySkillOrder,
+  '/api/popular-items': noPopularItems,
 }
 
 export const emptyTilt = {

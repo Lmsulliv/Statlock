@@ -264,3 +264,30 @@ def test_ttl_zero_checks_version_every_call():
     version["v"] = (2,)                      # bump; clock unchanged
     c.get_or_load(None, ("k",), load)       # no floor -> re-read -> MISS
     assert c.stats()["misses"] == 2
+
+
+# ── Ability paths (slice 3.5) ────────────────────────────────────────────────
+
+def test_ability_paths_cache_one_entry_per_account_hero_and_baseline(db, monkeypatch):
+    _insert_match(db, 1)
+    calls = {"n": 0}
+
+    def stub(conn, scope, hero_id):
+        calls["n"] += 1
+        return {"games": [], "ranks": [], "unranked_games_left_out": 0}
+
+    monkeypatch.setattr(queries, "ability_path_population", stub)
+    scope = Scope(account_id=1)
+    first = cache.cached_ability_paths(db, scope, 7)
+    assert cache.cached_ability_paths(db, scope, 7) == first
+    assert calls["n"] == 1
+
+    for other in (Scope(account_id=2), Scope(account_id=1, game_mode="4"),
+                  Scope(account_id=1, era_ids=(3,)), Scope(account_id=1, badge_min=50)):
+        cache.cached_ability_paths(db, other, 7)
+    cache.cached_ability_paths(db, scope, 8)
+    assert calls["n"] == 6
+
+    _insert_match(db, 2)                         # a new match ingests
+    cache.cached_ability_paths(db, scope, 7)
+    assert calls["n"] == 7

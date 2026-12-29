@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import type { MatchupRow } from '../../api/types'
 import { BaselineCell, DeltaCell, KillCountCell } from '../../components/cells'
 import { DirectionMarker } from '../../components/DirectionMarker'
@@ -110,10 +110,15 @@ function sortValue(r: MatchupRow, key: SortKey): number | string | null {
 export function MatchupTable({
   rows,
   baselineName = 'Global',
+  renderGames,
 }: {
   rows: MatchupRow[]
   baselineName?: string // the comparison group, when it isn't the default
+  // Opt-in: makes each enemy's name open whatever this returns under its row. The hero
+  // page passes it; the all-heroes grid doesn't, and its rows stay plain.
+  renderGames?: (row: MatchupRow) => ReactNode
 }) {
+  const [openEnemy, setOpenEnemy] = useState<number | null>(null)
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({
     key: 'name',
     dir: 'asc',
@@ -200,13 +205,32 @@ export function MatchupTable({
         </tr>
       </thead>
       <tbody>
-        {sorted.map((r) => (
-          <tr key={r.enemy_hero_id}>
+        {sorted.map((r) => {
+          const open = renderGames !== undefined && openEnemy === r.enemy_hero_id
+          const enemy = (
+            <>
+              <HeroIcon name={r.enemy_hero_name} url={r.enemy_hero_image_url} />
+              {r.enemy_hero_name}
+            </>
+          )
+          return (
+          <Fragment key={r.enemy_hero_id}>
+          <tr>
             <td className="col-hero">
-              <span className="enemy-cell">
-                <HeroIcon name={r.enemy_hero_name} url={r.enemy_hero_image_url} />
-                {r.enemy_hero_name}
-              </span>
+              {renderGames ? (
+                <button
+                  type="button"
+                  className="enemy-cell matchup-toggle"
+                  aria-expanded={open}
+                  title={`Your games against ${r.enemy_hero_name}`}
+                  onClick={() => setOpenEnemy(open ? null : r.enemy_hero_id)}
+                >
+                  {enemy}
+                  <span className="matchup-caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
+                </button>
+              ) : (
+                <span className="enemy-cell">{enemy}</span>
+              )}
             </td>
             <td>
               <SampleSize games={r.games} wins={r.wins} />
@@ -248,7 +272,14 @@ export function MatchupTable({
               />
             </td>
           </tr>
-        ))}
+          {open && (
+            <tr>
+              <td colSpan={COLUMNS.length}>{renderGames(r)}</td>
+            </tr>
+          )}
+          </Fragment>
+          )
+        })}
       </tbody>
     </table>
     </div>

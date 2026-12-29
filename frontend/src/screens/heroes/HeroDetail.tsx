@@ -6,7 +6,7 @@ import {
   useMatchups,
   usePerformance,
 } from '../../api/queries'
-import type { HeroRecord, PerformanceRow, SkillFacts } from '../../api/types'
+import type { HeroRecord, HeroSkillOrder, PerformanceRow, SkillFacts } from '../../api/types'
 import { HeroIcon } from '../../components/HeroIcon'
 import { InfoTip } from '../../components/InfoTip'
 import { IntervalBar } from '../../components/IntervalBar'
@@ -17,11 +17,14 @@ import { SectionNav, type SectionNavItem } from '../../components/SectionNav'
 import { VERDICT_TONE, verdictLabel, verdictTip } from '../../components/verdict'
 import { useBaselineGroup } from '../../scope/comparison'
 import type { Scope } from '../../scope/useScope'
+import { AbilityPaths } from './AbilityPaths'
 import { ItemTable } from './ItemTable'
+import { MatchupGames } from './MatchupGames'
 import { MatchupTable } from './MatchupTable'
+import { PopularItems } from './PopularItems'
 
-// One hero's full report: header record card, then matchups on that hero, item
-// verdicts, skill order, laning numbers, and per-hero performance. Every section
+// One hero's full report: a pinned header, the record card, then matchups on that
+// hero, item verdicts, popular items bought less often, skill order, laning numbers, and per-hero performance. Every section
 // reuses the endpoint the old standalone screen used, narrowed to this hero —
 // matchups and items via the hero_id scope param, laning and performance by
 // keeping only this hero's row from the account-wide response (the same client
@@ -57,12 +60,6 @@ const HERO_SECTIONS: HeroSection[] = [
   {
     id: 'hero-record',
     title: 'Record',
-    heading: (c) => (
-      <span className="enemy-cell">
-        <HeroIcon name={c.heroName} url={c.record?.hero_image_url ?? null} />
-        {c.heroName}
-      </span>
-    ),
     body: (c) => <RecordBody {...c} />,
   },
   {
@@ -72,7 +69,8 @@ const HERO_SECTIONS: HeroSection[] = [
     hint: (c) => (
       <>
         Your win rate against each enemy hero while playing {c.heroName}, vs the
-        baseline. Color marks a confirmed verdict only.
+        baseline. Color marks a confirmed verdict only. Select an enemy to see the
+        games.
       </>
     ),
     body: (c) => <MatchupsBody {...c} />,
@@ -89,12 +87,24 @@ const HERO_SECTIONS: HeroSection[] = [
     body: (c) => <ItemsBody {...c} />,
   },
   {
+    id: 'hero-popular',
+    title: 'Popular items',
+    heading: () => 'Popular items you buy less often',
+    hint: (c) => (
+      <>
+        Items many players buy on {c.heroName} and you buy clearly less often. It
+        shows a difference in habits, not whether either choice is better.
+      </>
+    ),
+    body: (c) => <PopularItems scope={{ ...c.scope, heroId: c.heroId }} heroName={c.heroName} />,
+  },
+  {
     id: 'hero-skills',
     title: 'Skill order',
     heading: () => (
       <>
         Skill order{' '}
-        <InfoTip tip="Descriptive — what you leveled and when, across your own games on this hero. There's no baseline for skill order, so this is a record of what you did, not a verdict.">
+        <InfoTip tip="Descriptive: what you leveled and when on this hero, beside what other players of it did. It shows a difference in habits, not which one is better, so there is no verdict.">
           <span className="skill-info">What's this?</span>
         </InfoTip>
       </>
@@ -103,7 +113,7 @@ const HERO_SECTIONS: HeroSection[] = [
       <>
         Your most common opening (first four points) and the ability you max
         first on {c.heroName}, split by wins and losses once each side has enough
-        games.
+        games. Then the order you max abilities in, beside other players of the hero.
       </>
     ),
     body: (c) => <SkillsBody {...c} />,
@@ -155,8 +165,9 @@ export function HeroDetail({
   }
 
   return (
-    <div className="sectionnav-layout">
+    <div className="sectionnav-layout hero-detail">
       <div className="sectionnav-content">
+        <PinnedHeader {...ctx} />
         {HERO_SECTIONS.map((s) => (
           <section key={s.id} id={s.id} className="card anchor-section">
             <h2 className="card-title">{s.heading ? s.heading(ctx) : s.title}</h2>
@@ -166,6 +177,24 @@ export function HeroDetail({
         ))}
       </div>
       <SectionNav sections={HERO_NAV} />
+    </div>
+  )
+}
+
+// Whose data this is, kept on screen while the sections scroll under it. Raw counts, not
+// a win rate: a rate would need its interval beside it (presentation rule 1).
+function PinnedHeader({ heroName, record }: HeroCtx) {
+  return (
+    <div className="hero-pinned">
+      <h2 className="enemy-cell hero-pinned-name">
+        <HeroIcon name={heroName} url={record?.hero_image_url ?? null} />
+        {heroName}
+      </h2>
+      {record ? (
+        <SampleSize games={record.games} wins={record.wins} />
+      ) : (
+        <span className="muted">No games at this scope</span>
+      )}
     </div>
   )
 }
@@ -229,7 +258,11 @@ function MatchupsBody({ scope, heroId }: HeroCtx) {
         rows.length === 0 ? (
           <p className="muted">No matchups on this hero in the current scope.</p>
         ) : (
-          <MatchupTable rows={rows} baselineName={name} />
+          <MatchupTable
+            rows={rows}
+            baselineName={name}
+            renderGames={(row) => <MatchupGames scope={{ ...scope, heroId }} row={row} />}
+          />
         )
       }
     </QueryBoundary>
@@ -252,49 +285,56 @@ function ItemsBody({ scope, heroId }: HeroCtx) {
   )
 }
 
-function SkillsBody({ scope, heroId }: HeroCtx) {
+function SkillsBody({ scope, heroId, heroName }: HeroCtx) {
   const skillOrder = useHeroSkillOrder({ ...scope, heroId })
   return (
     <QueryBoundary query={skillOrder}>
-      {(data) =>
-        data.games === 0 ? (
-          <p className="muted">No ability data for this hero in the current scope.</p>
-        ) : (
-          <div className="skill-order">
-            <div className="skill-block">
-              <div className="skill-block-head">
-                <span className="skill-scope-label">All games</span>
-                <SampleSize games={data.games} />
-              </div>
-              <SkillFactsView facts={data} />
-            </div>
-            {data.split ? (
-              <>
-                <div className="skill-block">
-                  <div className="skill-block-head">
-                    <span className="skill-scope-label">In wins</span>
-                    <SampleSize games={data.split.wins.games} />
-                  </div>
-                  <SkillFactsView facts={data.split.wins} />
-                </div>
-                <div className="skill-block">
-                  <div className="skill-block-head">
-                    <span className="skill-scope-label">In losses</span>
-                    <SampleSize games={data.split.losses.games} />
-                  </div>
-                  <SkillFactsView facts={data.split.losses} />
-                </div>
-              </>
-            ) : (
-              <p className="muted skill-split-note">
-                Wins-vs-losses split appears once you have enough games on each
-                side.
-              </p>
-            )}
-          </div>
-        )
-      }
+      {(data) => (
+        <>
+          <OwnSkillOrder data={data} />
+          <AbilityPaths data={data} heroName={heroName} />
+        </>
+      )}
     </QueryBoundary>
+  )
+}
+
+function OwnSkillOrder({ data }: { data: HeroSkillOrder }) {
+  if (data.games === 0)
+    return <p className="muted">No ability data for this hero in the current scope.</p>
+  return (
+    <div className="skill-order">
+      <div className="skill-block">
+        <div className="skill-block-head">
+          <span className="skill-scope-label">All games</span>
+          <SampleSize games={data.games} />
+        </div>
+        <SkillFactsView facts={data} />
+      </div>
+      {data.split ? (
+        <>
+          <div className="skill-block">
+            <div className="skill-block-head">
+              <span className="skill-scope-label">In wins</span>
+              <SampleSize games={data.split.wins.games} />
+            </div>
+            <SkillFactsView facts={data.split.wins} />
+          </div>
+          <div className="skill-block">
+            <div className="skill-block-head">
+              <span className="skill-scope-label">In losses</span>
+              <SampleSize games={data.split.losses.games} />
+            </div>
+            <SkillFactsView facts={data.split.losses} />
+          </div>
+        </>
+      ) : (
+        <p className="muted skill-split-note">
+          Wins-vs-losses split appears once you have enough games on each
+          side.
+        </p>
+      )}
+    </div>
   )
 }
 

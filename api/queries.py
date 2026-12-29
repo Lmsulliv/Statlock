@@ -15,6 +15,7 @@ import sqlite3
 
 from api.scope import Scope, is_full_range
 from ingest.util import DEFAULT_USER_ID
+from stats.ability_order import PathGame
 from stats.bought_against import PlayerGame
 from stats.laning import LANE_END_S
 
@@ -174,14 +175,19 @@ def _badge_between(badge_min: int, badge_max: int, team_column: str,
 
 # ── Personal aggregates ──────────────────────────────────────────────────────
 
-def personal_matchups(conn: sqlite3.Connection, scope: Scope,
-                      my_hero_id: int | None = None) -> list[dict]:
-    """Personal record per (my hero, enemy hero) for the scoped account."""
+def _matchup_games(scope: Scope, my_hero_id: int | None,
+                   enemy_hero_id: int | None = None) -> tuple[str, list]:
+    """FROM and WHERE for the account's games against enemy heroes: one row per (my
+    player, enemy player) pair. Shared, so the games listed for a matchup are exactly
+    the ones its row counts."""
     era_sql, era_params = _time_clause(scope, "m")
     badge_sql, badge_params = _badge_clause(scope, "me.team")
     hero_sql, hero_params = ("", [])
     if my_hero_id is not None:
         hero_sql, hero_params = " AND me.hero_id = ?", [my_hero_id]
+    enemy_sql, enemy_params = ("", [])
+    if enemy_hero_id is not None:
+        enemy_sql, enemy_params = " AND opp.hero_id = ?", [enemy_hero_id]
     # In-lane: keep only enemies in the SAME lane pair as me. Lane slots pair as
     # {1,2}/{3,4}/{5,6}; (lane+1)/2 is the integer group id (1,1,2,2,3,3), so this
     # captures both laners I faced, not a single 1v1. Personal side only -- the
@@ -189,17 +195,41 @@ def personal_matchups(conn: sqlite3.Connection, scope: Scope,
     lane_sql = (" AND (me.lane + 1) / 2 = (opp.lane + 1) / 2") if scope.in_lane else ""
 
     sql = (
-        "SELECT me.hero_id AS my_hero, opp.hero_id AS enemy_hero,"
-        " COUNT(*) AS games, SUM(me.won) AS wins"
         " FROM match_players me"
         " JOIN match_players opp"
         "   ON opp.match_id = me.match_id AND opp.team != me.team"
         " JOIN matches m ON m.match_id = me.match_id"
         " WHERE me.account_id = ? AND m.game_mode = ?"
-        + era_sql + badge_sql + hero_sql + lane_sql +
+        + era_sql + badge_sql + hero_sql + enemy_sql + lane_sql
+    )
+    params = ([scope.account_id, scope.game_mode] + era_params + badge_params
+              + hero_params + enemy_params)
+    return sql, params
+
+
+def personal_matchups(conn: sqlite3.Connection, scope: Scope,
+                      my_hero_id: int | None = None) -> list[dict]:
+    """Personal record per (my hero, enemy hero) for the scoped account."""
+    games_sql, params = _matchup_games(scope, my_hero_id)
+    sql = (
+        "SELECT me.hero_id AS my_hero, opp.hero_id AS enemy_hero,"
+        " COUNT(*) AS games, SUM(me.won) AS wins"
+        + games_sql +
         " GROUP BY me.hero_id, opp.hero_id"
     )
-    params = [scope.account_id, scope.game_mode] + era_params + badge_params + hero_params
+    return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def personal_matchup_games(conn: sqlite3.Connection, scope: Scope, my_hero_id: int,
+                           enemy_hero_id: int) -> list[dict]:
+    """The games behind one personal_matchups row, newest first."""
+    games_sql, params = _matchup_games(scope, my_hero_id, enemy_hero_id)
+    sql = (
+        "SELECT m.match_id, m.start_time, me.won, me.kills, me.deaths, me.assists,"
+        " m.duration_s"
+        + games_sql +
+        " ORDER BY m.start_time DESC, m.match_id DESC"
+    )
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
@@ -547,10 +577,25 @@ def personal_item_use(conn: sqlite3.Connection, scope: Scope, item_id: int) -> l
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
+def personal_hero_games(conn: sqlite3.Connection, scope: Scope, hero_id: int) -> int:
+    """The account's analyzed games on one hero: personal_item_use's hero_games, for when
+    no item is involved."""
+    era_sql, era_params = _time_clause(scope, "m")
+    badge_sql, badge_params = _badge_clause(scope, "mp.team")
+    sql = (
+        "SELECT COUNT(*) AS games FROM match_players mp"
+        " JOIN matches m ON m.match_id = mp.match_id"
+        " WHERE mp.account_id = ? AND mp.hero_id = ? AND m.game_mode = ?"
+        + era_sql + badge_sql
+    )
+    params = [scope.account_id, hero_id, scope.game_mode] + era_params + badge_params
+    return conn.execute(sql, params).fetchone()["games"]
+
+
 def personal_ability_points(conn: sqlite3.Connection, scope: Scope,
                             hero_id: int) -> list[dict]:
     """Every ability point the scoped account spent on one hero, as {match_id, won,
-    ability_id, point_number}, ordered by match then skill-up order. The won flag
+    ability_id, point_number, game_time_s}, ordered by match then skill-up order. The won flag
     comes from joining match_players (the played hero's win/loss), so the stats
     layer can split the skill order by result. Same era/badge/game_mode predicates
     as personal_item_stats keep it consistent with the rest of the app."""
@@ -558,7 +603,7 @@ def personal_ability_points(conn: sqlite3.Connection, scope: Scope,
     badge_sql, badge_params = _badge_clause(scope, "mp.team")
     sql = (
         "SELECT ae.match_id AS match_id, mp.won AS won, ae.ability_id AS ability_id,"
-        " ae.point_number AS point_number"
+        " ae.point_number AS point_number, ae.game_time_s AS game_time_s"
         " FROM match_players mp"
         " JOIN ability_events ae"
         "   ON ae.match_id = mp.match_id AND ae.player_slot = mp.player_slot"
@@ -569,6 +614,60 @@ def personal_ability_points(conn: sqlite3.Connection, scope: Scope,
     )
     params = [scope.account_id, hero_id, scope.game_mode] + era_params + badge_params
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+# The average badge of a player's own team; badges 0-9 and NULL mean no recorded rank.
+_TEAM_BADGE = ("(CASE WHEN mp.team = 0 THEN m.average_badge_team0"
+               " ELSE m.average_badge_team1 END)")
+
+
+def ability_path_population(conn: sqlite3.Connection, scope: Scope, hero_id: int) -> dict:
+    """The input of stats.ability_order's paths for everyone else on one hero, live from
+    the ingested matches at the baseline eras and ranks, the scoped account excluded:
+
+    - games: one PathGame per player-game with ability data.
+    - ranks: per game, in the same order, (badge or None, start_time).
+    - unranked_games_left_out: see _unranked_hero_games_left_out."""
+    era_sql, era_params = _baseline_time_clause(scope, "m")
+    badge_sql, badge_params = _baseline_badge_clause(scope, "mp.team")
+    rows = conn.execute(
+        "SELECT mp.match_id, mp.player_slot, mp.account_id, m.start_time,"
+        f" {_TEAM_BADGE} AS badge, ae.ability_id, ae.game_time_s"
+        " FROM match_players mp"
+        " JOIN matches m ON m.match_id = mp.match_id"
+        " JOIN ability_events ae"
+        "   ON ae.match_id = mp.match_id AND ae.player_slot = mp.player_slot"
+        " WHERE mp.hero_id = ? AND mp.account_id != ? AND m.game_mode = ?"
+        "   AND m.duration_s > 0" + era_sql + badge_sql,
+        [hero_id, scope.account_id, scope.game_mode] + era_params + badge_params).fetchall()
+    played: dict[tuple[int, int], dict] = {}
+    for r in rows:
+        game = played.setdefault((r["match_id"], r["player_slot"]), {"row": r, "points": []})
+        game["points"].append((r["ability_id"], r["game_time_s"]))
+    return {
+        "games": [PathGame(g["row"]["account_id"], tuple(g["points"]))
+                  for g in played.values()],
+        "ranks": [(badge if (badge := g["row"]["badge"]) and badge >= 10 else None,
+                   g["row"]["start_time"]) for g in played.values()],
+        "unranked_games_left_out": _unranked_hero_games_left_out(conn, scope, hero_id),
+    }
+
+
+def _unranked_hero_games_left_out(conn: sqlite3.Connection, scope: Scope,
+                                  hero_id: int) -> int:
+    """Other players' games on the hero that the rank range drops only because they carry
+    no rank. The per-hero twin of _unranked_matches_left_out, with its rules."""
+    if scope.baseline_badges is None or is_full_range(*scope.baseline_badges):
+        return 0
+    era_sql, era_params = _baseline_time_clause(scope, "m")
+    return conn.execute(
+        "SELECT COUNT(*) FROM match_players mp JOIN matches m ON m.match_id = mp.match_id"
+        " WHERE mp.hero_id = ? AND mp.account_id != ? AND m.game_mode = ? AND m.duration_s > 0"
+        f" AND COALESCE({_TEAM_BADGE}, 0) < 10 AND COALESCE({_TEAM_BADGE}, -1) < ?"
+        " AND EXISTS (SELECT 1 FROM ability_events ae"
+        "   WHERE ae.match_id = mp.match_id AND ae.player_slot = mp.player_slot)" + era_sql,
+        [hero_id, scope.account_id, scope.game_mode, scope.baseline_badges[0]]
+        + era_params).fetchone()[0]
 
 
 def account_match_times(conn: sqlite3.Connection, account_id: int) -> list[dict]:
@@ -830,6 +929,27 @@ def baseline_item_population(conn: sqlite3.Connection, scope: Scope, snapshot_id
         f" WHERE snapshot_id = ? AND item_id = ? AND {in_used} GROUP BY hero_id",
         (snapshot_id, item_id, *used_params))}
     return {**counts, "purchase_times": times}
+
+
+def baseline_hero_buy_counts(conn: sqlite3.Connection, scope: Scope, snapshot_id: int,
+                             hero_id: int) -> dict:
+    """baseline_buy_counts turned around: one hero's baseline games, and how many of them
+    included each item. An item the API reported no row for is absent, not 0."""
+    if scope.baseline_badges is None:   # no bracket to compare with
+        return {"games": 0, "buyers": {}, "used": [], "skipped": []}
+    used, skipped = _buy_rate_brackets(conn, scope, snapshot_id)
+    if not used:
+        return {"games": 0, "buyers": {}, "used": [], "skipped": skipped}
+
+    in_used, used_params = _in_brackets(used)
+    params = (snapshot_id, hero_id, *used_params)
+    games = conn.execute(
+        "SELECT COALESCE(SUM(matches), 0) AS games FROM baseline_hero_totals"
+        f" WHERE snapshot_id = ? AND hero_id = ? AND {in_used}", params).fetchone()["games"]
+    buyers = {r["item_id"]: r["buyers"] for r in conn.execute(
+        "SELECT item_id, SUM(matches) AS buyers FROM baseline_hero_item_stats"
+        f" WHERE snapshot_id = ? AND hero_id = ? AND {in_used} GROUP BY item_id", params)}
+    return {"games": games, "buyers": buyers, "used": used, "skipped": skipped}
 
 
 def baseline_bracket_games(conn: sqlite3.Connection, scope: Scope,

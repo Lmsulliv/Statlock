@@ -388,8 +388,13 @@ def test_eras_and_dates_that_do_not_overlap_give_the_empty_state(world, path):
     extra, _ = ENDPOINTS[path]
     world.match("2026-02-01T12:00:00+00:00")           # a real match in OLD
     body = get(path, **extra, date_window="last-30-days", era_ids=str(OLD))
+    nobody = get(path, **extra, account_id=424242)
+    if path == "/api/hero-skill-order":
+        # Describes other players at the scope, and these two requests differ in scope.
+        assert body.pop("population")["reason"] == "no_eras"
+        nobody.pop("population")
     # Exactly the answer an account with no matches at all gets.
-    assert body == get(path, **extra, account_id=424242)
+    assert body == nobody
 
 
 def test_no_overlap_is_visible_in_the_resolved_window(world):
