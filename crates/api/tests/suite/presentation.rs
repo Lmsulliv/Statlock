@@ -134,5 +134,228 @@ mod improvement_digest {
 
         add_second_hero(&world);
         assert_eq!(heroes(&Scope::default()), j!([abrams, wraith]));
+}
+}
+
+mod matchups_and_items {
+    use std::collections::BTreeSet;
+
+    use rusqlite::params;
+    use serde_json::json;
+
+    use crate::world::{
+        E_BRACKET, E_BRAWL, E_ERA, E_TWO, E_WATCH, E_WEAK, ERA2, HERO_ME, IT_WATCH, IT_WEAK, JUNE, SNAPSHOT, World,
+        json as to_json,
+    };
+    use api::queries::items::baseline_item_stats;
+    use api::queries::matchups::{WinCount, baseline_matchups};
+    use api::scope::Scope;
+    use api::service::items::items;
+    use api::service::matchups::{MatchupRow, matchups};
+    use api::service::ranks::ranks;
+    use stats::Verdict;
+
+    fn matchup_rows(world: &World, scope: &Scope) -> Vec<MatchupRow> {
+        matchups(&world.ctx(), scope, None).unwrap()
+    }
+
+    fn against(world: &World, scope: &Scope, enemy: i64) -> MatchupRow {
+        matchup_rows(world, scope).into_iter().find(|row| row.enemy_hero_id == enemy).expect("a row for the enemy")
+    }
+
+    fn at_badges(badge_min: i64, badge_max: i64) -> Scope {
+        Scope { badge_min, badge_max, ..Default::default() }
+    }
+
+    fn in_eras(era_ids: &[i64]) -> Scope {
+        Scope { era_ids: Some(era_ids.to_vec()), ..Default::default() }
+    }
+
+    /// Scenario 1. Two wins out of two, and the row still shows: `min_games` hides nothing.
+    #[test]
+    fn a_two_game_matchup_shows_without_a_verdict() {
+        let world = World::seeded();
+        for min_games in [1, 5] {
+            let haze = against(&world, &Scope { min_games, ..Default::default() }, E_TWO);
+            assert_eq!((haze.games, haze.wins), (2, 2));
+            assert_eq!(haze.stats.verdict, Verdict::NotEnoughData);
+        }
+    }
+
+    /// Scenario 2: the rank slider moves the personal and the baseline side together.
+    #[test]
+    fn a_rank_range_changes_personal_games_and_sums_the_baseline_again() {
+        let world = World::seeded();
+        let full = against(&world, &Scope::default(), E_BRACKET);
+        let narrow = against(&world, &at_badges(31, 60), E_BRACKET);
+        assert_eq!((full.games, full.stats.global_matches), (8, 300)); // all three brackets
+        assert_eq!((narrow.games, narrow.stats.global_matches), (4, 100)); // only 31-60
+    }
+
+    /// Scenario 3: moving an era boundary needs one UPDATE and no new ingestion.
+    #[test]
+    fn redrawing_an_era_moves_its_games() {
+        let world = World::seeded();
+        assert_eq!(against(&world, &in_eras(&[ERA2]), E_ERA).games, 2); // the June ones
+
+        world.exec("UPDATE patch_eras SET started_at = '2026-05-01T00:00:00+00:00' WHERE era_id = ?", [ERA2]);
+        world.exec(
+            "UPDATE matches SET era_id = (SELECT e.era_id FROM patch_eras e
+                WHERE e.started_at <= matches.start_time ORDER BY e.started_at DESC LIMIT 1)",
+            [],
+        );
+        assert_eq!(against(&world, &in_eras(&[ERA2]), E_ERA).games, 4); // and now the May ones
+    }
+
+    /// Scenario 4: a bookmarked scope shows the same thing every time, cached or not.
+    #[test]
+    fn a_bookmarked_scope_is_deterministic() {
+        let (one, two) = (World::seeded(), World::seeded());
+        let scope = Scope { era_ids: Some(vec![ERA2]), min_games: 1, ..at_badges(31, 60) }.snapped();
+        let text = |world: &World| serde_json::to_string(&matchup_rows(world, &scope)).unwrap();
+        let first = text(&one);
+        assert!(first.len() > 2);
+        assert_eq!(text(&one), first);
+        assert_eq!(text(&two), first);
+    }
+
+    /// Scenario 6.
+    #[test]
+    fn an_empty_database_gives_empty_lists() {
+        let world = World::empty();
+        assert_eq!(matchup_rows(&world, &Scope::default()), []);
+        assert_eq!(items(&world.ctx(), &Scope::default(), HERO_ME).unwrap(), []);
+    }
+
+    /// Scenario 7.
+    #[test]
+    fn street_brawl_never_mixes_with_normal() {
+        let world = World::seeded();
+        let enemies = |mode: &str| -> BTreeSet<i64> {
+            let scope = Scope { game_mode: mode.into(), ..Default::default() };
+            matchup_rows(&world, &scope).iter().map(|row| row.enemy_hero_id).collect()
+        };
+        assert_eq!(enemies("1"), BTreeSet::from([E_TWO, E_BRACKET, E_ERA, E_WEAK, E_WATCH]));
+        assert_eq!(enemies("4"), BTreeSet::from([E_BRAWL]));
+    }
+
+    #[test]
+    fn matchups_are_in_name_order() {
+        let world = World::seeded();
+        let rows = matchup_rows(&world, &Scope::default());
+        let names: Vec<&str> = rows.iter().map(|row| row.enemy_hero_name.as_str()).collect();
+        assert_eq!(names, ["Bebop", "Haze", "Lash", "McGinnis", "Vindicta"]);
+    }
+
+    /// The whole row, so a renamed or missing key shows up. 6 wins in 30 against an even
+    /// baseline of 500 games is a confirmed weakness.
+    #[test]
+    fn a_matchup_row_has_every_key_of_the_contract() {
+        let row = to_json(against(&World::seeded(), &Scope::default(), E_WEAK));
+        assert_eq!(
+            row,
+            json!({
+                "enemy_hero_id": E_WEAK, "enemy_hero_name": "Lash", "enemy_hero_image_url": null,
+                "games": 30, "wins": 6, "kills_by_them_on_you": 0, "kills_by_you_on_them": 0,
+                "winrate": 0.2, "ci_low": 0.095, "ci_high": 0.3731,
+                "global_matches": 500, "global_rate": 0.5, "adjusted_rate": 0.275,
+                "delta": -0.225, "raw_delta": -0.3, "verdict": "clear_weakness", "verdict_reason": null,
+            })
+        );
+    }
+
+    /// Confirmed calls first, each with its timing against the baseline's.
+    #[test]
+    fn item_rows_have_every_key_of_the_contract() {
+        let world = World::seeded();
+        let rows = to_json(items(&world.ctx(), &Scope::default(), HERO_ME).unwrap());
+        assert_eq!(rows.as_array().unwrap().len(), 2);
+        assert_eq!(
+            rows[0],
+            json!({
+                "item_id": IT_WEAK, "item_name": "Headshot Booster", "item_image_url": null,
+                "games": 30, "wins": 6,
+                "avg_purchase_s": 600.0, "global_avg_purchase_s": 540.0, "purchase_timing_delta_s": 60.0,
+                "winrate": 0.2, "ci_low": 0.095, "ci_high": 0.3731,
+                "global_matches": 500, "global_rate": 0.5, "adjusted_rate": 0.275,
+                "delta": -0.225, "raw_delta": -0.3, "verdict": "clear_weakness", "verdict_reason": null,
+            })
+        );
+        assert_eq!((&rows[1]["item_id"], &rows[1]["purchase_timing_delta_s"]), (&json!(IT_WATCH), &json!(50.0)));
+    }
+
+    // ── Rank brackets ────────────────────────────────────────────────────────
+
+    /// A range that split a stored bracket would silently drop it. The full range must stay
+    /// the full range, so that matches with an unknown badge still count.
+    #[test]
+    fn badge_ranges_snap_out_to_decade_edges() {
+        for (asked, snapped) in [((65, 65), (60, 69)), ((35, 72), (30, 79)), ((0, 116), (0, 116))] {
+            let scope = at_badges(asked.0, asked.1).snapped();
+            assert_eq!((scope.badge_min, scope.badge_max), snapped);
+            assert_eq!(scope.is_full_badge_range(), asked == (0, 116));
+        }
+    }
+
+    // Clear of the seeded rows.
+    const HERO: i64 = 777;
+    const ENEMY_HERO: i64 = 778;
+    const ITEM: i64 = 779;
+
+    /// Every decade bracket with 10 games, and 1, 2, 3... 12 wins, so that a sum can't be
+    /// mistaken for a single row.
+    fn seed_decade_brackets(world: &World) {
+        for (i, badge_min) in (0..=110).step_by(10).enumerate() {
+            let badge_max = if badge_min == 110 { 116 } else { badge_min + 9 };
+            let wins = i as i64 + 1;
+            world.exec(
+                "INSERT INTO baseline_hero_matchups(snapshot_id, hero_id, enemy_hero_id, era_id, badge_min, badge_max,
+                                                    wins, matches, fetched_at)
+                 VALUES (?, ?, ?, 0, ?, ?, ?, 10, ?)",
+                params![SNAPSHOT, HERO, ENEMY_HERO, badge_min, badge_max, wins, JUNE],
+            );
+            world.exec(
+                "INSERT INTO baseline_hero_item_stats(snapshot_id, hero_id, item_id, era_id, badge_min, badge_max,
+                                                      wins, matches, avg_purchase_s, fetched_at)
+                 VALUES (?, ?, ?, 0, ?, ?, ?, 10, 300.0, ?)",
+                params![SNAPSHOT, HERO, ITEM, badge_min, badge_max, wins, JUNE],
+            );
+        }
+    }
+
+    #[test]
+    fn a_baseline_sums_exactly_the_brackets_in_range() {
+        let world = World::seeded();
+        seed_decade_brackets(&world);
+        // Badges 60-69 are the seventh bracket.
+        for (scope, wins, matches) in [(Scope::default(), 78, 120), (at_badges(60, 69), 7, 10)] {
+            let matchups = baseline_matchups(&world.db, &scope, SNAPSHOT).unwrap();
+            assert_eq!(matchups[&(HERO, ENEMY_HERO)], WinCount { wins, matches });
+            let items = baseline_item_stats(&world.db, &scope, HERO, SNAPSHOT).unwrap();
+            assert_eq!((items[&ITEM].wins, items[&ITEM].matches), (wins, matches));
+            assert_eq!(items[&ITEM].avg_purchase_s, Some(300.0));
+        }
+    }
+
+    /// One entry per tier, low to high, because the badge filter only partitions cleanly by
+    /// tier (api-findings, finding 6).
+    #[test]
+    fn the_rank_selector_lists_tiers() {
+        let world = World::seeded();
+        for (tier, name) in [(0, "Obscurus"), (1, "Initiate"), (8, "Oracle")] {
+            world.exec(
+                "INSERT INTO ranks(rank_system, tier, name, color, fetched_at) VALUES ('seasonal', ?, ?, '#abcdef', ?)",
+                params![tier, name, JUNE],
+            );
+        }
+        let rows = to_json(ranks(&world.ctx(), &Scope::default()).unwrap());
+        let tiers: Vec<_> = rows.as_array().unwrap().iter().map(|row| &row["tier"]).collect();
+        assert_eq!(tiers, [0, 1, 8]);
+        let oracle = rows[2].as_object().unwrap();
+        let mut keys: Vec<&str> = oracle.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["badge_url", "color", "earlier_name", "name", "renamed_at", "tier"]);
+        assert_eq!(oracle["name"], "Oracle");
+        assert!(oracle["badge_url"].as_str().unwrap().ends_with("rank8/badge_lg.png"));
     }
 }
