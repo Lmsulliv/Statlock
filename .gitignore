@@ -39,3 +39,5 @@ Thumbs.db
 # Editor Noise
 .vscode/ 
 .idea/
+# Rust
+target/

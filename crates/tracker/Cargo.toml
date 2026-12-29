@@ -1,0 +1,29 @@
+[package]
+name = "tracker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono = "0.4.46"
+flate2 = "1.2.0"
+rand = "0.10.5"
+regex = "1.13.2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+tempfile = { version = "3.27.0", optional = true }
+thiserror = "2.0.27"
+tracing = "0.1.45"
+ureq = "3.6.1"
+
+[features]
+testing = ["dep:tempfile"]
+
+[lib]
+doctest = false
