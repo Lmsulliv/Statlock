@@ -1,0 +1,333 @@
+//! Drives the real router in-process: no socket, no network, and a clock and a Steam
+//! that say what the test wants.
+
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use api::app::{AppState, router};
+use api::cache::Caches;
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderMap, Method, Request, StatusCode, header};
+use ingest::accounts::to_steamid64;
+use serde_json::Value;
+use tower::ServiceExt;
+
+use crate::world::World;
+
+/// http, not https, as in a local test deployment.
+pub const BASE: &str = "http://stats.example.com";
+pub const NOT_AVAILABLE: &str = "This profile isn't available.";
+
+pub struct Server {
+    pub world: World,
+    router: Router,
+}
+
+impl Server {
+    pub fn new(world: World) -> Self {
+        Self::with_state(world, |_| {})
+    }
+
+    /// The seeded world as in local use: no login, writes open.
+    pub fn local() -> Self {
+        Self::new(World::seeded())
+    }
+
+    /// The seeded world as deployed: Steam login on, and Steam confirms every login.
+    pub fn with_login() -> Self {
+        Self::with_login_on(World::seeded())
+    }
+
+    pub fn with_login_on(mut world: World) -> Self {
+        world.config.base_url = Some(BASE.to_string());
+        Self::new(world)
+    }
+
+    /// `edit` changes what the server was given before it starts.
+    pub fn with_state(world: World, edit: impl FnOnce(&mut AppState)) -> Self {
+        let now = world.now;
+        let mut state = AppState::new(world.config.clone());
+        state.caches = Caches::with_live_ttl(std::time::Duration::ZERO);
+        state.now = Box::new(move || now);
+        state.post_to_steam = Box::new(|_| Ok("ns:...\nis_valid:true\n".to_string()));
+        edit(&mut state);
+        Server { world, router: router(Arc::new(state)) }
+    }
+
+    /// A visitor with no cookies.
+    pub fn client(&self) -> Client {
+        Client { router: self.router.clone(), cookies: BTreeMap::new() }
+    }
+
+    /// A visitor who has logged in through the real callback.
+    pub fn signed_in(&self, steam_account_id: i64) -> Client {
+        let mut client = self.client();
+        assert_eq!(client.log_in(steam_account_id).status, 303);
+        client
+    }
+}
+
+/// One browser: it keeps the cookies it is given.
+#[derive(Clone)]
+pub struct Client {
+    router: Router,
+    pub cookies: BTreeMap<String, String>,
+}
+
+impl Client {
+    pub fn get(&mut self, path: &str) -> Reply {
+        self.send(Method::GET, path, &[], "")
+    }
+
+    /// A write as the web app sends it: JSON, echoing the csrf cookie when there is one.
+    pub fn write(&mut self, method: Method, path: &str, body: Value) -> Reply {
+        let csrf = self.cookies.get("csrf").cloned();
+        let mut headers = vec![("content-type", "application/json")];
+        headers.extend(csrf.as_deref().map(|token| ("x-csrf-token", token)));
+        self.send(method, path, &headers, &body.to_string())
+    }
+
+    pub fn post(&mut self, path: &str, body: Value) -> Reply {
+        self.write(Method::POST, path, body)
+    }
+
+    pub fn put(&mut self, path: &str, body: Value) -> Reply {
+        self.write(Method::PUT, path, body)
+    }
+
+    pub fn delete(&mut self, path: &str) -> Reply {
+        self.write(Method::DELETE, path, Value::Null)
+    }
+
+    /// Come back from Steam with a well-formed, signed answer for this account.
+    pub fn log_in(&mut self, steam_account_id: i64) -> Reply {
+        self.get(&format!(
+            "/api/auth/callback?openid.signed=signed,claimed_id,return_to\
+             &openid.claimed_id=https://steamcommunity.com/openid/id/{}\
+             &openid.return_to={BASE}/api/auth/callback",
+            to_steamid64(steam_account_id)
+        ))
+    }
+
+    pub fn send(&mut self, method: Method, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
+        let mut request = Request::builder().method(method).uri(path);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        if !self.cookies.is_empty() {
+            let pairs: Vec<String> = self.cookies.iter().map(|(name, value)| format!("{name}={value}")).collect();
+            request = request.header(header::COOKIE, pairs.join("; "));
+        }
+        let request = request.body(Body::from(body.to_string())).expect("valid request");
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        let router = self.router.clone();
+        let (status, headers, body) = runtime.block_on(async move {
+            let response = router.oneshot(request).await.expect("the router never fails");
+            let (parts, body) = response.into_parts();
+            let body = axum::body::to_bytes(body, usize::MAX).await.expect("read the body");
+            (parts.status, parts.headers, body)
+        });
+        self.keep_cookies(&headers);
+        Reply { status: status.as_u16(), headers, body: String::from_utf8(body.to_vec()).expect("UTF-8 body") }
+    }
+
+    fn keep_cookies(&mut self, headers: &HeaderMap) {
+        for cookie in headers.get_all(header::SET_COOKIE) {
+            let cookie = cookie.to_str().expect("text cookie");
+            let (name, rest) = cookie.split_once('=').expect("name=value");
+            if cookie.contains("Max-Age=0") {
+                self.cookies.remove(name);
+            } else {
+                let value = rest.split(';').next().unwrap_or_default();
+                self.cookies.insert(name.to_string(), value.to_string());
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Reply {
+    pub status: u16,
+    pub headers: HeaderMap,
+    pub body: String,
+}
+
+impl Reply {
+    pub fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("not JSON ({e}): {} {}", self.status, self.body))
+    }
+
+    /// The JSON of a 200.
+    pub fn ok(&self) -> Value {
+        assert_eq!(self.status, StatusCode::OK, "{}", self.body);
+        self.json()
+    }
+
+    pub fn detail(&self) -> String {
+        self.json()["detail"].as_str().expect("a text detail").to_string()
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).map(|value| value.to_str().expect("text header"))
+    }
+
+    pub fn assert_not_available(&self, context: &str) {
+        assert_eq!(self.status, 404, "{context}: {}", self.body);
+        assert_eq!(self.json(), serde_json::json!({ "detail": NOT_AVAILABLE }), "{context}");
+    }
+}
+
+// ── The HTTP rules every route shares ────────────────────────────────────────
+
+/// A 422 whose `detail` is a list naming the bad value. The page shows a text `detail` to
+/// the user, and this is not for them.
+fn assert_invalid(reply: &Reply, names: &str, context: &str) {
+    assert_eq!(reply.status, 422, "{context}: {}", reply.body);
+    let message = reply.json()["detail"][0]["msg"].as_str().expect("a message").to_string();
+    assert!(message.contains(names), "{context}: {message}");
+}
+
+#[test]
+fn a_bad_query_parameter_is_422() {
+    let server = Server::local();
+    for (name, bad) in [
+        ("account_id", vec!["", "abc", "1.5", "null", "99999999999999999999"]),
+        ("badge_min", vec!["", "x"]),
+        ("badge_max", vec!["x"]),
+        ("min_games", vec!["x"]),
+        ("in_lane", vec!["", "2", "maybe"]),
+        ("era_ids", vec!["x", "1,x", "1.5"]),
+        ("date_window", vec!["", "yesterday", "last-30-DAYS"]),
+        ("compare_to", vec!["", "everyone"]),
+    ] {
+        for value in bad {
+            let path = format!("/api/scope-window?{name}={value}");
+            assert_invalid(&server.client().get(&path), name, &path);
+        }
+    }
+    for (path, name) in [
+        ("/api/ranks?date_window=x", "date_window"),
+        ("/api/overview?nudge=maybe", "nudge"),
+        ("/api/trends?window_games=x", "window_games"),
+        ("/api/matchups?hero_id=x", "hero_id"),
+        ("/api/matches/1?account_id=x", "account_id"),
+        // Missing though required.
+        ("/api/items", "hero_id"),
+        ("/api/popular-items", "hero_id"),
+        ("/api/hero-skill-order", "hero_id"),
+        ("/api/matchups/17/games", "hero_id"),
+    ] {
+        assert_invalid(&server.client().get(path), name, path);
+    }
+}
+
+#[test]
+fn accepted_spellings_repeats_and_unknown_parameters() {
+    let server = Server::local();
+    let plain = server.client().get("/api/scope-window").ok();
+    for query in [
+        "account_id=1",
+        "account_id=%2B1",
+        "account_id=%201%20",
+        "account_id=1.0",
+        "account_id=abc&account_id=1",
+        "in_lane=YES",
+        "in_lane=off",
+        "era_ids=",
+        "era_ids=all",
+        "date_window=x&date_window=since-return&unknown=1",
+        "nothing",
+    ] {
+        let reply = server.client().get(&format!("/api/scope-window?{query}"));
+        assert_eq!(reply.status, 200, "{query}: {}", reply.body);
+        if !query.contains("date_window") {
+            assert_eq!(reply.json(), plain, "{query}");
+        }
+    }
+    // The last one counts, so a bad last one is an error.
+    assert_invalid(&server.client().get("/api/scope-window?account_id=1&account_id=x"), "account_id", "repeated");
+}
+
+#[test]
+fn a_bad_path_id_is_422() {
+    let server = Server::local();
+    for (path, name) in [
+        ("/api/matches/abc", "match_id"),
+        ("/api/players/abc/profile", "account_id"),
+        ("/api/players/1.5/coverage", "account_id"),
+        ("/api/accounts/x/progress", "account_id"),
+        ("/api/items/x", "item_id"),
+        ("/api/items/x/use", "item_id"),
+        ("/api/matchups/x/games?hero_id=7", "enemy_hero_id"),
+    ] {
+        assert_invalid(&server.client().get(path), name, path);
+    }
+    assert_eq!(server.client().get("/api/players/%ff/profile").status, 422);
+    let named = serde_json::json!({ "display_name": "x" });
+    assert_invalid(&server.client().put("/api/accounts/x/name", named), "account_id", "name");
+    assert_invalid(&server.client().post("/api/eras/candidates/x/confirm", Value::Null), "candidate_id", "confirm");
+}
+
+#[test]
+fn a_bad_body_is_422_and_writes_nothing() {
+    let server = Server::local();
+    let is_json = ("content-type", "application/json");
+    let accounts = server.world.db.count("SELECT COUNT(*) FROM tracked_accounts");
+    for body in [
+        "",
+        "{bad",
+        "null",
+        "[]",
+        r#"[5, "x"]"#,
+        r#""x""#,
+        "{}",
+        r#"{"account_id":null}"#,
+        r#"{"account_id":1.5}"#,
+        r#"{"account_id":[5]}"#,
+        r#"{"account_id":5,"display_name":7}"#,
+    ] {
+        assert_invalid(&server.client().send(Method::POST, "/api/accounts", &[is_json], body), "", body);
+    }
+    // A form on another site can send this, but not with the JSON label.
+    for headers in [&[][..], &[("content-type", "text/plain")][..]] {
+        let reply = server.client().send(Method::POST, "/api/accounts", headers, r#"{"account_id":5}"#);
+        assert_invalid(&reply, "Content-Type", "unlabelled");
+    }
+    assert_eq!(server.world.db.count("SELECT COUNT(*) FROM tracked_accounts"), accounts);
+
+    let mut client = server.client();
+    assert_invalid(&client.put("/api/accounts/1/name", serde_json::json!({ "display_name": 5 })), "", "name");
+    assert_invalid(&client.put("/api/accounts/1/privacy", serde_json::json!({ "private": null })), "", "privacy");
+}
+
+#[test]
+fn a_json_label_may_carry_a_charset_and_unknown_fields_are_ignored() {
+    let server = Server::local();
+    let headers = [("content-type", "application/json; charset=utf-8")];
+    let reply = server.client().send(Method::POST, "/api/accounts", &headers, r#"{"account_id":"5","x":1}"#);
+    assert_eq!(reply.status, 202, "{}", reply.body);
+}
+
+#[test]
+fn an_oversized_body_is_413() {
+    let body = serde_json::json!({ "account_id": "9".repeat(100_000) });
+    assert_eq!(Server::local().client().post("/api/accounts", body).status, 413);
+}
+
+#[test]
+fn the_wrong_method_is_a_json_405() {
+    let reply = Server::local().client().post("/api/overview", Value::Null);
+    assert_eq!((reply.status, reply.detail()), (405, "Method Not Allowed".to_string()));
+    assert!(reply.header("allow").is_some_and(|allow| allow.contains("GET")));
+}
+
+#[test]
+fn a_database_error_is_a_500_that_says_nothing_about_it() {
+    let server = Server::local();
+    server.world.exec("DROP TABLE era_candidates", []);
+    let reply = server.client().get("/api/eras");
+    assert_eq!((reply.status, reply.body.as_str()), (500, "Internal Server Error"));
+}

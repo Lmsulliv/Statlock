@@ -17,6 +17,7 @@ mod habits;
 mod hero_page;
 mod hero_skill_order;
 mod hero_totals;
+mod http;
 mod improvement_summary;
 mod item_page;
 mod kill_trades;
