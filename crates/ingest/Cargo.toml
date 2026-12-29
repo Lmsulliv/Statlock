@@ -22,7 +22,6 @@ tracing = "0.1.45"
 tracker = { version = "1.0.0", path = "../tracker" }
 
 [dev-dependencies]
-tempfile = "3.27.0"
 tracker = { path = "../tracker", features = ["testing"] }
 
 [lib]
