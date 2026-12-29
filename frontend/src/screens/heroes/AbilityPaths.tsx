@@ -14,7 +14,7 @@ import { eraName, rankSpans } from '../itemCoverage'
 
 // The order abilities are maxed in, yours beside the hero's other players, then when each
 // is unlocked and maxed. The server decides what a path is, which is common and when there
-// are enough games (stats/ability_order.py). This describes habits: it takes no verdict
+// are enough games (crates/stats/src/ability_order.rs). This describes habits: it takes no verdict
 // color, shows no win rate, and never calls the population high-rank or typical.
 export function AbilityPaths({ data, heroName }: { data: HeroSkillOrder; heroName: string }) {
   const { path, population, timing } = data

@@ -92,7 +92,7 @@ is Ritualist 5 in the `legacy` ladder and Mystic 5 in the `seasonal` ladder
   - Beta Season 2 from 2026-11-05T20:00Z
 
   The Beta dates are the API's own `/v1/assets/ranked-seasons` values.
-- **The one season lookup:** `api/service.season_for(seasons, timestamp)` is the
+- **The one season lookup:** `api::service::ranks::season_for(seasons, at)` is the
   only code that interprets season dates. It compares parsed instants, not
   strings.
 - **Naming a badge:** a rank point is always named in the ladder of the season
@@ -127,7 +127,7 @@ has neither text nor stats:
   display. A property that is missing, unlabelled, not a number, zero, or at its
   `disable_value` is left out. So are the tooltip's status-effect icons (Stun, Silenced),
   which have no value.
-- **Markup is removed once, on load**, by `tracker/markup.py`. Everything downstream
+- **Markup is removed once, on load**, by `crates/tracker/src/markup.rs`. Everything downstream
   handles plain text, so the frontend renders it as text and never as HTML. `<br>`
   becomes a newline. Inline SVG is dropped. An image becomes its `alt` text, unless the
   words right after it already say the same thing.
@@ -180,7 +180,7 @@ CREATE TABLE match_players (
     assists         INTEGER,
     net_worth       INTEGER,            -- final souls
     last_hits       INTEGER,
-    denies          INTEGER,            -- NULL when the mode doesn't report it (Street Brawl; tracker/modes.py)
+    denies          INTEGER,            -- NULL when the mode doesn't report it (Street Brawl; crates/tracker/src/modes.rs)
     player_damage   INTEGER,
     obj_damage      INTEGER,
     healing         INTEGER,
@@ -327,7 +327,7 @@ summed over the same (era, bracket) pairs on both sides.
 - **Badges 0-9 are always left out.** `hero-stats` counts games with no recorded rank as
   badge 0, and `item-stats` returns nothing for them (api-findings, "Hero totals"). That
   bracket has hero totals and never item rows, so it is reported as skipped for good.
-- **Ranking heroes** (`stats.items.rank_status`). A hero with fewer than `BASELINE_FLOOR`
+- **Ranking heroes** (`stats::items::rank_status`). A hero with fewer than `BASELINE_FLOOR`
   games is `too_few_games` and gets no rate. A hero whose buyers are unknown is
   `few_purchases`, never 0%. The rest are `ranked`, by buy rate, then games, then name.
 - **Purchase time** is `avg_purchase_s` weighted by buyers over the same `used` pairs. It
@@ -344,7 +344,7 @@ summed over the same (era, bracket) pairs on both sides.
 ### Popular items bought less often (slice 3.4)
 
 Which popular items a player buys clearly less often on a hero than the scope's baseline
-population does (`stats/items.py`). It describes a difference. It is not advice to buy
+population does (`crates/stats/src/items.rs`). It describes a difference. It is not advice to buy
 the item, and gets no verdict, for the reason given under "A player's own buy rate".
 
 - **Popular** (`is_popular`): bought in at least `POPULAR_SHARE` (40%) of the hero's
@@ -449,7 +449,7 @@ CREATE TABLE account_match_summaries (
     game_mode   TEXT,               -- mode int as text (matches.game_mode convention)
     won         INTEGER,            -- 1/0 = player_team == match_result; NULL if unknown
     kills INTEGER, deaths INTEGER, assists INTEGER,
-    net_worth INTEGER, last_hits INTEGER, denies INTEGER,  -- denies NULL under Street Brawl (tracker/modes.py)
+    net_worth INTEGER, last_hits INTEGER, denies INTEGER,  -- denies NULL under Street Brawl (crates/tracker/src/modes.rs)
     duration_s  INTEGER,
     fetched_at  TEXT NOT NULL,
     PRIMARY KEY (account_id, match_id)
@@ -541,7 +541,7 @@ CREATE TABLE sessions (
 );
 ```
 
-Login is **Steam OpenID 2.0** (`api/auth.py`): a user signs in at Steam, we verify
+Login is **Steam OpenID 2.0** (`crates/api/src/auth.rs`): a user signs in at Steam, we verify
 the signed reply, and the returned SteamID64 is normalized to the same 32-bit
 `steam_account_id` the importer uses — so a logged-in user is automatically linked
 to their own Deadlock account (their self account in `user_accounts`).
@@ -643,7 +643,7 @@ delta = p_adjusted − p_global
 
 With 3 games your adjusted rate barely moves off the global average; with 40 games your own data dominates. The UI surfaces `delta` ranked by magnitude, filtered to matchups/items where the Wilson interval excludes the global rate, and that filtered list is your "solid direction of improvement" screen.
 
-**Continuous-metric mean and interval** for the metrics that aren't win/loss. Net worth, last hits, denies, player damage, obj damage, healing, and the kills/deaths/assists behind KDA are *continuous*, so Wilson and the Beta prior above — both binomial, with variance fixed by the rate — do not apply to them. A mean instead gets a **Student-t interval** (`stats.mean_interval`). With a sample of `n` values, mean `x̄`, and sample standard deviation `s` (the `n−1` denominator) at confidence `c`:
+**Continuous-metric mean and interval** for the metrics that aren't win/loss. Net worth, last hits, denies, player damage, obj damage, healing, and the kills/deaths/assists behind KDA are *continuous*, so Wilson and the Beta prior above — both binomial, with variance fixed by the rate — do not apply to them. A mean instead gets a **Student-t interval** (`stats::mean_interval`). With a sample of `n` values, mean `x̄`, and sample standard deviation `s` (the `n−1` denominator) at confidence `c`:
 
 ```
 SE = s / √n
@@ -653,11 +653,11 @@ interval = x̄ ± halfwidth
 
 A t-interval is the small-sample form of `x̄ ± z·SE`; the wider `t` multiplier pays for estimating `s` from the same data. It assumes the sampling distribution of the *mean* is approximately normal — the Central Limit Theorem delivers this for these metrics at screen sample sizes — and finite variance. It is deterministic and fast, which is why it is preferred over a bootstrap CI. The critical value `t(df, c)` comes from a small hard-coded two-sided table for `df` 1–30 and falls back to the normal `z` (the same `Z_CLEAR` / `Z_LEAN` as above) for `df ≥ 31`, where `t ≈ z`. With `n ≤ 1` the spread is unknown and the interval is all of `(−∞, +∞)`, the continuous mirror of the Wilson `(0, 1)` at `n = 0`.
 
-**Continuous verdict** (`stats.mean_verdict`) mirrors the proportion verdict tier-for-tier against a baseline mean (the global or, like tilt, the account's own average): below `VERDICT_FLOOR` games → *not enough data*; the 95% t-interval excluding the baseline → *clear*; only the looser 70% band excluding it → *leaning*; otherwise *not enough data*. "strength" just means the personal mean sits above the baseline and "weakness" below — a value-neutral direction, since higher is good for net worth but bad for deaths. That polarity is a presentation choice, not a statistics one, so it lives in the assembly layer (`api.service`, which flips the tier for a "lower is better" metric like deaths), not here — keeping one tested verdict function that never learns which way a metric points, and the frontend rendering only. Against a population baseline it is also subject to the baseline sample floor below.
+**Continuous verdict** (`stats::mean_verdict`) mirrors the proportion verdict tier-for-tier against a baseline mean (the global or, like tilt, the account's own average): below `VERDICT_FLOOR` games → *not enough data*; the 95% t-interval excluding the baseline → *clear*; only the looser 70% band excluding it → *leaning*; otherwise *not enough data*. "strength" just means the personal mean sits above the baseline and "weakness" below — a value-neutral direction, since higher is good for net worth but bad for deaths. That polarity is a presentation choice, not a statistics one, so it lives in the assembly layer (`api::service`, which flips the tier for a "lower is better" metric like deaths), not here — keeping one tested verdict function that never learns which way a metric points, and the frontend rendering only. Against a population baseline it is also subject to the baseline sample floor below.
 
 **Baseline sample floor** (`stats.BASELINE_FLOOR = 30`). Both verdicts compare a personal interval to a baseline *point*, as if the baseline were exact. That is only honest when the baseline's own uncertainty is small. For any mean of `N` observations (a win rate is a mean of 0/1 outcomes) that uncertainty is `σ/√N`. At `N = 30` the baseline's 95% band is `±1.96σ/√30 ≈ ±0.36σ`; for a win rate (`σ ≤ 0.5`) that is at most ±18 points. The rule is unit-free, so one constant serves both baseline kinds: snapshot matchup/item baselines count matches (`global_matches`), live continuous baselines count player-games (`baseline_games`). 30 is also the textbook point where a sample mean's sampling distribution is treated as roughly normal.
 
-- **Rule.** `stats.baseline_is_thin(n)` is true when `0 < n < BASELINE_FLOOR`. `verdict(..., baseline_n=n)` and `mean_verdict(..., baseline_n=n)` then return *not enough data*. Exactly `BASELINE_FLOOR` keeps its verdict. The service marks such a row `verdict_reason = "thin_baseline"`, distinct from the player needing more games; when both apply, the thin-baseline reason wins, because a wider scope usually grows both samples. (When comparing one bracket above, only eras and dates can; see below.)
+- **Rule.** `stats::baseline_is_thin(n)` is true when `0 < n < BASELINE_FLOOR`. `verdict` and `mean_verdict`, given that `n` as `baseline_n`, then return *not enough data*. Exactly `BASELINE_FLOOR` keeps its verdict. The service marks such a row `verdict_reason = "thin_baseline"`, distinct from the player needing more games; when both apply, the thin-baseline reason wins, because a wider scope usually grows both samples. (When comparing one bracket above, only eras and dates can; see below.)
 - **Scope.** Population baselines only: Matchups and Items (snapshot), Performance, Laning and the Deaths timeline (live). Self-baselines (Tilt, Recurring players, hero records) are exempt: their "baseline" is the account's own record, which contains the bucket being judged, and their thinness is not a sparse-bracket problem.
 - **`n = 0` stays "no baseline"**, with no reason. A hero only you play has no population at any range, so "widen the rank range" would be false advice.
 - **The baseline stays visible.** Below the floor the baseline rate/mean, its game count and the delta are still returned; only the verdict is withheld.
@@ -680,9 +680,9 @@ There is deliberately **no shrinkage for means**. A principled normal-normal pul
 
 It reads full metadata only: a provisional summary has no death times, so it is never counted as a "no". The baseline is the same share over the field's games on the heroes the player played, computed live with the predicates of the overall Performance baseline, and it is subject to the baseline sample floor. Like that baseline, it weights those heroes by how often the *field* plays them, not by how often the player does. Early deaths vary by hero (38% to 79% of games on the dev DB, 2026-12), so a player who mostly plays one of them is compared with a slightly different mix.
 
-**Games needed** (`stats.games_to_floor`) is how many more games a sample needs to reach `VERDICT_FLOOR`, and 0 once it has. Reaching the floor makes a verdict possible, never certain. The service reports it as `null` when more of the player's games could not lead to a verdict, because the baseline is missing or thin.
+**Games needed** (`stats::games_to_floor`) is how many more games a sample needs to reach `VERDICT_FLOOR`, and 0 once it has. Reaching the floor makes a verdict possible, never certain. The service reports it as `null` when more of the player's games could not lead to a verdict, because the baseline is missing or thin.
 
-**Digest priority** (`stats.mean_priority`, `stats.rate_priority`) orders digest entries whose units differ: a win rate is in points, deaths are per game, net worth is per minute. It is the distance from the baseline to the *nearest edge* of the 95% interval, divided by the spread of a single game, so it has no unit:
+**Digest priority** (`stats::mean_priority`, `stats::rate_priority`) orders digest entries whose units differ: a win rate is in points, deaths are per game, net worth is per minute. It is the distance from the baseline to the *nearest edge* of the 95% interval, divided by the spread of a single game, so it has no unit:
 
 ```
 mean:      (|x̄ − μ| − t(n−1, 95%) · s/√n) / s            s = your own standard deviation
@@ -700,7 +700,7 @@ Its limits:
 
 ### Bought against (slice 3.3)
 
-How much more often an item is bought when a given hero is on the enemy team (`stats/bought_against.py`). It describes what players do. It is not evidence that the item works: players often buy an item because they are already losing to that hero, which is also why win rate with the item is not shown.
+How much more often an item is bought when a given hero is on the enemy team (`crates/stats/src/bought_against.rs`). It describes what players do. It is not evidence that the item works: players often buy an item because they are already losing to that hero, which is also why win rate with the item is not shown.
 
 - **Population.** Every player of the matches analyzed on this site, not all of Deadlock, at the scope's baseline eras and ranks (the buyer's own team average). Computed live from `match_players` and `match_item_purchases`. The scoped player's own rows are **included**, unlike the other live baselines: nothing here is compared with that player, and every viewer gets the same answer. A player-game with no recorded purchase at all is left out, because its purchases are unknown.
 - **Unit.** One player in one match, who either faced the enemy hero or did not.
@@ -729,9 +729,9 @@ Its limits: drift inside a long era, rank, match length and heroes that are pick
 
 ### Session / tilt analysis
 
-A separate, time-aware slice (the Tilt screen). The API exposes no session id, so a **session** is inferred from the gaps between an account's consecutive matches: a gap of `SESSION_GAP_S` seconds or more starts a new session. `SESSION_GAP_S = 3 hours` is the one knob, defined in `stats/sessions.py` (a pure module, like the rest of `stats/`).
+A separate, time-aware slice (the Tilt screen). The API exposes no session id, so a **session** is inferred from the gaps between an account's consecutive matches: a gap of `SESSION_GAP_S` seconds or more starts a new session. `SESSION_GAP_S = 3 hours` is the one knob, defined in `crates/stats/src/sessions.rs` (a pure module, like the rest of `stats/`).
 
-The same grouping with a second, much longer gap finds a **break from the game**: `RETURN_GAP_S = 30 days`. `stats.sessions.current_run_start` returns the first match after the most recent break, which is where the "Since I came back" date window begins (presentation-spec, "Date window"). An account with no such break has a single run and no return date.
+The same grouping with a second, much longer gap finds a **break from the game**: `RETURN_GAP_S = 30 days`. `stats::sessions::current_run_start` returns the first match after the most recent break, which is where the "Since I came back" date window begins (presentation-spec, "Date window"). An account with no such break has a single run and no return date.
 
 From the time-ordered matches we compute two bucketings, both pure counting:
 
@@ -746,14 +746,14 @@ Because `match_players` stores all 12 players of every match, the other real pla
 
 Two thresholds, deliberately different numbers:
 
-- **Co-occurrence gate.** A player must share at least `MIN_CO_OCCURRENCE = 3` of your matches to be listed at all. It lives in `stats/recurring.py` (a pure module like `stats/sessions.py`), which also splits the rows into teammates/opponents and sorts each most-shared first.
+- **Co-occurrence gate.** A player must share at least `MIN_CO_OCCURRENCE = 3` of your matches to be listed at all. It lives in `crates/stats/src/recurring.rs` (a pure module like `crates/stats/src/sessions.rs`), which also splits the rows into teammates/opponents and sorts each most-shared first.
 - **Verdict floor.** The usual 5-game floor still governs whether a listed player earns a verdict. Since the gate (3) is below the floor (5), a player you've shared 3–4 games with *appears* but reads *not enough data* — the honesty contract working, not a row hidden.
 
 Each survivor's `(wins, games)` runs through the same Wilson/shrinkage/verdict machinery, baselined — like tilt — against the account's **own win rate over the same match set**: its overall in-scope rate, or, when the "my hero" filter is active, its rate *on that hero* (the co-occurrence counts are hero-filtered to match, so baseline and subject stay comparable). Names exist only for tracked accounts; every other player is surfaced by `account_id`, with display names left to a later source.
 
 ### Laning stats (early-game snapshot)
 
-Backs the Laning screen. The per-player `stats[]` time series in `raw_json` carries the cumulative state every ~180 s (docs/api-findings.md, "Per-player `stats[]` time series"). For the early game we only need one point — the end of laning — so `laning_stats(match_id, player_slot, net_worth, last_hits, denies, sampled_at_s)` materializes the snapshot **`stats.laning.laning_mark`** picks: the latest snapshot at or before **`LANE_END_S = 600`** (so ~540 s in a normal match). `sampled_at_s` records which snapshot, so reads are honest about the mark. `denies` is NULL for a Street Brawl match, which reports it only as a placeholder 0 (`tracker/modes.py`; docs/api-findings.md, "Street Brawl").
+Backs the Laning screen. The per-player `stats[]` time series in `raw_json` carries the cumulative state every ~180 s (docs/api-findings.md, "Per-player `stats[]` time series"). For the early game we only need one point — the end of laning — so `laning_stats(match_id, player_slot, net_worth, last_hits, denies, sampled_at_s)` materializes the snapshot **`stats::laning::laning_mark`** picks: the latest snapshot at or before **`LANE_END_S = 600`** (so ~540 s in a normal match). `sampled_at_s` records which snapshot, so reads are honest about the mark. `denies` is NULL for a Street Brawl match, which reports it only as a placeholder 0 (`crates/tracker/src/modes.rs`; docs/api-findings.md, "Street Brawl").
 
 Three deliberate choices, all mirroring `kill_events`:
 
@@ -781,7 +781,7 @@ Choices mirror `kill_events`:
 - **`hero_id` is the played hero**, stored from the roster row (never inferred from the ability's `heroes` list); `account`/`team`/`won` resolve by joining `match_players` on `(match_id, player_slot)` at read time.
 - **Ability name / slot / icon** come from the `abilities` reference table (loaded from the same `/v1/assets/items` response as `items`), since `items` holds only shop upgrades.
 
-**Descriptive comparison, no verdict.** `stats/ability_order.py` is pure aggregation with no significance math. Match Detail shows one match's order and compares it with nothing. The Heroes section shows the player's own habits beside what other players of the hero do (slice 3.5, below). Neither calls a skill order a strength or a weakness, and the wins-vs-losses split stays behind the usual `VERDICT_FLOOR`.
+**Descriptive comparison, no verdict.** `crates/stats/src/ability_order.rs` is pure aggregation with no significance math. Match Detail shows one match's order and compares it with nothing. The Heroes section shows the player's own habits beside what other players of the hero do (slice 3.5, below). Neither calls a skill order a strength or a weakness, and the wins-vs-losses split stays behind the usual `VERDICT_FLOOR`.
 
 ### Ability paths (slice 3.5)
 
@@ -808,7 +808,7 @@ Two keeps nearly every game. Longer paths would describe only the long matches. 
 
 ### Caching the live baselines
 
-Because the Performance and Laning baselines `AVG` over *every* `match_players` / `laning_stats` row, they slow down linearly as matches accumulate, so `api/cache.py` memoizes them (`cached_baseline_performance` / `cached_baseline_laning`) in a version-gated LRU separate from the snapshot-baseline cache. Its invalidation token is **`queries.ingest_version` = `MAX(match_id)`** (O(1) on the integer primary key, moves on every ingest), paired with a **5-minute TTL floor** so a burst of ingestion doesn't churn the cache — a population mean over thousands of matches doesn't meaningfully move with one more game. Unlike the snapshot cache, the key includes `account_id` (the live baseline *excludes* the scoped account — "you vs the field"). Both caches key on the eras the baseline actually covers, not the raw era selection, so a date window never reuses another scope's baseline, while two windows over the same eras share one entry. Caveat: a `reprocess-archive` backfill rewrites `kill_events` (the `lane_deaths` metric) without moving `MAX(match_id)`, so a stale `lane_deaths` mean survives until the floor lapses or a real match ingests.
+Because the Performance and Laning baselines `AVG` over *every* `match_players` / `laning_stats` row, they slow down linearly as matches accumulate, so `crates/api/src/cache.rs` memoizes them (`cached_baseline_performance` / `cached_baseline_laning`) in a version-gated LRU separate from the snapshot-baseline cache. Its invalidation token is **`queries::reference::ingest_version` = `MAX(match_id)`** (O(1) on the integer primary key, moves on every ingest), paired with a **5-minute TTL floor** so a burst of ingestion doesn't churn the cache — a population mean over thousands of matches doesn't meaningfully move with one more game. Unlike the snapshot cache, the key includes `account_id` (the live baseline *excludes* the scoped account — "you vs the field"). Both caches key on the eras the baseline actually covers, not the raw era selection, so a date window never reuses another scope's baseline, while two windows over the same eras share one entry. Caveat: a `reprocess-archive` backfill rewrites `kill_events` (the `lane_deaths` metric) without moving `MAX(match_id)`, so a stale `lane_deaths` mean survives until the floor lapses or a real match ingests.
 
 "Bought against" (`cached_bought_against`) shares this cache, one entry per item. Its key has no `account_id`, because it excludes nobody.
 

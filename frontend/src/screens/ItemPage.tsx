@@ -106,7 +106,7 @@ function WhatItDoes({ item }: { item: ItemReference }) {
   )
 }
 
-// Text and stats arrive as plain text (tracker/markup.py strips the game's markup), so
+// Text and stats arrive as plain text (crates/tracker/src/markup.rs strips the game's markup), so
 // they render as text. Line breaks survive through CSS, never as HTML.
 function DetailSection({ section }: { section: ItemSection }) {
   return (

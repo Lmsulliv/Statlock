@@ -195,7 +195,7 @@ describe('ScopeBar date window', () => {
   })
 })
 
-// Scenarios 92 and 93: which names apply is the server's answer (tests/test_rank_names.py);
+// Scenarios 92 and 93: which names apply is the server's answer (crates/api/tests/suite/rank_names.rs);
 // the bar asks it for the selected eras and prints what comes back.
 describe('ScopeBar rank names', () => {
   afterEach(() => vi.unstubAllGlobals())

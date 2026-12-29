@@ -14,7 +14,7 @@ export const VERDICT_LABEL: Record<Verdict, string> = {
   clear_weakness: 'Weakness',
 }
 
-// Mirror of stats/__init__.py VERDICT_FLOOR — used only to choose and word the
+// Mirror of crates/stats/src/lib.rs VERDICT_FLOOR — used only to choose and word the
 // neutral label (not to compute anything; the stat is decided server-side).
 export const VERDICT_FLOOR = 5
 

@@ -8,7 +8,7 @@ import { mockFetch, renderWithProviders } from '../test/renderWithProviders'
 import { rankSpans } from './itemCoverage'
 
 // The item page (presentation-spec scenarios 68-80). The numbers themselves are the
-// server's (tests/test_item_page.py); this checks what the page says about them.
+// server's (crates/api/tests/suite/item_page.rs); this checks what the page says about them.
 
 const ITEM = 500
 const bracket = (tier: number, name: string | null, earlier: string | null = null): CoverageBracket => ({

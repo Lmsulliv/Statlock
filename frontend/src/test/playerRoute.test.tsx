@@ -53,7 +53,7 @@ const playerRoutes = {
   '/api/overview': overview,
 }
 
-// The API's one answer for any read scoped to a private profile (api/privacy.py).
+// The API's one answer for any read scoped to a private profile (crates/api/src/privacy.rs).
 const notAvailable = () =>
   new Response(JSON.stringify({ detail: "This profile isn't available." }), {
     status: 404,

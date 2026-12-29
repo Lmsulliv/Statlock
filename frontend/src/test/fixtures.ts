@@ -1,5 +1,5 @@
 // Shared response fixtures for the route/screen tests. Shapes mirror
-// api/service.py exactly (see src/api/types.ts).
+// crates/api/src/service/ exactly (see src/api/types.ts).
 
 export const sync = {
   queue: {},

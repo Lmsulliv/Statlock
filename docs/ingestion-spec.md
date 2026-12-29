@@ -161,7 +161,7 @@ Two rules follow:
   flat field, every `stats[]` snapshot, and match-history rows (see
   docs/api-findings.md, "Street Brawl"). The parser stores it NULL in
   `match_players`, `laning_stats` and `account_match_summaries`. The
-  mode → unreported-stat table is `tracker/modes.py`, the one place both
+  mode → unreported-stat table is `crates/tracker/src/modes.rs`, the one place both
   ingest and the API read it from. `reprocess-archive` re-applies the rule to
   rows stored before it existed, with no API calls.
 - **The full series stays in raw_json untouched.** This finding confirms

@@ -1,8 +1,8 @@
-// TypeScript mirror of the API response shapes (api/service.py). These are the
+// TypeScript mirror of the API response shapes (crates/api/src/service/). These are the
 // exact field names the backend emits; the frontend renders them and never
 // recomputes a statistic. If a field changes server-side, change it here too.
 
-// Five confidence tiers (see stats/__init__.py). "clear" = the 95% interval
+// Five confidence tiers (see crates/stats/src/lib.rs). "clear" = the 95% interval
 // excludes the baseline; "leaning" = a softer 70%-band signal; otherwise none.
 export type Verdict =
   | 'clear_strength'
@@ -597,7 +597,7 @@ export interface HeroSkillOrder extends SkillFacts {
   timing: AbilityTiming[]
 }
 
-// A path is the first two abilities maxed, in order (stats/ability_order.py).
+// A path is the first two abilities maxed, in order (crates/stats/src/ability_order.rs).
 export interface AbilityPath {
   abilities: SkillAbility[]
   games: number

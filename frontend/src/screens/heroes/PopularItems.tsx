@@ -9,7 +9,7 @@ import type { Scope } from '../../scope/useScope'
 import { CoverageBlock } from '../CoverageBlock'
 
 // Items that are popular on this hero and that the player buys clearly less often. The
-// server decides what is popular and what is clearly less (stats/items.py). The text
+// server decides what is popular and what is clearly less (crates/stats/src/items.rs). The text
 // describes a difference and never says to buy anything.
 export function PopularItems({ scope, heroName }: { scope: Scope; heroName: string }) {
   const popular = usePopularItems(scope)

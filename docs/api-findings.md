@@ -34,7 +34,7 @@ From 429 bodies archived in `raw_api_responses`. Shape:
 
 No auth convention has been *observed* on the live API — every request above
 worked with no key. To make a granted key deployable without a code change
-(`DEADLOCK_API_KEY`, sent by `ingest/client.py`), we chose the **`X-API-Key`**
+(`DEADLOCK_API_KEY`, sent by `crates/tracker/src/http.rs`), we chose the **`X-API-Key`**
 request header. This is a convention pick, not a verified fact: no key has been
 issued to test with. **Verify against deadlock-api's own docs when a key is
 actually granted** — if their scheme differs (e.g. `Authorization: Bearer` or a
@@ -149,7 +149,7 @@ Found while verifying; spec docs are unchanged, amendments proposed here.
    `game_mode=1` that match metadata uses returns HTTP 400
    ("unknown variant `1`"). Verified 2026-06-13 (gate spike 08). The
    match-metadata `game_mode` is still the integer axis (1 = Normal,
-   4 = Street Brawl — see below). `ingest/maintenance.py` baseline URLs now
+   4 = Street Brawl — see below). `crates/ingest/src/maintenance.rs` baseline URLs now
    send `game_mode=normal`.
 
 ---
@@ -425,7 +425,7 @@ be re-derived from match-history.
 - **`start_time` equals the stored `recorded_at`** on all 209 matches that
   appear in both. **Ingestion now uses this source:** discovery writes
   `account_rank_history` from every `match_mode == 4` row with a badge above 0
-  (`ingest/ranks.py`), and the mmr-history fetch has been removed.
+  (`crates/ingest/src/ranks.rs`), and the mmr-history fetch has been removed.
 - **Returning players do not recalibrate in S2.** The self account's first S2
   game has `ranked_calibration_match = 0`.
 
@@ -1012,7 +1012,7 @@ permanently gone (n=4), and such a match could still be recovered if a
 participant submits salts via `POST /v1/matches/salts` — but our worker can't
 trigger that.
 
-**Implications for the drain loop (deferral, ingest/drain.py):**
+**Implications for the drain loop (deferral, crates/ingest/src/drain.rs):**
 
 - The 400-salts signal is **ambiguous by design** between "too new, salts not
   harvested yet" (recoverable soon) and "too old, Steam won't serve them"
@@ -1092,7 +1092,7 @@ just isn't the tracked account.)
 
 ## Ability level-up extraction rule (verified 2026-07-08)
 
-The concrete rule the ingest code (`ingest.parse.derive_ability_events`)
+The concrete rule the ingest code (`ingest::parse::derive_ability_events`)
 implements, re-confirmed against the committed test fixture
 `tests/fixtures/match_metadata_86714494.json` cross-referenced with the assets
 archive: for each `players[].items[]` entry, keep it as one **ability point**
@@ -1150,5 +1150,5 @@ is a genuine 0.
 not report is stored **NULL**, never the API's 0. That covers
 `match_players.denies`, `laning_stats.denies` and
 `account_match_summaries.denies` under `game_mode 4`. The mode → unreported-stat
-table lives in `tracker/modes.py`. Already-stored rows are corrected by
+table lives in `crates/tracker/src/modes.rs`. Already-stored rows are corrected by
 `reprocess-archive` with no API calls.

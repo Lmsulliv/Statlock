@@ -8,7 +8,7 @@ import { QueryBoundary } from '../../components/QueryBoundary'
 import { useBaselineGroup } from '../../scope/comparison'
 import type { Scope } from '../../scope/useScope'
 
-const DEFAULT_WINDOW = 20 // mirrors stats.trends.TRENDS_WINDOW_DEFAULT
+const DEFAULT_WINDOW = 20 // mirrors stats::trends::TRENDS_WINDOW_DEFAULT
 
 const fmtNum = (x: number | null) =>
   x === null ? '—' : x.toLocaleString(undefined, { maximumFractionDigits: 2 })
