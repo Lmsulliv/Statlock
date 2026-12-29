@@ -22,9 +22,9 @@ These apply to every feature slice. CLAUDE.md still applies in full; this file a
 
 ## Project constraints that matter most here
 
-- Statistics math goes in stats/ with its own tests. The API passes results through and the frontend renders them without computing anything.
+- Statistics math goes in crates/stats with its own tests. The API passes results through and the frontend renders them without computing anything.
 - Schema changes are a new numbered file in db/migrations/, registered in crates/tracker/src/migrate.rs, and documented in docs/data-model.md in the same slice. Migrations are additive unless I agree otherwise.
-- Any deadlock-api field, endpoint, or parameter that is not already in docs/api-findings.md needs a spike under spikes/ (using spikes/_api.py so the rate limit holds) and an api-findings entry before code depends on it. Tell me before running a spike that makes live requests, and say how many requests it will make.
+- Any deadlock-api field, endpoint, or parameter that is not already in docs/api-findings.md needs a spike (a small Rust program under crates/tracker/examples/, using `tracker::http::Client::for_deadlock_api` so the rate limit holds; the Python ones in spikes/ are kept as records) and an api-findings entry before code depends on it. Tell me before running a spike that makes live requests, and say how many requests it will make.
 - The web process never calls the external API. Only the ingestion worker does.
 - The presentation rules in docs/presentation-spec.md apply to every number this slice adds: a sample size is visible, the scope that produced it is printed, colour means significance and never magnitude, and an unknown value is null and never rendered as zero.
 - New API fields are additive. Do not rename or remove fields that existing screens read.
