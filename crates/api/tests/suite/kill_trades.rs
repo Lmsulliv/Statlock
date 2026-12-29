@@ -1,11 +1,15 @@
-//! Kill trades per enemy hero: raw counts in both directions on each matchup row, beside
-//! games-faced figures they must not disturb.
+//! Kill trades: raw counts in both directions. Per enemy hero, on each matchup row beside
+//! games-faced figures they must not disturb; and per enemy player, in match detail.
 
+use ingest::parse::{KnownIds, insert_match, parse_metadata};
 use rusqlite::params;
+use serde_json::json;
 
+use crate::habits::own_account;
 use crate::world::{JUNE, World, set_eras};
 use api::queries::matchups::personal_matchups;
 use api::scope::Scope;
+use api::service::matches::{Trade, match_detail};
 use api::service::matchups::{MatchupRow, matchups};
 
 const ME: i64 = 100;
@@ -123,4 +127,76 @@ fn trades_follow_every_scope_filter() {
     for (filter, scope, expected) in cases {
         assert_eq!(counts(&row(&world, scope, E1)), expected, "{filter}");
     }
+}
+
+// ── In one match, per enemy player ───────────────────────────────────────────
+
+const ONE_MATCH: i64 = 999;
+const ENEMY: i64 = 333;
+/// The hero of the enemy whose profile is private, in slot 4.
+const HIDDEN_HERO: i64 = 20;
+
+/// Me and an ally in slots 1 and 2 against slots 3 and 4, stored as the worker does.
+/// Slot 3 kills me twice and my ally once. I kill slots 3 and 4 once each. Slot 4 also
+/// dies to slot 99, which nobody has, so that is no trade.
+fn one_match_world() -> World {
+    let world = World::empty();
+    for (hero, name) in [(7, "Wraith"), (10, "McGinnis"), (15, "Bebop"), (HIDDEN_HERO, "Lash")] {
+        world.exec(
+            "INSERT INTO heroes(hero_id, name, image_url, fetched_at) VALUES (?, ?, ?, 't')",
+            params![hero, name, format!("http://img/{hero}.png")],
+        );
+    }
+    own_account(&world, ME);
+    let death = |at: i64, killer: i64| json!({ "game_time_s": at, "killer_player_slot": killer });
+    let meta = json!({ "match_info": {
+        "match_id": ONE_MATCH, "start_time": 0, "duration_s": 1800, "game_mode": 1, "winning_team": 0,
+        "average_badge_team0": 50, "average_badge_team1": 52,
+        "players": [
+            { "player_slot": 1, "account_id": ME, "hero_id": 7, "team": 0, "assigned_lane": 1,
+              "death_details": [death(420, 3), death(1300, 3)] },
+            { "player_slot": 2, "account_id": 222, "hero_id": 10, "team": 0, "assigned_lane": 2,
+              "death_details": [death(300, 3)] },
+            { "player_slot": 3, "account_id": ENEMY, "hero_id": 15, "team": 1, "assigned_lane": 1,
+              "death_details": [death(900, 1)] },
+            { "player_slot": 4, "account_id": 0, "hero_id": HIDDEN_HERO, "team": 1, "assigned_lane": 2,
+              "death_details": [death(1000, 1), death(1200, 99)] },
+        ],
+    } });
+    let body = meta.to_string();
+    insert_match(&world.db, &parse_metadata(&meta, &body, &KnownIds::default(), None, JUNE).unwrap()).unwrap();
+    world
+}
+
+/// The trades seen from `account_id`'s side, mine for None.
+fn trades_in_match(world: &World, account_id: Option<i64>) -> Vec<Trade> {
+    match_detail(&world.ctx(), ONE_MATCH, account_id, Some(1)).unwrap().unwrap().trades
+}
+
+/// (slot, I killed them, they killed me)
+fn trade_counts(trades: &[Trade]) -> Vec<(i64, i64, i64)> {
+    trades.iter().map(|t| (t.player_slot.unwrap(), t.kills_by_you_on_them, t.kills_by_them_on_you)).collect()
+}
+
+#[test]
+fn match_trades_are_with_the_enemy_team_only() {
+    assert_eq!(trade_counts(&trades_in_match(&one_match_world(), None)), [(3, 1, 2), (4, 1, 0)]);
+}
+
+#[test]
+fn an_enemy_with_a_private_profile_still_shows_their_hero() {
+    let trades = trades_in_match(&one_match_world(), None);
+    let hidden = trades.iter().find(|trade| trade.player_slot == Some(4)).unwrap();
+    assert_eq!((hidden.account_id, hidden.hero_id), (Some(0), Some(HIDDEN_HERO)));
+    assert_eq!((hidden.hero_name.as_str(), hidden.image_url.as_deref()), ("Lash", Some("http://img/20.png")));
+}
+
+#[test]
+fn match_trades_can_be_from_another_players_side() {
+    assert_eq!(trade_counts(&trades_in_match(&one_match_world(), Some(ENEMY))), [(1, 2, 1), (2, 1, 0)]);
+}
+
+#[test]
+fn an_account_that_was_not_in_the_match_has_no_trades() {
+    assert_eq!(trades_in_match(&one_match_world(), Some(99_999)), []);
 }

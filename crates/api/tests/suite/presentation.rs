@@ -359,3 +359,39 @@ mod matchups_and_items {
         assert!(oracle["badge_url"].as_str().unwrap().ends_with("rank8/badge_lg.png"));
     }
 }
+
+mod overview_page {
+    use api::scope::Scope;
+    use api::service::overview::{overview, sync_status};
+
+    use crate::world::{HERO_ME, World, json};
+
+    /// Only what a user is waiting for counts as queue depth: the backfill of an old
+    /// history and the matches not yet parsed upstream are background work.
+    #[test]
+    fn sync_status_reports_backfill_separately() {
+        let world = World::empty();
+        for (id, status) in (1..).zip(["pending", "pending", "failed", "backfill", "deferred", "fetched"]) {
+            world.exec(
+                "INSERT INTO fetch_queue(match_id, discovered_at, status) VALUES (?, '2026-06-11', ?)",
+                (id, status),
+            );
+        }
+        let status = sync_status(&world.ctx()).unwrap();
+        assert_eq!((status.backfill, status.queue["backfill"], status.queue_depth), (1, 1, 3));
+    }
+
+    #[test]
+    fn recent_matches_carry_the_hero_image() {
+        let world = World::seeded();
+        world.exec("UPDATE heroes SET image_url = 'http://img/7.png' WHERE hero_id = ?", [HERO_ME]);
+        let body = json(overview(&world.ctx(), &Scope::default(), true).unwrap());
+        let recent = body["last_matches"].as_array().unwrap();
+        assert!(!recent.is_empty());
+        for row in recent {
+            // A hero without art still has the key.
+            let expected = if row["hero_id"] == HERO_ME { "http://img/7.png".into() } else { serde_json::Value::Null };
+            assert_eq!(row.get("image_url"), Some(&expected));
+        }
+    }
+}

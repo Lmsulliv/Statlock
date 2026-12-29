@@ -70,6 +70,20 @@ fn coverage_reports_a_waiting_request() {
     assert_eq!(coverage(&server, ME)["discovery_requested"], true);
 }
 
+/// The progress poll also asks for a check of a stale account, like opening the Overview.
+#[test]
+fn polling_progress_files_a_request_only_for_a_stale_account() {
+    for (synced_ago, expected) in [(Some(TimeDelta::hours(2)), 1), (Some(TimeDelta::zero()), 0), (None, 0)] {
+        let server = Server::local();
+        match synced_ago {
+            Some(ago) => synced(&server, ME, ago),
+            None => server.world.exec("INSERT INTO sync_state(account_id) VALUES (?)", [ME]),
+        }
+        server.client().get(&format!("/api/accounts/{ME}/progress")).ok();
+        assert_eq!(requests(&server, ME), expected, "{synced_ago:?}");
+    }
+}
+
 #[test]
 fn an_owners_refresh_files_one_request() {
     let server = Server::local();

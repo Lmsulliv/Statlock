@@ -1,10 +1,11 @@
 //! The account importer, POST /api/accounts. It only records the account; the worker
 //! fetches its matches later.
 
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 
 use crate::http::Server;
+use crate::world::{JUNE, ME};
 
 const ACCOUNT_ID: i64 = 891_231_519;
 const STEAMID64: &str = "76561198851497247";
@@ -87,4 +88,32 @@ fn adding_with_a_name_writes_a_label() {
         })
         .unwrap();
     assert_eq!(label, "smurf");
+}
+
+/// The account switcher's list. The accounts are inserted with mine last.
+#[test]
+fn accounts_are_listed_with_my_own_first() {
+    let server = Server::local();
+    let other = 900_001;
+    server.world.exec("DELETE FROM user_accounts", []);
+    server
+        .world
+        .exec("INSERT INTO tracked_accounts(account_id, is_self, added_at) VALUES (?, 0, ?)", params![other, JUNE]);
+    for (account, is_self) in [(other, 0), (ME, 1)] {
+        server.world.exec(
+            "INSERT INTO user_accounts(user_id, account_id, is_self, added_at) VALUES (1, ?, ?, ?)",
+            params![account, is_self, JUNE],
+        );
+    }
+    server.world.exec(
+        "INSERT INTO account_labels(user_id, account_id, display_name, updated_at) VALUES (1, ?, 'Smurf', ?)",
+        params![other, JUNE],
+    );
+    assert_eq!(
+        server.client().get("/api/accounts").ok(),
+        json!([
+            { "account_id": ME, "display_name": "1", "is_self": true },
+            { "account_id": other, "display_name": "Smurf", "is_self": false },
+        ])
+    );
 }

@@ -13,6 +13,7 @@ use api::queries::abilities::ability_path_population;
 use api::queries::ingest_version;
 use api::scope::Scope;
 use api::service::item_page::cached_bought_against;
+use api::service::metrics::cached_baseline_performance;
 use api::service::skill_order::cached_ability_paths;
 use stats::ability_order::path_summary;
 
@@ -87,6 +88,16 @@ fn every_field_the_population_filters_on_is_in_the_key() {
         read_paths(&world, scope, *hero_id);
     }
     assert_eq!(hits_and_misses(&world), (0, 1 + others.len() as u64));
+}
+
+/// The baseline of my overall row pools the heroes I played.
+#[test]
+fn the_heroes_i_played_are_in_the_performance_key() {
+    let world = world_with_a_match();
+    for heroes in [&[7][..], &[7, 8]] {
+        cached_baseline_performance(&world.ctx(), &account(1), heroes).unwrap();
+    }
+    assert_eq!(hits_and_misses(&world), (0, 2));
 }
 
 #[test]

@@ -34,6 +34,7 @@ mod profile_privacy;
 mod provisional;
 mod public_profile;
 mod rank_names;
+mod rank_series;
 mod ranked_seasons;
 mod recurring_players;
 mod spa_meta;
