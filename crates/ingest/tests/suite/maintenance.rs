@@ -550,3 +550,21 @@ fn refreshing_assets_leaves_legacy_ranks_untouched() {
     assert_eq!(seasonal.len(), 12);
     assert!(seasonal.iter().any(|(tier, name, ..)| (*tier, name.as_str()) == (5, "Mystic")));
 }
+
+/// One failing endpoint must not cost the others their refresh, or the whole nightly run.
+#[test]
+fn a_failing_assets_endpoint_is_skipped_and_archived() {
+    let db = TestDb::new();
+    let client = FakeClient::new();
+    client.add("/v1/assets/heroes", [status(503, "down")]);
+    client.add("/v1/assets/items", [ok(fixture_text("assets_items_match.json"))]);
+    client.add("/v1/assets/ranks", [ok(fixture_text("assets_ranks_seasonal.json"))]);
+
+    refresh_assets(&db, &client, noon()).unwrap();
+
+    assert_eq!(db.count("SELECT COUNT(*) FROM heroes"), 0);
+    assert!(db.count("SELECT COUNT(*) FROM items") > 0);
+    assert!(db.count("SELECT COUNT(*) FROM abilities") > 0);
+    assert_eq!(db.count("SELECT COUNT(*) FROM ranks WHERE rank_system = 'seasonal'"), 12);
+    assert_eq!(db.count("SELECT COUNT(*) FROM raw_api_responses"), 3);
+}

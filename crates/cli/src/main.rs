@@ -40,7 +40,7 @@ enum Command {
     },
     /// Create a database, or bring it to the newest schema
     Migrate { db: PathBuf },
-    /// Reload heroes, items, abilities and ranks from the assets API
+    /// Reload heroes, items and abilities from the assets API
     RefreshAssets { db: PathBuf },
     /// Fetch match data, and manage what is fetched
     Ingest(IngestArgs),

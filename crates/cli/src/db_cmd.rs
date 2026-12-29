@@ -37,11 +37,13 @@ pub fn migrate(out: &mut dyn Write, path: &Path) -> CliResult {
 pub fn refresh_assets(out: &mut dyn Write, path: &Path, config: &Config) -> CliResult {
     let client = Client::for_deadlock_api(config)?;
     let conn = open_migrated(out, path)?;
-    tracker::refresh_assets::refresh_assets(&conn, &client, SystemClock.now())?;
-    for table in ["heroes", "items", "abilities", "ranks"] {
-        let rows: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))?;
-        writeln!(out, "  {table}: {rows}")?;
-    }
+    let loaded = tracker::refresh_assets::refresh_assets(&conn, &client, SystemClock.now())?;
+    writeln!(out, "  loaded {} heroes", loaded.heroes)?;
+    writeln!(
+        out,
+        "  loaded {} shop items and {} abilities (out of {} total)",
+        loaded.shop_items, loaded.abilities, loaded.item_entries
+    )?;
     Ok(())
 }
 

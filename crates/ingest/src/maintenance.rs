@@ -10,8 +10,10 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::{Connection, OptionalExtension};
+use serde_json::Value;
 use tracker::config::Config;
-use tracker::http::HttpGet;
+use tracker::http::{BASE_URL, HttpGet, archive_response};
+use tracker::reference::{load_abilities, load_heroes, load_items, load_ranks};
 use tracker::time::{Clock, to_iso};
 
 use crate::drain::GAVE_UP_ERROR;
@@ -86,9 +88,32 @@ pub(crate) fn set_worker_meta(conn: &Connection, key: &str, value: &str) -> rusq
     Ok(())
 }
 
-/// Reload heroes, items, abilities and ranks from the assets API.
+type Loader = fn(&Connection, &[Value], &str) -> rusqlite::Result<()>;
+
+/// Each assets endpoint and what is loaded from it. Items and abilities share a response.
+const ASSETS: [(&str, &[Loader]); 3] =
+    [("heroes", &[load_heroes]), ("items", &[load_items, load_abilities]), ("ranks", &[load_ranks])];
+
+/// Reload heroes, items, abilities and ranks from the assets API, archiving each answer
+/// first. An endpoint that answers with an error keeps its old rows until tomorrow and
+/// does not hold up the others, unlike in the `statlock refresh-assets` command, where
+/// somebody is there to read the failure.
 pub fn refresh_assets(conn: &Connection, client: &dyn HttpGet, now: DateTime<Utc>) -> Result<()> {
-    tracker::refresh_assets::refresh_assets(conn, client, now).map_err(|e| Error::Shape(format!("assets: {e}")))?;
+    let fetched_at = to_iso(now);
+    for (what, loaders) in ASSETS {
+        let url = format!("{BASE_URL}/v1/assets/{what}");
+        let response = client.get(&url)?;
+        archive_response(conn, &url, response.status, &response.body, &fetched_at)?;
+        if response.status != 200 {
+            tracing::warn!("assets: {what} HTTP {}", response.status);
+            continue;
+        }
+        let rows: Vec<Value> =
+            serde_json::from_str(&response.body).map_err(|e| Error::Shape(format!("assets: {what}: {e}")))?;
+        for load in loaders {
+            load(conn, &rows, &fetched_at)?;
+        }
+    }
     Ok(())
 }
 
