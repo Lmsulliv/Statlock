@@ -8,6 +8,10 @@
 //! - "no replay salts yet" is nobody's fault. Such a match is deferred: retried hourly,
 //!   after all other work, without spending attempts, and given up after 14 days.
 //!
+//! deadlock-api answers from its own store, or else asks Steam, which has a quota of a few
+//! matches an hour. So every match is first looked up in the store only. The ones that are
+//! not there are deferred too, and use the Steam quota in order of importance.
+//!
 //! A pause is a time in `worker_meta`, never a sleep: discovery, maintenance and
 //! baselines go on meanwhile, and a restart doesn't forget it.
 
@@ -20,7 +24,7 @@ use tracker::db::{placeholders, query_all};
 use tracker::http::{BASE_URL, HttpGet, HttpResponse, archive_response, rate_limit_wait_s};
 use tracker::time::{Clock, iso_to_unix, to_iso};
 
-use crate::maintenance::{after, extend_pause, paused_until};
+use crate::maintenance::{after, paused_until, set_worker_meta, worker_meta};
 use crate::parse::{ParsedMatch, insert_match, parse_body};
 use crate::{Error, Result};
 
@@ -35,9 +39,14 @@ const TRANSIENT_CAP_S: f64 = 3_600.0;
 const TRANSIENT_ERROR: &str = "transient";
 /// The wait after a 429 that names no time: the API's quota window.
 const RATE_LIMIT_WAIT_S: f64 = 3_600.0;
-/// `last_error` of a match that got a 429, which shows it needs the Steam quota.
+/// Added to a metadata URL: answer from deadlock-api's store, never ask Steam.
+pub const STORED_ONLY: &str = "?disable_steam=true";
+const NOT_STORED_ERROR: &str = "not stored";
+/// How long after its discovery an urgent match is looked up in the store every hour while
+/// Steam can't be asked: other players' uploads of a game mostly come soon after it.
+const RECENT_S: f64 = 2.0 * 24.0 * 3_600.0;
 const RATE_LIMITED_ERROR: &str = "rate limited";
-/// `worker_meta` key: until when matches likely to need the Steam quota must wait.
+/// `worker_meta` key: until when no call that may ask Steam is made.
 const STEAM_QUOTA_KEY: &str = "steam_quota_paused_until";
 /// `worker_meta` key: until when no metadata call is made at all.
 const METADATA_KEY: &str = "metadata_paused_until";
@@ -58,6 +67,8 @@ pub enum Outcome {
     Fetched,
     /// The match's fault; retried after a growing backoff.
     Failed,
+    /// Not in deadlock-api's store; waits for its turn to ask Steam.
+    NotStored,
     /// Not parsed upstream yet; retried hourly.
     Deferred,
     /// Given up on.
@@ -97,6 +108,13 @@ pub struct DrainWorker<'a> {
     transient_strikes: u32,
     rate_limit_strikes: u32,
     assets_refreshed: bool,
+}
+
+/// Where a metadata call may look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Store,
+    StoreThenSteam,
 }
 
 /// The queue columns a step needs.
@@ -140,8 +158,8 @@ impl<'a> DrainWorker<'a> {
 
     /// Process one eligible match, or None if nothing is eligible.
     pub fn step(&mut self) -> Result<Option<Outcome>> {
-        let Some(row) = self.next_row()? else { return Ok(None) };
-        let outcome = self.fetch_and_handle(&row)?;
+        let Some((row, source)) = self.next_row()? else { return Ok(None) };
+        let outcome = self.fetch_and_handle(&row, source)?;
         self.stamp_last_drained(&row)?;
         Ok(Some(outcome))
     }
@@ -150,43 +168,47 @@ impl<'a> DrainWorker<'a> {
 
     /// The match the next step would fetch.
     pub fn next_match_id(&self) -> Result<Option<i64>> {
-        Ok(self.next_row()?.map(|row| row.match_id))
+        Ok(self.next_row()?.map(|(row, _)| row.match_id))
     }
 
-    /// The first non-empty of four tiers: prioritized work, other fresh work (oldest
-    /// discovery first), the backfill of a first import, deferred matches. Within an
-    /// account the newest match goes first: it is what the user came for, and the oldest
-    /// are the likeliest to have no replay salts.
+    /// The first non-empty of these tiers, and where to look:
+    /// 1. prioritized work, then other fresh work (oldest discovery first): the store;
+    /// 2. deferred matches, unless Steam can't be asked: the store, then Steam;
+    /// 3. recent deferred matches, if Steam can't be asked: the store;
+    /// 4. the backfill of a first import: the store.
     ///
-    /// The API answers from its cache, or else asks Steam, which has a quota of a few
-    /// matches an hour. While that is used up, only matches that may well be cached are
-    /// tried: every refused call would push the end of the quota window further away.
-    fn next_row(&self) -> Result<Option<QueueRow>> {
+    /// Within an account the newest match goes first: it is what the user came for, and
+    /// the oldest are the likeliest to have no replay salts.
+    fn next_row(&self) -> Result<Option<(QueueRow, Source)>> {
         let time = self.clock.now();
         if paused_until(self.conn, METADATA_KEY, time)? {
             return Ok(None);
         }
-        let quota_used_up = paused_until(self.conn, STEAM_QUOTA_KEY, time)?;
-        let fresh = if quota_used_up {
-            format!("({FRESH} AND COALESCE(last_error, '') != '{RATE_LIMITED_ERROR}')")
-        } else {
-            FRESH.to_string()
-        };
         let now = Value::from(to_iso(time));
-        if let Some(row) = self.fair_pick(&format!("{fresh} AND priority > 0"), std::slice::from_ref(&now))? {
-            return Ok(Some(row));
+        if let Some(row) = self.fair_pick(&format!("{FRESH} AND priority > 0"), std::slice::from_ref(&now))? {
+            return Ok(Some((row, Source::Store)));
         }
-        let unprioritized = format!("{fresh} AND priority = 0 ORDER BY discovered_at, match_id DESC");
+        let unprioritized = format!("{FRESH} AND priority = 0 ORDER BY discovered_at, match_id DESC");
         if let Some(row) = self.first_row(&unprioritized, std::slice::from_ref(&now))? {
-            return Ok(Some(row));
+            return Ok(Some((row, Source::Store)));
         }
-        if quota_used_up {
-            return Ok(None);
+        if paused_until(self.conn, STEAM_QUOTA_KEY, time)? {
+            let recent = Value::from(to_iso(after(time, -RECENT_S)));
+            let condition = "status = 'deferred' AND next_retry_at <= ? AND priority > 0 AND discovered_at >= ?
+                             ORDER BY next_retry_at, match_id DESC";
+            if let Some(row) = self.first_row(condition, &[now, recent])? {
+                return Ok(Some((row, Source::Store)));
+            }
+        } else {
+            // Those Steam has not refused yet come first. Behind them, the many old matches
+            // it always refuses would use up the quota for days.
+            let condition = "status = 'deferred' AND next_retry_at <= ?
+                             ORDER BY deferred_since IS NOT NULL, priority DESC, next_retry_at, match_id DESC";
+            if let Some(row) = self.first_row(condition, &[now])? {
+                return Ok(Some((row, Source::StoreThenSteam)));
+            }
         }
-        if let Some(row) = self.fair_pick("status = 'backfill'", &[])? {
-            return Ok(Some(row));
-        }
-        self.first_row("status = 'deferred' AND next_retry_at <= ? ORDER BY next_retry_at, match_id", &[now])
+        Ok(self.fair_pick("status = 'backfill'", &[])?.map(|row| (row, Source::Store)))
     }
 
     /// The first queue row for a WHERE condition, with an optional ORDER BY after it.
@@ -244,14 +266,18 @@ impl<'a> DrainWorker<'a> {
 
     // ── Fetching ─────────────────────────────────────────────────────────────
 
-    fn fetch_and_handle(&mut self, row: &QueueRow) -> Result<Outcome> {
+    fn fetch_and_handle(&mut self, row: &QueueRow, source: Source) -> Result<Outcome> {
         let match_id = row.match_id;
-        let url = format!("{BASE_URL}/v1/matches/{match_id}/metadata");
+        let ask_steam = source == Source::StoreThenSteam;
+        let url = format!("{BASE_URL}/v1/matches/{match_id}/metadata{}", if ask_steam { "" } else { STORED_ONLY });
         let fetched_at = to_iso(self.clock.now());
         let response = match self.client.get(&url) {
             Ok(response) => response,
             Err(e) => {
                 tracing::warn!("match {match_id}: network error ({e}) -> transient");
+                if ask_steam {
+                    return self.steam_unavailable(row, TRANSIENT_ERROR, TRANSIENT_RETRY_S as f64, &fetched_at);
+                }
                 return self.transient_failure(row, 0.0, &fetched_at);
             }
         };
@@ -267,11 +293,21 @@ impl<'a> DrainWorker<'a> {
         }
         archive_response(self.conn, &url, response.status, &response.body, &fetched_at)?;
         match response.status {
+            429 if ask_steam => {
+                self.steam_unavailable(row, RATE_LIMITED_ERROR, quota_wait_s(&response), &fetched_at)?;
+                Ok(Outcome::RateLimited)
+            }
             429 => self.rate_limited(row, &response, &fetched_at),
+            500.. if ask_steam => {
+                let wait_s = rate_limit_wait_s(&response, 0.0).max(TRANSIENT_RETRY_S as f64);
+                self.steam_unavailable(row, TRANSIENT_ERROR, wait_s, &fetched_at)
+            }
             500.. => {
                 tracing::warn!("match {match_id}: HTTP {} -> transient", response.status);
                 self.transient_failure(row, rate_limit_wait_s(&response, 0.0), &fetched_at)
             }
+            // Whatever the store says, Steam has the last word.
+            _ if !ask_steam => self.not_stored(row, &fetched_at),
             _ if is_not_parsed(&response) => self.defer(row, &fetched_at),
             status => self.match_fault(row, &format!("HTTP {status}"), &fetched_at),
         }
@@ -377,6 +413,40 @@ impl<'a> DrainWorker<'a> {
         Ok(Outcome::Failed)
     }
 
+    /// Not in the store. It waits for its turn to ask Steam, or for the next look-up.
+    /// `deferred_since` stays unset: the 14 days start when Steam has said no.
+    fn not_stored(&self, row: &QueueRow, fetched_at: &str) -> Result<Outcome> {
+        let now = to_iso(self.clock.now());
+        let steam_back = worker_meta(self.conn, STEAM_QUOTA_KEY)?.unwrap_or_default();
+        // Its turn may come as soon as Steam can be asked. Text order is time order.
+        let next_try = steam_back.max(now).min(self.after(DEFERRED_RETRY_S as f64));
+        self.set_deferred(row, &next_try, NOT_STORED_ERROR, fetched_at)?;
+        tracing::info!("match {} -> deferred (not stored, next try at {next_try})", row.match_id);
+        Ok(Outcome::NotStored)
+    }
+
+    /// The Steam quota is used up, or Steam is in trouble. Nobody asks it for `wait_s`;
+    /// look-ups in the store go on.
+    fn steam_unavailable(&self, row: &QueueRow, error: &str, wait_s: f64, fetched_at: &str) -> Result<Outcome> {
+        let until = self.after(wait_s);
+        // A used up quota says nothing about this match. Any other failure might be about it,
+        // so it waits an hour at least, or it could be first in line every time.
+        let match_wait_s = if error == RATE_LIMITED_ERROR { wait_s } else { wait_s.max(DEFERRED_RETRY_S as f64) };
+        self.set_deferred(row, &self.after(match_wait_s), error, fetched_at)?;
+        set_worker_meta(self.conn, STEAM_QUOTA_KEY, &until)?;
+        tracing::warn!("match {}: Steam unavailable ({error}), not asking until {until}", row.match_id);
+        Ok(Outcome::Transient)
+    }
+
+    fn set_deferred(&self, row: &QueueRow, next_try: &str, error: &str, fetched_at: &str) -> rusqlite::Result<()> {
+        self.conn.execute(
+            "UPDATE fetch_queue SET status = 'deferred', last_attempt_at = ?, next_retry_at = ?, last_error = ?
+             WHERE match_id = ?",
+            (fetched_at, next_try, error, row.match_id),
+        )?;
+        Ok(())
+    }
+
     /// Not parsed upstream yet. `deferred_since` is set once, so the 14 days count from
     /// the first deferral.
     fn defer(&self, row: &QueueRow, fetched_at: &str) -> Result<Outcome> {
@@ -402,24 +472,22 @@ impl<'a> DrainWorker<'a> {
         Ok(Outcome::Deferred)
     }
 
-    /// A 429: this match needs a quota that is used up. It is retried when the quota is
-    /// back, without spending an attempt, and so is everything else likely to need it.
+    /// A 429 for a look-up in the store, which has a generous limit of its own. Retry when
+    /// it is back, without spending an attempt. Too many in a row pause the loop.
     fn rate_limited(&mut self, row: &QueueRow, response: &HttpResponse, fetched_at: &str) -> Result<Outcome> {
         let match_id = row.match_id;
         let until = self.after(quota_wait_s(response));
-        // A deferred match stays deferred, or it would jump the queue.
         self.conn.execute(
             "UPDATE fetch_queue SET status = CASE status WHEN 'deferred' THEN 'deferred' ELSE 'failed' END,
                                     last_attempt_at = ?, next_retry_at = ?, last_error = ?
              WHERE match_id = ?",
             (fetched_at, &until, RATE_LIMITED_ERROR, match_id),
         )?;
-        extend_pause(self.conn, STEAM_QUOTA_KEY, &until)?;
         tracing::warn!("match {match_id}: HTTP 429, retry at {until} (attempts unchanged)");
         self.rate_limit_strikes += 1;
         if self.rate_limit_strikes >= STRIKE_LIMIT {
             tracing::warn!("{STRIKE_LIMIT} HTTP 429s in a row, pausing metadata calls until {until}");
-            extend_pause(self.conn, METADATA_KEY, &until)?;
+            set_worker_meta(self.conn, METADATA_KEY, &until)?;
             self.rate_limit_strikes = 0;
         }
         Ok(Outcome::RateLimited)
@@ -444,7 +512,7 @@ impl<'a> DrainWorker<'a> {
         if strikes >= STRIKE_LIMIT {
             let until = self.after(STRIKE_PAUSE_S);
             tracing::warn!("circuit breaker: {strikes} transient failures in a row, pausing metadata until {until}");
-            extend_pause(self.conn, METADATA_KEY, &until)?;
+            set_worker_meta(self.conn, METADATA_KEY, &until)?;
             self.transient_strikes = 0;
         }
         Ok(Outcome::Transient)

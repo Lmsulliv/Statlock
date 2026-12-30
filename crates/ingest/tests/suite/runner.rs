@@ -273,12 +273,13 @@ fn baselines_wait_for_an_empty_queue_and_run_one_span_per_pass() {
     client.add("/metadata", [status(404, "not found")]); // one attempt each, then not due
     add_baseline_routes(&client);
 
-    run_daemon(&db, &client, &test_config(&db), &clock, Some(5)).unwrap();
+    run_daemon(&db, &client, &test_config(&db), &clock, Some(7)).unwrap();
 
-    // Two passes drain, two refresh a span each without sleeping, and the last idles.
+    // Four passes drain (each match is looked up, then Steam is asked), two refresh a span
+    // each without sleeping, and the last idles.
     let calls = client.calls();
-    assert_eq!(calls.len(), 2 + 2 * CALLS_PER_SPAN);
-    assert!(calls[..2].iter().all(|url| url.contains("/metadata")));
+    assert_eq!(calls.len(), 4 + 2 * CALLS_PER_SPAN);
+    assert!(calls[..4].iter().all(|url| url.contains("/metadata")));
     assert_eq!(clock.sleeps(), [IDLE_SLEEP_S]);
 }
 

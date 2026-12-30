@@ -94,14 +94,6 @@ pub(crate) fn paused_until(conn: &Connection, key: &str, now: DateTime<Utc>) -> 
     Ok(worker_meta(conn, key)?.is_some_and(|until| to_iso(now) < until))
 }
 
-/// Pause `key` until `until`, or for longer if it already is.
-pub(crate) fn extend_pause(conn: &Connection, key: &str, until: &str) -> rusqlite::Result<()> {
-    if worker_meta(conn, key)?.is_some_and(|current| current.as_str() >= until) {
-        return Ok(());
-    }
-    set_worker_meta(conn, key, until)
-}
-
 /// `seconds` after `now`, limited to 30 days so that no value a server sends can
 /// overflow a date.
 pub(crate) fn after(now: DateTime<Utc>, seconds: f64) -> DateTime<Utc> {

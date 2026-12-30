@@ -435,7 +435,7 @@ CREATE TABLE fetch_queue (
 This is what makes the automated, steady-pace pulling you described work. The loop is:
 
 1. **Discover.** Hit match history for each tracked account, insert any unseen match IDs into `fetch_queue`, advance `last_match_id`. A first import queues its newest 50 as priority-1 `pending` and the rest as `backfill` (see the ingestion spec's Loop 1).
-2. **Drain.** A worker pulls `pending` rows at a polite fixed rate (e.g. one metadata fetch every few seconds with jitter), writes to the match tables, and marks the row `fetched`. Selection is tiered (priority-1 fair across accounts and newest-first, then priority-0, then `backfill`, then `deferred`); see the ingestion spec's Loop 2.
+2. **Drain.** A worker pulls `pending` rows at a polite fixed rate (e.g. one metadata fetch every few seconds with jitter), writes to the match tables, and marks the row `fetched`. Selection is tiered (priority-1 fair across accounts and newest-first, then priority-0, then `deferred`, then `backfill`); see the ingestion spec's Loop 2.
 3. **Retry with backoff.** Failed rows increment `attempts`; give up after N tries and mark `unavailable`. This handles the exact situation you're in now where old matches aren't fetchable yet because of Valve's match report unlock throttle. A nightly job can flip stale `unavailable` rows back to `pending`, so when you unlock more old reports, the tracker picks them up automatically with zero manual work.
 
 ### account_match_summaries (schema v17)

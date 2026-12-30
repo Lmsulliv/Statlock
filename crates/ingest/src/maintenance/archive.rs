@@ -11,6 +11,7 @@ use tracker::http::BASE_URL;
 use tracker::rawstore;
 
 use crate::Result;
+use crate::drain::STORED_ONLY;
 
 pub const BATCH_SIZE: usize = 500;
 /// Smaller, because each body is over 1 MB and is compressed inside the transaction. One
@@ -40,12 +41,16 @@ fn duplicate_metadata_ids(conn: &Connection, limit: usize) -> rusqlite::Result<V
     query_all(
         conn,
         "SELECT r.id FROM raw_api_responses r
-          WHERE r.status_code = 200 AND r.url LIKE '%/v1/matches/%/metadata'
+          WHERE r.status_code = 200 AND r.url LIKE '%/v1/matches/%/metadata%'
             AND EXISTS (SELECT 1 FROM matches m
-                         WHERE r.url = ? || m.match_id || '/metadata'
+                         WHERE replace(r.url, ?, '') = ? || m.match_id || '/metadata'
                            AND m.raw_json IS NOT NULL AND length(m.raw_json) > 0)
           LIMIT ?",
-        &[Value::from(format!("{BASE_URL}/v1/matches/")), Value::from(limit as i64)],
+        &[
+            Value::from(STORED_ONLY.to_string()),
+            Value::from(format!("{BASE_URL}/v1/matches/")),
+            Value::from(limit as i64),
+        ],
         |row| row.get(0),
     )
 }

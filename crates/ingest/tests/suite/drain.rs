@@ -11,12 +11,14 @@ use ingest::drain::{
 use rusqlite::Connection;
 use rusqlite::types::Value as Sql;
 use serde_json::json;
-use tracker::http::{HttpGet, HttpResponse, NetworkError, archive_response};
+use tracker::http::{BASE_URL, HttpGet, HttpResponse, NetworkError, archive_response};
 use tracker::testing::{FakeClient, ManualClock, TestDb, fixture_text, load_fixture, network_error, ok, status};
 use tracker::time::{Clock, to_iso};
 
 use crate::discovery::{BROTHER, ME, import_history, track};
 use crate::parse::{seed_assets, seed_heroes, stored_body};
+
+type Response = Result<HttpResponse, NetworkError>;
 
 const MATCH: i64 = 86714494;
 const UNKNOWN_HERO: i64 = 9999;
@@ -108,6 +110,29 @@ fn metadata_client(response: Result<HttpResponse, NetworkError>) -> FakeClient {
     client
 }
 
+/// The real answer for a match that is not stored (spike 16).
+fn not_stored() -> Result<HttpResponse, NetworkError> {
+    status(404, r#"{"status":404,"error":"Match salts not found in Clickhouse and Steam fallback is disabled"}"#)
+}
+
+/// A match that is not stored, so that only a call that may ask Steam gets `answers`.
+fn add_steam_route(client: &FakeClient, match_id: i64, answers: impl IntoIterator<Item = Response>) {
+    client.add(&format!("/v1/matches/{match_id}/metadata?disable_steam=true"), [not_stored()]);
+    client.add(&format!("/v1/matches/{match_id}/metadata"), answers);
+}
+
+fn steam_client(response: Response) -> FakeClient {
+    let client = FakeClient::new();
+    add_steam_route(&client, MATCH, [response]);
+    client
+}
+
+/// The ids of the metadata calls that could reach Steam, in order.
+fn asked_steam(client: &FakeClient) -> Vec<i64> {
+    let calls = client.calls_matching("/metadata");
+    calls.iter().filter_map(|url| url.strip_suffix("/metadata")?.rsplit('/').next()?.parse().ok()).collect()
+}
+
 fn in_seconds(clock: &ManualClock, seconds: i64) -> String {
     to_iso(clock.now() + TimeDelta::seconds(seconds))
 }
@@ -170,38 +195,103 @@ fn a_429_reschedules_its_match_without_an_attempt_or_a_sleep() {
     for (response, wait_s) in cases {
         let (db, clock) = (populated_db(), ManualClock::default());
         enqueue(&db, MATCH, &clock, &[]);
-        let client = metadata_client(response);
-        assert_eq!(worker(&db, &client, &clock).step().unwrap(), Some(Outcome::RateLimited));
+        let client = steam_client(response);
+        assert_eq!(worker(&db, &client, &clock).drain(None).unwrap(), 2);
         let row = queue_row(&db, MATCH);
-        assert_eq!((row.status.as_str(), row.attempts), ("failed", 0));
+        assert_eq!((row.status.as_str(), row.attempts, row.deferred_since), ("deferred", 0, None));
         assert_eq!(row.next_retry_at, Some(in_seconds(&clock, wait_s)));
         assert!(clock.sleeps().is_empty(), "the other loops must go on");
     }
 }
 
-/// The quota is for matches that need Steam. Cached ones are served all the same
-/// (docs/api-findings.md), and a new match is the likeliest to be cached.
+/// Only the matches that are not stored need the quota, so everything else goes on
+/// without it, old matches too.
 #[test]
-fn after_a_429_only_new_matches_are_fetched_until_the_quota_is_back() {
+fn stored_matches_are_fetched_while_the_steam_quota_is_used_up() {
     let (db, clock) = (populated_db(), ManualClock::default());
-    let past = text(&in_seconds(&clock, -60));
     enqueue(&db, 104, &clock, &[("priority", Sql::Integer(1))]);
     enqueue(&db, 103, &clock, &[("priority", Sql::Integer(1))]);
     enqueue(&db, 102, &clock, &[("status", text("backfill"))]);
-    enqueue(&db, 101, &clock, &[("status", text("deferred")), ("next_retry_at", past)]);
+    enqueue(&db, 101, &clock, &[("status", text("backfill"))]);
     let client = FakeClient::new();
-    client.add("/v1/matches/104/", [status(429, IP_QUOTA), ok(metadata_body(104))]);
-    for match_id in 101..=103 {
+    add_steam_route(&client, 104, [status(429, IP_QUOTA), ok(metadata_body(104))]);
+    add_steam_route(&client, 101, [ok(metadata_body(101))]);
+    for match_id in [102, 103] {
         client.add(&format!("/v1/matches/{match_id}/"), [ok(metadata_body(match_id))]);
     }
-    assert_eq!(worker(&db, &client, &clock).drain(None).unwrap(), 2);
-    assert_eq!(queue_row(&db, 103).status, "fetched");
+    worker(&db, &client, &clock).drain(None).unwrap();
+    assert_eq!((queue_row(&db, 103).status, queue_row(&db, 102).status), ("fetched".into(), "fetched".into()));
+    assert_eq!(asked_steam(&client), [104], "one refusal, and then nobody asks again");
     // A restarted worker still knows.
     assert_eq!(worker(&db, &client, &clock).step().unwrap(), None);
 
     clock.advance(3600.0);
-    assert_eq!(worker(&db, &client, &clock).drain(None).unwrap(), 3);
+    worker(&db, &client, &clock).drain(None).unwrap();
+    assert_eq!(asked_steam(&client), [104, 104, 101]);
     assert_eq!(db.count("SELECT COUNT(*) FROM fetch_queue WHERE status = 'fetched'"), 4);
+}
+
+/// The quota is a few matches an hour, so the order decides who waits for days.
+#[test]
+fn steam_is_asked_for_matches_it_has_not_refused_yet_and_for_new_games_first() {
+    let (db, clock) = (populated_db(), ManualClock::default());
+    let due = text(&to_iso(clock.now()));
+    let waiting =
+        |priority| [("status", text("deferred")), ("next_retry_at", due.clone()), ("priority", Sql::Integer(priority))];
+    enqueue_deferred(&db, 5, &clock, &in_seconds(&clock, -7200)); // refused before
+    set(&db, 5, "priority", Sql::Integer(1));
+    enqueue(&db, 1, &clock, &waiting(0));
+    enqueue(&db, 2, &clock, &waiting(0));
+    enqueue(&db, 3, &clock, &waiting(1));
+    enqueue(&db, 4, &clock, &[("status", text("backfill"))]);
+    let client = FakeClient::new();
+    client.add("/metadata", [salts_400()]);
+    worker(&db, &client, &clock).drain(Some(4)).unwrap();
+    assert_eq!(asked_steam(&client), [3, 2, 1, 5]);
+}
+
+/// Uploads of a fresh game's data often arrive within hours, and looking costs no quota.
+#[test]
+fn a_recent_game_is_looked_up_every_hour_while_the_quota_is_used_up() {
+    let (db, clock) = (populated_db(), ManualClock::default());
+    let far = in_seconds(&clock, 5 * 86400);
+    db.execute("INSERT INTO worker_meta(key, value) VALUES ('steam_quota_paused_until', ?)", [&far]).unwrap();
+    enqueue(&db, 200, &clock, &[("priority", Sql::Integer(1))]);
+    enqueue(&db, 100, &clock, &[("status", text("backfill"))]);
+    let client = metadata_client(not_stored());
+    let mut drain = worker(&db, &client, &clock);
+    assert_eq!(drain.drain(None).unwrap(), 2);
+    clock.advance(3600.0);
+    assert_eq!((drain.next_match_id().unwrap(), drain.drain(None).unwrap()), (Some(200), 1)); // not the old one
+    clock.advance(3.0 * 86400.0);
+    assert_eq!(drain.step().unwrap(), None, "no longer recent");
+    assert!(asked_steam(&client).is_empty());
+    assert_eq!((queue_row(&db, 200).status.as_str(), queue_row(&db, 200).attempts), ("deferred", 0));
+}
+
+/// Trouble at Steam says nothing about the matches deadlock-api has stored.
+#[test]
+fn a_busy_steam_pauses_only_the_calls_that_need_it() {
+    let headers = vec![("Retry-After".to_string(), "900".to_string())];
+    let busy = Ok(HttpResponse { status: 503, headers, body: String::new() });
+    for (answer, wait_s) in [(busy, 900.0), (network_error("timed out"), 300.0)] {
+        let (db, clock) = (populated_db(), ManualClock::default());
+        enqueue(&db, 101, &clock, &[("priority", Sql::Integer(1))]);
+        enqueue(&db, 100, &clock, &[("priority", Sql::Integer(1))]);
+        enqueue(&db, 99, &clock, &[("status", text("backfill"))]);
+        let client = FakeClient::new();
+        add_steam_route(&client, 101, [answer]);
+        add_steam_route(&client, 100, [ok(metadata_body(100))]);
+        client.add("/v1/matches/99/", [ok(metadata_body(99))]);
+        let mut drain = worker(&db, &client, &clock);
+        drain.drain(None).unwrap();
+        assert_eq!((asked_steam(&client), queue_row(&db, 99).status), (vec![101], "fetched".to_string()));
+        assert_eq!((queue_row(&db, 101).status.as_str(), queue_row(&db, 101).attempts), ("deferred", 0));
+        assert_eq!(drain.transient_strikes(), 0);
+        clock.advance(wait_s);
+        drain.step().unwrap();
+        assert_eq!(asked_steam(&client), [101, 100]);
+    }
 }
 
 #[test]
@@ -213,21 +303,6 @@ fn a_deferred_match_stays_deferred_after_a_429() {
     let row = queue_row(&db, MATCH);
     assert_eq!((row.status.as_str(), row.deferred_since), ("deferred", Some(since)));
     assert_eq!(row.next_retry_at, Some(in_seconds(&clock, 3600)));
-}
-
-/// The shared quota clears in a minute; ours is still used up after that.
-#[test]
-fn a_short_wait_does_not_cut_a_longer_one_short() {
-    let (db, clock) = (populated_db(), ManualClock::default());
-    enqueue(&db, 101, &clock, &[]);
-    enqueue(&db, 100, &clock, &[]);
-    enqueue(&db, 99, &clock, &[("status", text("backfill"))]);
-    let client = FakeClient::new();
-    client.add("/v1/matches/101/", [status(429, IP_QUOTA)]);
-    client.add("/v1/matches/100/", [status(429, GLOBAL_QUOTA)]);
-    assert_eq!(worker(&db, &client, &clock).drain(None).unwrap(), 2);
-    clock.advance(66.0);
-    assert_eq!(worker(&db, &client, &clock).step().unwrap(), None);
 }
 
 #[test]
@@ -250,10 +325,11 @@ fn five_429s_in_a_row_stop_every_metadata_call() {
 fn five_404s_make_a_match_unavailable_until_it_is_revived() {
     let (db, clock) = (populated_db(), ManualClock::default());
     enqueue(&db, MATCH, &clock, &[]);
-    let client = metadata_client(status(404, "not found"));
+    let client = steam_client(status(404, "not found"));
     let mut drain = worker(&db, &client, &clock);
     // 10 minutes doubling from the first failure on: 20, 40, 80, 160.
     for (attempt, backoff_s) in [(1, 1200), (2, 2400), (3, 4800), (4, 9600)] {
+        assert_eq!(drain.step().unwrap(), Some(Outcome::NotStored));
         assert_eq!(drain.step().unwrap(), Some(Outcome::Failed));
         let row = queue_row(&db, MATCH);
         assert_eq!((row.status.as_str(), row.attempts), ("failed", attempt));
@@ -262,6 +338,7 @@ fn five_404s_make_a_match_unavailable_until_it_is_revived() {
         assert_eq!(drain.step().unwrap(), None, "not due yet");
         clock.advance(2.0 * 86400.0);
     }
+    assert_eq!(drain.step().unwrap(), Some(Outcome::NotStored));
     assert_eq!(drain.step().unwrap(), Some(Outcome::Unavailable));
     assert_eq!((queue_row(&db, MATCH).status.as_str(), queue_row(&db, MATCH).attempts), ("unavailable", 5));
     assert_eq!(drain.step().unwrap(), None);
@@ -278,14 +355,14 @@ fn jitter_is_added_to_the_backoff() {
     enqueue(&db, MATCH, &clock, &[]);
     let client = metadata_client(status(404, ""));
     let parts = DrainParts { jitter: Box::new(|| 12.5), ..DrainParts::default() };
-    DrainWorker::with_parts(&db, &client, &clock, parts).step().unwrap();
+    DrainWorker::with_parts(&db, &client, &clock, parts).drain(None).unwrap();
     let expected = to_iso(clock.now() + TimeDelta::milliseconds(1_212_500));
     assert_eq!(queue_row(&db, MATCH).next_retry_at, Some(expected));
 }
 
 // ── Raw archive (hard rule 2) ────────────────────────────────────────────────
 
-const ARCHIVED: &str = "SELECT COUNT(*) FROM raw_api_responses WHERE url LIKE '%/metadata'";
+const ARCHIVED: &str = "SELECT COUNT(*) FROM raw_api_responses WHERE url LIKE '%/metadata%'";
 
 #[test]
 fn a_good_body_is_archived_only_as_the_matchs_raw_json() {
@@ -300,13 +377,15 @@ fn a_good_body_is_archived_only_as_the_matchs_raw_json() {
 
 #[test]
 fn an_unusable_body_and_a_failed_response_are_archived() {
-    for response in [ok("{not valid json"), status(404, "{not valid json")] {
+    // The 404 is asked about twice: is it stored, and does Steam have it?
+    for (response, calls) in [(ok("{not valid json"), 1), (status(404, "{not valid json"), 2)] {
         let (db, clock) = (populated_db(), ManualClock::default());
         enqueue(&db, MATCH, &clock, &[]);
         let client = metadata_client(response);
-        assert_eq!(worker(&db, &client, &clock).step().unwrap(), Some(Outcome::Failed));
-        assert_eq!(db.count(ARCHIVED), 1);
-        assert_eq!(db.count("SELECT COUNT(*) FROM raw_api_responses WHERE body = '{not valid json'"), 1);
+        assert_eq!(worker(&db, &client, &clock).drain(None).unwrap(), calls);
+        assert_eq!(queue_row(&db, MATCH).status, "failed");
+        assert_eq!(db.count(ARCHIVED), calls as i64);
+        assert_eq!(db.count("SELECT COUNT(*) FROM raw_api_responses WHERE body = '{not valid json'"), calls as i64);
         assert_eq!(db.count("SELECT COUNT(*) FROM matches"), 0);
     }
 }
@@ -329,6 +408,20 @@ fn a_match_two_accounts_share_is_fetched_once_and_counts_for_both() {
     worker(&db, &client, &clock).drain(None).unwrap();
     assert_eq!(client.calls_matching(&format!("/v1/matches/{MATCH}/metadata")).len(), 1);
     assert!(has_player(&db, MATCH, ME) && has_player(&db, MATCH, BROTHER));
+}
+
+/// The archived URL differs from the one old versions of the worker used.
+#[test]
+fn an_archived_body_can_be_recovered_later() {
+    let (db, clock) = (populated_db(), ManualClock::default());
+    enqueue(&db, MATCH, &clock, &[]);
+    // Unusable on the day, because of a constraint that is gone later.
+    db.execute_batch("CREATE TRIGGER refuse BEFORE INSERT ON matches BEGIN SELECT RAISE(ABORT, 'no'); END;").unwrap();
+    worker(&db, &metadata_client(ok(metadata_body(MATCH))), &clock).step().unwrap();
+    assert_eq!((queue_row(&db, MATCH).status.as_str(), db.count(ARCHIVED)), ("failed", 1));
+    db.execute_batch("DROP TRIGGER refuse").unwrap();
+    assert_eq!(ingest::reprocess::reprocess_archive(&db, clock.now()).unwrap().matches_recovered, 1);
+    assert_eq!(queue_row(&db, MATCH).status, "fetched");
 }
 
 // ── Transient failures ───────────────────────────────────────────────────────
@@ -446,8 +539,10 @@ fn a_match_not_parsed_yet_is_deferred_without_an_attempt() {
     // The API has said the same thing in two ways.
     let as_404 = status(404, r#"{"status":404,"error":"Failed to fetch match salts for match 86714494"}"#);
     let client = FakeClient::new();
-    client.add("/metadata", [salts_400(), as_404]);
+    add_steam_route(&client, MATCH, [salts_400(), as_404]);
     let mut drain = worker(&db, &client, &clock);
+    assert_eq!(drain.step().unwrap(), Some(Outcome::NotStored));
+    assert_eq!(queue_row(&db, MATCH).deferred_since, None, "the 14 days start when Steam has said no");
     assert_eq!(drain.step().unwrap(), Some(Outcome::Deferred));
     let row = queue_row(&db, MATCH);
     assert_eq!((row.status.as_str(), row.attempts), ("deferred", 0));
@@ -498,7 +593,8 @@ fn a_400_about_anything_else_is_the_matchs_fault() {
     let (db, clock) = (populated_db(), ManualClock::default());
     enqueue(&db, MATCH, &clock, &[]);
     let client = metadata_client(status(400, r#"{"error":"bad request","status":400}"#));
-    assert_eq!(worker(&db, &client, &clock).step().unwrap(), Some(Outcome::Failed));
+    assert_eq!(worker(&db, &client, &clock).drain(None).unwrap(), 2);
+    assert_eq!(queue_row(&db, MATCH).status, "failed");
     assert_eq!(queue_row(&db, MATCH).attempts, 1);
 }
 
@@ -681,14 +777,17 @@ fn backfill_waits_for_all_fresh_work() {
     assert_eq!(next(&db, &clock), Some(100));
 }
 
+/// While Steam can be asked, that goes first: the quota is wasted if nobody uses it, and
+/// after a few matches it is used up and backfill has its turn.
 #[test]
-fn backfill_beats_deferred() {
+fn deferred_beats_backfill_only_while_steam_can_be_asked() {
     let (db, clock) = (populated_db(), ManualClock::default());
     enqueue_deferred(&db, 111, &clock, &to_iso(clock.now()));
     enqueue(&db, 222, &clock, &backfill_for(ME));
-    assert_eq!(next(&db, &clock), Some(222));
-    mark_fetched(&db, 222);
     assert_eq!(next(&db, &clock), Some(111));
+    let until = in_seconds(&clock, 60);
+    db.execute("INSERT INTO worker_meta(key, value) VALUES ('steam_quota_paused_until', ?)", [&until]).unwrap();
+    assert_eq!(next(&db, &clock), Some(222));
 }
 
 #[test]
@@ -744,7 +843,7 @@ fn the_first_fetch_after_an_import_is_the_newest_match() {
     client.add("match-history", [ok(import_history(60, 1000))]);
     discover_account(&db, &client, ME, clock.now()).unwrap();
     assert_eq!(worker(&db, &client, &clock).step().unwrap(), Some(Outcome::Fetched));
-    assert_eq!(client.calls_matching("/metadata"), ["https://api.deadlock-api.com/v1/matches/1059/metadata"]);
+    assert_eq!(client.calls_matching("/metadata"), [format!("{BASE_URL}/v1/matches/1059/metadata?disable_steam=true")]);
 }
 
 /// A clock that moves a second per reading: the round-robin cursor is a time, so time
@@ -779,7 +878,7 @@ fn two_simultaneous_imports_take_turns() {
     let fetched: Vec<String> = client
         .calls_matching("/metadata")
         .iter()
-        .map(|url| url.trim_end_matches("/metadata").rsplit('/').next().unwrap().to_string())
+        .map(|url| url.trim_end_matches("/metadata?disable_steam=true").rsplit('/').next().unwrap().to_string())
         .collect();
     // Neither was served before, so the lower account id starts.
     assert_eq!(fetched, ["5299", "1299", "5298", "1298", "5297", "1297"]);
@@ -788,7 +887,7 @@ fn two_simultaneous_imports_take_turns() {
 
 #[test]
 fn a_failed_fetch_uses_up_the_accounts_turn_too() {
-    for (response, outcome) in [(status(404, ""), Outcome::Failed), (status(429, ""), Outcome::RateLimited)] {
+    for (response, outcome) in [(status(404, ""), Outcome::NotStored), (status(429, ""), Outcome::RateLimited)] {
         let (db, clock) = (populated_db(), ManualClock::default());
         enqueue(&db, 700, &clock, &prioritized_for(ME));
         let client = metadata_client(response);

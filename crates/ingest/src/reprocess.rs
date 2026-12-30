@@ -165,7 +165,7 @@ struct ArchivedInfo {
 fn unstored_bodies(conn: &Connection, stored: &HashSet<i64>) -> Result<BTreeMap<i64, i64>> {
     let mut statement = conn.prepare(
         "SELECT id, body FROM raw_api_responses
-         WHERE status_code = 200 AND url LIKE '%/metadata'
+         WHERE status_code = 200 AND url LIKE '%/metadata%'
          ORDER BY id",
     )?;
     let mut rows = statement.query([])?;

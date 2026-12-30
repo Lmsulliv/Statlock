@@ -164,6 +164,7 @@ fn five_404s_then_unavailable_then_revived() {
     for attempt in 1..=5 {
         let (outcome, expected) =
             if attempt < 5 { (Outcome::Failed, "failed") } else { (Outcome::Unavailable, "unavailable") };
+        assert_eq!(worker.step().unwrap(), Some(Outcome::NotStored));
         assert_eq!(worker.step().unwrap(), Some(outcome));
         assert_eq!(queue_status(&db, MATCH), (expected.into(), attempt));
         if attempt < 5 {

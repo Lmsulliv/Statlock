@@ -78,12 +78,10 @@ forever:
             ties by account_id), then take its NEWEST match_id
       (b) pending / due-failed rows at priority 0 (legacy / revived rows):
             ORDER BY discovered_at, match_id DESC
-      (c) 'backfill' rows: same per-account fairness as (a), newest first
-      (d) 'deferred' rows whose retry is due: ORDER BY next_retry_at (unchanged,
-            always last -- see the deferral notes below)
+      (c) 'deferred' rows whose retry is due: while Steam can be asked, those it has
+            not refused yet first, then by priority; otherwise only recent games
+      (d) 'backfill' rows: same per-account fairness as (a), newest first
     while metadata is paused: no row    # five 429s or five transient failures in a row
-    while the Steam quota is used up:   # after any 429, see "The Steam quota"
-        skip (c), (d) and rows whose last answer was a 429
     if no row: sleep 60s, continue      # (daemon: baseline chunk first, Loop 3)
 
     after the fetch attempt completes -- ANY outcome, a 404 or 429 spent a
@@ -92,6 +90,8 @@ forever:
 
     wait_for_token()                  # rate limiter, see below
     response = GET match-metadata(row.match_id)
+                 with disable_steam=true, except for (c) while Steam can be asked
+                 (what differs for those calls: see "The Steam quota")
 
     case response:
     200 -> parse (see Parsing notes), write in ONE transaction,
@@ -108,7 +108,6 @@ forever:
     429 ->                               # our fault
            do NOT increment attempts; a deferred row stays deferred
            status='failed', next_retry_at = when the quota is back
-           the Steam quota is used up until then
            five in a row: pause all metadata calls until then
     5xx or timeout ->                    # the world's fault
            do NOT increment attempts
@@ -127,15 +126,24 @@ and `run-once` exits instead of waiting.
 
 ### The Steam quota
 
-deadlock-api answers a metadata call from its cache, or else asks Steam. Only the second
-kind has the small quota (2-3 an hour per IP), and refused calls count against it
-(api-findings, "Rate-limit quotas"). Two rules follow:
+deadlock-api answers a metadata call from its own store, or else asks Steam. Only Steam has
+the small quota (2-3 an hour per IP, 300 with an API key), and refused calls count against
+it (api-findings, "Rate-limit quotas"). So the two are asked separately:
 
-- **Wait out a whole window, not the countdown.** For a per-IP 429 the wait is the
-  quota's `period`. Retrying when `next_request_in` ended kept the quota used up for days
-  in December 2026. For a "Global" quota, which everyone shares, the server's time is used.
-- **Keep fetching new matches.** They may well be cached. Backfill, deferred matches and
-  those that already got a 429 are the likeliest to need Steam, so they wait.
+- **The store first.** New matches and backfill are fetched with `disable_steam=true`, which
+  never asks Steam. A match that is not there costs one extra request, becomes `deferred`
+  (`last_error = 'not stored'`) and spends no attempt. Any 4xx here means "not stored".
+- **Then Steam, in order of importance.** Deferred matches are fetched without the flag:
+  those Steam has not refused yet first, then by priority. They go before backfill, because
+  an unused quota is lost and a used up one stops them after a few calls.
+- **A 429 or a 5xx from a Steam call pauses only Steam calls** (`steam_quota_paused_until`).
+  For a per-IP 429 the pause is the quota's whole `period`: retrying when `next_request_in`
+  ended kept the quota used up for days in December 2026. For a "Global" quota, which
+  everyone shares, the server's time is used. After a 5xx or a network error it is 5 min or
+  the Retry-After header, and that match itself waits an hour.
+- **Meanwhile, recent games are looked up again every hour** in the store (priority 1,
+  discovered within 2 days), because uploads mostly come soon after a game.
+- `deferred_since`, which starts the 14 days, is set only when Steam itself has said no.
 
 ### Rate limiting
 
@@ -326,7 +334,7 @@ Worth writing down now, because these become your test suite and the acceptance 
 
 1. Run discovery twice in a row: queue contains no duplicates.
 2. Kill the process mid-drain, restart: no match is lost or double-written.
-3. Simulate a 429: the match's `attempts` is unchanged, new matches, discovery and baselines go on without a sleep, and backfill and deferred matches wait for the quota. Five in a row stop all metadata calls, also after a restart.
+3. Simulate a 429: the match's `attempts` is unchanged and nothing sleeps. After one from a Steam call, stored matches (backfill too), discovery and baselines go on, and Steam is not asked again until the quota is back. Five in a row stop all metadata calls, also after a restart.
 4. Simulate five 404s on one match: it lands in `unavailable`; nightly job revives it.
 5. Two tracked accounts in the same match: one queue row, one fetch, both visible in stats.
 6. A 200 with an empty / `not json` / `{}` body: the match is marked `failed` (bad payload, one attempt spent) and the drain loop proceeds to the next queued match instead of crashing; five such payloads land it in `unavailable`.
@@ -336,7 +344,7 @@ Worth writing down now, because these become your test suite and the acceptance 
 10. An unexpected exception inside one daemon iteration is logged with a traceback and the daemon sleeps 30 s and continues; `KeyboardInterrupt` still exits cleanly.
 11. The first metadata fetch after a fresh import is that account's NEWEST match; a first import of more than 50 matches queues the newest 50 as priority-1 `pending` and the remainder as `backfill`.
 12. Two simultaneous bulk imports interleave: consecutive fetches alternate accounts (round-robin on `sync_state.last_drained_at`), each account newest first.
-13. `backfill` rows drain only when no `pending` or due-`failed` row is eligible anywhere; `deferred` rows still drain last of all.
+13. `backfill` rows drain only when no `pending` or due-`failed` row is eligible anywhere, and no `deferred` row while Steam can be asked.
 14. A queue holding any eligible drain work never triggers a baseline span; on a fresh database with one imported account, all 50 prioritized matches complete before the first span. An idle daemon refreshes at most one due span per pass (continuing the loop, not sleeping) and sleeps only when nothing is due.
 15. Ingesting a Street Brawl match stores `denies` NULL for every player. Its reported stats (K/D/A, net worth, last hits, player/obj damage, healing, damage taken) and its purchases are stored as sent.
 16. A Street Brawl match's `laning_stats` rows carry `denies` NULL.
@@ -354,3 +362,5 @@ Worth writing down now, because these become your test suite and the acceptance 
 28. A maintenance step that fails (no network, an unusable body) does not stop the others, and the night is stamped as done.
 29. Two running processes share the 1-request-per-5-seconds limit, and a clock set back costs one ordinary wait.
 30. The worker's heartbeat is renewed before every request.
+31. A match that is not stored spends no attempt. Steam is asked first for matches it has not refused yet, new games before old ones.
+32. A recent game that is not stored is looked up every hour while the Steam quota is used up.

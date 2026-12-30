@@ -43,7 +43,9 @@ fn prune_removes_only_duplicated_metadata_bodies() {
     let db = TestDb::new();
     store_match(&db, 100, r#"{"real": true}"#);
     store_match(&db, 300, "");
-    archive(&db, &metadata_url(100), 200); // the only duplicate
+    // The only duplicates: today's look-up of a stored match, and the plain call.
+    archive(&db, &metadata_url(100), 200);
+    archive(&db, &format!("{}?disable_steam=true", metadata_url(100)), 200);
     let kept = [
         (metadata_url(200), 200), // never stored: recovery still needs it
         (metadata_url(300), 200), // stored without a body
@@ -54,7 +56,7 @@ fn prune_removes_only_duplicated_metadata_bodies() {
         archive(&db, url, *status);
     }
 
-    assert_eq!(prune_metadata_archive(&db, BATCH_SIZE).unwrap(), 1);
+    assert_eq!(prune_metadata_archive(&db, BATCH_SIZE).unwrap(), 2);
     assert_eq!(archived(&db), kept);
 }
 

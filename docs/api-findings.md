@@ -32,9 +32,18 @@ From 429 bodies archived in `raw_api_responses`. Shape:
   full quiet hour clears it.
 - **Cached matches don't use the metadata quota.** 25 matches were answered with a 200
   while it was used up, and 267 were fetched in under half an hour on 2026-12-30.
-- **Not tried:** `disable_steam=true` (see "How salts/metadata fetching actually works")
-  should let us ask for cached matches only, without risking a 429. What it answers for an
-  uncached match is not known.
+- The OpenAPI spec (spike 15) documents this split: "From S3: 100req/10s, From Steam:
+  3req/h" per IP, and 300 an hour from Steam with an API key.
+- **`disable_steam=true` asks for stored matches only** (spike 16, 2026-12-30, two calls):
+
+  | Match | Answer |
+  | --- | --- |
+  | 163108273, fetched before | 200, the usual body |
+  | 7368442, deferred since June | 404 `{"status":404,"error":"Match salts not found in Clickhouse and Steam fallback is disabled"}` |
+
+  Not tested: whether it still answers while the Steam quota is used up (neither call was
+  made in that state), and whether such a 404 leaves the quota untouched. Both are likely,
+  since Steam is not asked.
 - Metadata calls succeeded while the 65,000 quota was exhausted, and didn't move its counter.
 - **Inferred, not documented:** successful analytics calls cost far more than one
   unit. The window opened as our baseline refresh began, and under 200 of our calls
