@@ -21,7 +21,6 @@ use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::json;
-use tokio::signal::unix::{SignalKind, signal};
 use tracker::config::Config;
 
 use crate::auth::{SteamPost, post_to_steam};
@@ -69,18 +68,40 @@ pub fn router(state: Arc<AppState>) -> Router {
 
 /// Serve until Ctrl-C or SIGTERM, then let the requests in progress finish.
 pub async fn serve(config: Config, addr: SocketAddr) -> std::io::Result<()> {
-    let mut terminate = signal(SignalKind::terminate())?;
+    let stopped = stop_signal()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!("serving on http://{}", listener.local_addr()?);
     axum::serve(listener, router(Arc::new(AppState::new(config))))
         .with_graceful_shutdown(async move {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = terminate.recv() => {}
-            }
+            stopped.await;
             tracing::info!("shutting down");
         })
         .await
+}
+
+/// Finishes when the process is asked to stop.
+#[cfg(unix)]
+fn stop_signal() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+}
+
+/// Windows has no SIGTERM, so Ctrl-C is the only request to stop.
+#[cfg(not(unix))]
+fn stop_signal() -> std::io::Result<impl Future<Output = ()> + Send + 'static> {
+    Ok(async {
+        // An error means Ctrl-C can't be watched; its default action still ends us.
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    })
 }
 
 /// Answer one API request.

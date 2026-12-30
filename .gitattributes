@@ -1,3 +1,6 @@
 # Shell scripts must keep LF endings even on Windows checkouts: a CRLF in
 # docker-entrypoint.sh would break the `#!/bin/sh` shebang inside the container.
 *.sh text eol=lf
+
+# Tests compare these byte for byte with what the program prints, which is LF.
+crates/cli/tests/golden/*.txt text eol=lf

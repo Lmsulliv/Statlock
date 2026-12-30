@@ -4,8 +4,8 @@
 //! want to call an API waits for its turn for longer than anyone will ever run a test.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant, SystemTime};
+use std::process::{Command, Output};
+use std::time::{Duration, SystemTime};
 
 use tracker::migrate::STEPS;
 use tracker::testing::TestDb;
@@ -151,8 +151,13 @@ fn an_invalid_request_rate_stops_the_commands_that_make_requests() {
 }
 
 /// Ctrl-C, and the SIGTERM of `docker stop`, end the daemon cleanly and at once.
+/// Unix only: Windows has neither signals nor a `kill` that sends them.
+#[cfg(unix)]
 #[test]
 fn a_signal_stops_the_daemon() {
+    use std::process::Stdio;
+    use std::time::Instant;
+
     for signal in ["-INT", "-TERM"] {
         let cli = Cli::new();
         let mut daemon =
