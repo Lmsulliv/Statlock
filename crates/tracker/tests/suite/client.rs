@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::thread::JoinHandle;
 
-use tracker::http::{Client, HttpGet, HttpResponse, USER_AGENT, archive_response, rate_limit_wait_s};
+use tracker::http::{BASE_URL, Client, HttpGet, HttpResponse, USER_AGENT, archive_response, rate_limit_wait_s};
 use tracker::ratelimit::TokenBucket;
 use tracker::testing::{ManualClock, TestDb};
 
@@ -29,7 +29,7 @@ fn serve_once(response: &'static str) -> (String, JoinHandle<Vec<String>>) {
 
 /// A client whose bucket is full and never really sleeps.
 fn client(api_key: Option<&str>) -> Client {
-    let bucket = TokenBucket::with_parts(1.0, 1.0, None, Box::new(ManualClock::default()), Box::new(|| 0.0));
+    let bucket = TokenBucket::with_parts(1.0, None, Box::new(ManualClock::default()), Box::new(|| 0.0));
     Client::new(bucket, api_key.map(str::to_string))
 }
 
@@ -41,13 +41,20 @@ fn header(request: &[String], name: &str) -> Option<String> {
 const EMPTY_OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
 
 #[test]
-fn the_api_key_is_sent_when_set() {
+fn the_api_key_goes_to_deadlock_api_only() {
+    let client = client(Some("secret-key"));
+    assert_eq!(client.extra_headers(&format!("{BASE_URL}/v1/x")), [("X-API-Key", "secret-key")]);
+    for elsewhere in ["https://api.steampowered.com/x", "https://api.deadlock-api.com.example.org/"] {
+        assert!(client.extra_headers(elsewhere).is_empty(), "{elsewhere}");
+    }
+    // And on the wire.
     let (url, server) = serve_once(EMPTY_OK);
-    let response = client(Some("secret-key")).get(&url).unwrap();
+    let response = client.get(&url).unwrap();
+    drop(client); // the server waits for the connection to close, which a live client may keep
     assert_eq!((response.status, response.body.as_str()), (200, "{}"));
     let request = server.join().unwrap();
     assert_eq!(request[0], "GET /v1/thing?x=1 HTTP/1.1");
-    assert_eq!(header(&request, "X-API-Key").as_deref(), Some("secret-key"));
+    assert_eq!(header(&request, "X-API-Key"), None);
 }
 
 #[test]
@@ -92,11 +99,11 @@ fn the_deadlock_client_carries_the_configured_rate_and_key() {
     let db = TestDb::unmigrated(); // only for its temporary folder
     let state = db.path.parent().unwrap().to_str().unwrap();
     let plain = Client::for_deadlock_api(&config_with(&[("DEADLOCK_STATE_DIR", state)])).unwrap();
-    assert_eq!((plain.requests_per_second(), plain.extra_headers()), (0.2, vec![])); // one per 5 s
+    assert_eq!((plain.requests_per_second(), plain.extra_headers(BASE_URL)), (0.2, vec![])); // one per 5 s
 
     let vars = [("DEADLOCK_STATE_DIR", state), ("DEADLOCK_REQUESTS_PER_SECOND", "1.0"), ("DEADLOCK_API_KEY", "k")];
     let client = Client::for_deadlock_api(&config_with(&vars)).unwrap();
-    assert_eq!((client.requests_per_second(), client.extra_headers()), (1.0, vec![("X-API-Key", "k")]));
+    assert_eq!((client.requests_per_second(), client.extra_headers(BASE_URL)), (1.0, vec![("X-API-Key", "k")]));
 }
 
 #[test]

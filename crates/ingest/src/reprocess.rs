@@ -17,9 +17,9 @@ use tracker::modes::{UNREPORTED_STATS, unreported_stats};
 use tracker::rawstore;
 use tracker::time::to_iso;
 
-use crate::Result;
 use crate::parse::{Derived, KnownIds, derive, finals_from_stats, insert_match, int, mode_text, parse_body};
 use crate::parse::{replace_derived, roster};
+use crate::{Error, Result};
 
 /// How much was rebuilt.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -31,9 +31,25 @@ pub struct Reprocessed {
     pub ability_events_rebuilt: i64,
     /// Match summaries that held a 0 for a stat their mode never measured.
     pub summary_unreported_nulled: i64,
+    /// Matches whose body could not be used. They are left as they were.
+    pub matches_skipped: i64,
 }
 
 impl Reprocessed {
+    /// Count one match, or skip it if its body is to blame. Whether it was usable.
+    fn add(&mut self, match_id: i64, result: Result<Derived>) -> Result<bool> {
+        match result {
+            Ok(derived) => self.count(&derived),
+            Err(e) if e.is_bad_data() || matches!(e, Error::RawStore(_)) => {
+                tracing::warn!("reprocess-archive: match {match_id} skipped ({e})");
+                self.matches_skipped += 1;
+                return Ok(false);
+            }
+            Err(e) => return Err(e),
+        }
+        Ok(true)
+    }
+
     fn count(&mut self, derived: &Derived) {
         self.kill_events_rebuilt += derived.kill_events.len() as i64;
         self.laning_rows_rebuilt += derived.laning_stats.len() as i64;
@@ -53,15 +69,18 @@ pub fn reprocess_archive(conn: &Connection, now: DateTime<Utc>) -> Result<Reproc
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for match_id in &stored {
-        if let Some(meta) = stored_body(conn, *match_id)? {
-            done.count(&rebuild_match(conn, *match_id, &meta, &ability_ids)?);
+        let rebuilt = stored_body(conn, *match_id)
+            .and_then(|body| body.map(|meta| rebuild_match(conn, *match_id, &meta, &ability_ids)).transpose());
+        if let Some(result) = rebuilt.transpose() {
+            done.add(*match_id, result)?;
         }
     }
 
     let stored: HashSet<i64> = stored.into_iter().collect();
     for (match_id, archive_id) in unstored_bodies(conn, &stored)? {
-        done.count(&recover_match(conn, match_id, archive_id, now)?);
-        done.matches_recovered += 1;
+        if done.add(match_id, recover_match(conn, match_id, archive_id, now))? {
+            done.matches_recovered += 1;
+        }
     }
 
     done.summary_unreported_nulled = null_unreported_summaries(conn)?;

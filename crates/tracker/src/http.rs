@@ -4,6 +4,8 @@
 //! a response with a status code (always `Ok`, even a 500), and `NetworkError`,
 //! where no response exists at all.
 
+use std::time::Duration;
+
 use rusqlite::Connection;
 
 use crate::config::{Config, InvalidRate};
@@ -12,7 +14,12 @@ use crate::ratelimit::TokenBucket;
 
 pub const BASE_URL: &str = "https://api.deadlock-api.com";
 pub const USER_AGENT: &str = "deadlock-stat-tracker/0.2 (personal project)";
-const TIMEOUT_S: u64 = 30;
+// Limits per phase. One 30 s limit for everything cut off analytics queries that were
+// still being computed, and large match bodies on a slow line.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// From the request being sent to the first byte of the answer.
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(60);
+const BODY_TIMEOUT: Duration = Duration::from_secs(120);
 /// Match metadata runs to 1.6 MB; this is only a guard against a runaway body.
 const MAX_BODY_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -51,7 +58,11 @@ pub struct Client {
 impl Client {
     pub fn new(bucket: TokenBucket, api_key: Option<String>) -> Self {
         let config = ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(TIMEOUT_S)))
+            .timeout_resolve(Some(CONNECT_TIMEOUT))
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_send_request(Some(CONNECT_TIMEOUT))
+            .timeout_recv_response(Some(RESPONSE_TIMEOUT))
+            .timeout_recv_body(Some(BODY_TIMEOUT))
             .http_status_as_error(false)
             .user_agent(USER_AGENT)
             .build();
@@ -70,10 +81,12 @@ impl Client {
         self.bucket.rate()
     }
 
-    /// The headers sent besides User-Agent. Only a client given a key carries one, so
-    /// Steam never sees the deadlock-api key.
-    pub fn extra_headers(&self) -> Vec<(&'static str, &str)> {
-        self.api_key.iter().map(|key| ("X-API-Key", key.as_str())).collect()
+    /// The headers sent to `url` besides User-Agent. The key goes to deadlock-api only:
+    /// the worker's client also reads Steam News, and Steam must not see it.
+    pub fn extra_headers(&self, url: &str) -> Vec<(&'static str, &str)> {
+        let is_deadlock_api = url.strip_prefix(BASE_URL).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+        let key = self.api_key.as_deref().filter(|_| is_deadlock_api);
+        key.map(|key| ("X-API-Key", key)).into_iter().collect()
     }
 }
 
@@ -94,7 +107,7 @@ impl HttpGet for Client {
         self.bucket.acquire().map_err(|e| failed(&e))?;
         tracing::debug!("GET {}", url.split('?').next().unwrap_or(url));
         let mut request = self.agent.get(url);
-        for (name, value) in self.extra_headers() {
+        for (name, value) in self.extra_headers(url) {
             request = request.header(name, value);
         }
         let mut response = request.call().map_err(|e| failed(&e))?;

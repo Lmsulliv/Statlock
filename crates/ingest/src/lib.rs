@@ -28,4 +28,22 @@ pub enum Error {
     Shape(String),
 }
 
+impl Error {
+    /// Whether the data is to blame: it has the wrong shape, or its rows break a
+    /// constraint. A locked or full database is nobody's data's fault.
+    pub(crate) fn is_bad_data(&self) -> bool {
+        match self {
+            Error::Shape(_) => true,
+            // A conversion failure is how the asset loaders report a missing field.
+            Error::Db(rusqlite::Error::ToSqlConversionFailure(_)) => true,
+            Error::Db(e) => is_constraint_violation(e),
+            _ => false,
+        }
+    }
+}
+
+pub(crate) fn is_constraint_violation(error: &rusqlite::Error) -> bool {
+    error.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation)
+}
+
 pub type Result<T> = std::result::Result<T, Error>;

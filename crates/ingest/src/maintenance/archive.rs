@@ -13,6 +13,9 @@ use tracker::rawstore;
 use crate::Result;
 
 pub const BATCH_SIZE: usize = 500;
+/// Smaller, because each body is over 1 MB and is compressed inside the transaction. One
+/// that outlasts the 5 s busy timeout makes writes on the website fail.
+pub const COMPRESS_BATCH_SIZE: usize = 50;
 
 /// Delete archived match-metadata bodies that `matches.raw_json` also holds. A body
 /// whose match was never stored, or was stored without one, is kept: it is the only

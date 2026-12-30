@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use ingest::accounts::{NewAccount, add_account, to_account_id};
-use ingest::maintenance::archive::{BATCH_SIZE, compress_legacy_raw_json, prune_metadata_archive};
+use ingest::maintenance::archive::{BATCH_SIZE, COMPRESS_BATCH_SIZE, compress_legacy_raw_json, prune_metadata_archive};
 use ingest::maintenance::{queue_counts, queue_depth};
 use ingest::reprocess::reprocess_archive;
 use ingest::runner::{run_daemon, run_once};
@@ -20,9 +20,9 @@ use crate::signals::exit_on_signal;
 
 #[derive(Args)]
 pub struct IngestArgs {
-    /// Path to the SQLite database
-    #[arg(long, default_value = "data/tracker.db")]
-    pub db: PathBuf,
+    /// Path to the SQLite database [default: $DEADLOCK_DB, else data/tracker.db]
+    #[arg(long)]
+    pub db: Option<PathBuf>,
     #[command(subcommand)]
     pub command: IngestCommand,
 }
@@ -57,7 +57,7 @@ pub enum IngestCommand {
 const VACUUM_HINT: &str = "Disk is reclaimed only by an offline VACUUM -- see docs/deploy.md.";
 
 pub fn run(out: &mut dyn Write, args: IngestArgs, config: &Config, clock: &dyn Clock) -> CliResult {
-    let conn = open_migrated(out, &args.db)?;
+    let conn = open_migrated(out, args.db.as_deref().unwrap_or(&config.db_path))?;
     match args.command {
         IngestCommand::RunOnce => once(out, &conn, config, clock),
         IngestCommand::RunDaemon => daemon(&conn, config, clock),
@@ -174,6 +174,9 @@ fn reprocess(out: &mut dyn Write, conn: &Connection, clock: &dyn Clock) -> CliRe
         "Reprocessed archive: recovered {} match(es), rebuilt {} kill event(s), {} laning row(s).",
         result.matches_recovered, result.kill_events_rebuilt, result.laning_rows_rebuilt,
     )?;
+    if result.matches_skipped > 0 {
+        writeln!(out, "Skipped {} match(es) with an unusable body; the log names them.", result.matches_skipped)?;
+    }
     Ok(())
 }
 
@@ -187,7 +190,7 @@ fn prune(out: &mut dyn Write, conn: &Connection) -> CliResult {
 }
 
 fn compress(out: &mut dyn Write, conn: &Connection) -> CliResult {
-    let compressed = compress_legacy_raw_json(conn, BATCH_SIZE)?;
+    let compressed = compress_legacy_raw_json(conn, COMPRESS_BATCH_SIZE)?;
     writeln!(out, "Compressed {compressed} legacy raw_json row(s).")?;
     if compressed > 0 {
         writeln!(out, "{VACUUM_HINT}")?;

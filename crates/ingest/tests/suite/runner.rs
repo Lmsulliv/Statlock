@@ -2,10 +2,11 @@
 
 use std::cell::Cell;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use ingest::accounts::{NewAccount, add_account};
 use ingest::runner::{IDLE_SLEEP_S, UNEXPECTED_ERROR_SLEEP_S, maintenance_due, run_daemon, run_once};
 use serde_json::{Value, json};
+use tracker::http::{HttpGet, HttpResponse, NetworkError};
 use tracker::paths::worker_heartbeat_path;
 use tracker::testing::{FakeClient, ManualClock, TestDb, load_fixture, ok, status};
 use tracker::time::{Clock, to_iso};
@@ -194,6 +195,68 @@ fn the_daemon_writes_its_heartbeat() {
     // The first iteration slept a minute, so the second one writes a later time.
     run_daemon(&db, &FakeClient::new(), &config, &clock, Some(1)).unwrap();
     assert_eq!(std::fs::read_to_string(&heartbeat).unwrap(), "2026-06-11T12:01:00+00:00");
+}
+
+/// A span is 37 requests, and each may take minutes. The heartbeat must keep up, or the
+/// healthcheck calls a busy worker stuck.
+#[test]
+fn every_request_renews_the_heartbeat() {
+    struct Slow<'a>(FakeClient, &'a ManualClock);
+    impl HttpGet for Slow<'_> {
+        fn get(&self, url: &str) -> Result<HttpResponse, NetworkError> {
+            self.1.advance(100.0);
+            self.0.get(url)
+        }
+    }
+    let db = TestDb::new();
+    let clock = ManualClock::default();
+    skip_maintenance(&db, &clock);
+    seed_two_eras(&db);
+    let client = Slow(FakeClient::new(), &clock);
+    add_baseline_routes(&client.0);
+    let config = test_config(&db);
+
+    run_daemon(&db, &client, &config, &clock, Some(1)).unwrap();
+
+    let written = std::fs::read_to_string(worker_heartbeat_path(&config)).unwrap();
+    assert_eq!(written, to_iso(clock.now() - TimeDelta::seconds(100))); // before the last request
+}
+
+/// A 429 on matches used to put the whole worker to sleep.
+#[test]
+fn baselines_and_discovery_go_on_while_metadata_is_rate_limited() {
+    let db = TestDb::new();
+    let clock = ManualClock::default();
+    skip_maintenance(&db, &clock);
+    seed_epoch_era(&db);
+    track_me(&db, clock.now());
+    let client = FakeClient::new();
+    client.add("/metadata", [status(429, "")]);
+    client.add("match-history", [ok(load_fixture(&format!("match_history_{ME}.json")))]);
+    add_baseline_routes(&client);
+
+    // Three matches, each refused once, then a span.
+    run_daemon(&db, &client, &test_config(&db), &clock, Some(4)).unwrap();
+
+    assert_eq!(client.calls_matching("/metadata").len(), 3);
+    assert_eq!(client.calls_matching("/analytics/").len(), CALLS_PER_SPAN);
+    assert!(clock.sleeps().is_empty());
+}
+
+/// A first import that fails is tried again soon, but not on every pass.
+#[test]
+fn a_failed_first_import_waits_five_minutes() {
+    let db = TestDb::new();
+    let clock = ManualClock::default();
+    skip_maintenance(&db, &clock);
+    skip_baselines(&db, &clock);
+    track_me(&db, clock.now());
+    let client = FakeClient::new();
+    client.add("match-history", [status(500, "")]);
+    run_daemon(&db, &client, &test_config(&db), &clock, Some(5)).unwrap(); // a minute each
+    assert_eq!(client.calls().len(), 1);
+    run_daemon(&db, &client, &test_config(&db), &clock, Some(1)).unwrap();
+    assert_eq!(client.calls().len(), 2);
 }
 
 // Baselines stay out of the way of matches somebody waits for

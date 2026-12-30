@@ -4,19 +4,23 @@
 //! - the match's fault (a real 4xx, or a 200 with an unusable body) spends one of its
 //!   five attempts;
 //! - ours (429) or the world's (5xx, timeout, no network) never does, or one bad night
-//!   would mark good matches unavailable;
+//!   would mark good matches unavailable. Enough of those in a row pause the loop;
 //! - "no replay salts yet" is nobody's fault. Such a match is deferred: retried hourly,
 //!   after all other work, without spending attempts, and given up after 14 days.
+//!
+//! A pause is a time in `worker_meta`, never a sleep: discovery, maintenance and
+//! baselines go on meanwhile, and a restart doesn't forget it.
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use rusqlite::types::Value;
-use rusqlite::{Connection, ErrorCode, params_from_iter};
+use rusqlite::{Connection, params_from_iter};
 use tracker::db::{placeholders, query_all};
 use tracker::http::{BASE_URL, HttpGet, HttpResponse, archive_response, rate_limit_wait_s};
 use tracker::time::{Clock, iso_to_unix, to_iso};
 
+use crate::maintenance::{after, extend_pause, paused_until};
 use crate::parse::{ParsedMatch, insert_match, parse_body};
 use crate::{Error, Result};
 
@@ -24,11 +28,21 @@ const MAX_ATTEMPTS: i64 = 5;
 const BACKOFF_BASE_S: f64 = 600.0;
 const BACKOFF_CAP_S: f64 = 86_400.0;
 const BACKOFF_JITTER_S: f64 = 30.0;
-/// Flat retry after a 5xx, a timeout or a network error.
+/// First retry after a 5xx, a timeout or a network error. It doubles up to the cap while
+/// the same match keeps failing that way.
 pub const TRANSIENT_RETRY_S: i64 = 300;
-const DEFAULT_RATE_LIMIT_SLEEP_S: f64 = 300.0;
-/// Transient failures in a row before the loop pauses (a circuit breaker: stop calling
-/// a service that is clearly down).
+const TRANSIENT_CAP_S: f64 = 3_600.0;
+const TRANSIENT_ERROR: &str = "transient";
+/// The wait after a 429 that names no time: the API's quota window.
+const RATE_LIMIT_WAIT_S: f64 = 3_600.0;
+/// `last_error` of a match that got a 429, which shows it needs the Steam quota.
+const RATE_LIMITED_ERROR: &str = "rate limited";
+/// `worker_meta` key: until when matches likely to need the Steam quota must wait.
+const STEAM_QUOTA_KEY: &str = "steam_quota_paused_until";
+/// `worker_meta` key: until when no metadata call is made at all.
+const METADATA_KEY: &str = "metadata_paused_until";
+/// Transient failures, or 429s, in a row before the loop pauses (a circuit breaker: stop
+/// calling a service that is clearly down or refusing).
 const STRIKE_LIMIT: u32 = 5;
 pub const STRIKE_PAUSE_S: f64 = 900.0;
 /// Slow enough to stay in the background, yet a match parsed today is found today.
@@ -48,9 +62,9 @@ pub enum Outcome {
     Deferred,
     /// Given up on.
     Unavailable,
-    /// A 429. The queue row is untouched.
+    /// A 429; retried when the quota is back.
     RateLimited,
-    /// A 5xx or no response; retried in five minutes.
+    /// A 5xx or no response; retried in five minutes, then less often.
     Transient,
 }
 
@@ -78,9 +92,10 @@ pub struct DrainWorker<'a> {
     client: &'a dyn HttpGet,
     clock: &'a dyn Clock,
     parts: DrainParts,
-    // These two are pacing, not progress, so they may live in memory: losing them in a
+    // These are pacing, not progress, so they may live in memory: losing them in a
     // crash costs a few extra requests at most.
     transient_strikes: u32,
+    rate_limit_strikes: u32,
     assets_refreshed: bool,
 }
 
@@ -90,6 +105,9 @@ struct QueueRow {
     attempts: i64,
     deferred_since: Option<String>,
     account_id: Option<i64>,
+    last_attempt_at: Option<String>,
+    next_retry_at: Option<String>,
+    last_error: Option<String>,
 }
 
 /// A row that is new, or failed with its retry due. Takes the current time.
@@ -102,7 +120,7 @@ impl<'a> DrainWorker<'a> {
 
     /// A worker with its random jitter and asset refresh supplied.
     pub fn with_parts(conn: &'a Connection, client: &'a dyn HttpGet, clock: &'a dyn Clock, parts: DrainParts) -> Self {
-        DrainWorker { conn, client, clock, parts, transient_strikes: 0, assets_refreshed: false }
+        DrainWorker { conn, client, clock, parts, transient_strikes: 0, rate_limit_strikes: 0, assets_refreshed: false }
     }
 
     /// Transient failures since the last success or pause.
@@ -139,14 +157,31 @@ impl<'a> DrainWorker<'a> {
     /// discovery first), the backfill of a first import, deferred matches. Within an
     /// account the newest match goes first: it is what the user came for, and the oldest
     /// are the likeliest to have no replay salts.
+    ///
+    /// The API answers from its cache, or else asks Steam, which has a quota of a few
+    /// matches an hour. While that is used up, only matches that may well be cached are
+    /// tried: every refused call would push the end of the quota window further away.
     fn next_row(&self) -> Result<Option<QueueRow>> {
-        let now = Value::from(to_iso(self.clock.now()));
-        if let Some(row) = self.fair_pick(&format!("{FRESH} AND priority > 0"), std::slice::from_ref(&now))? {
+        let time = self.clock.now();
+        if paused_until(self.conn, METADATA_KEY, time)? {
+            return Ok(None);
+        }
+        let quota_used_up = paused_until(self.conn, STEAM_QUOTA_KEY, time)?;
+        let fresh = if quota_used_up {
+            format!("({FRESH} AND COALESCE(last_error, '') != '{RATE_LIMITED_ERROR}')")
+        } else {
+            FRESH.to_string()
+        };
+        let now = Value::from(to_iso(time));
+        if let Some(row) = self.fair_pick(&format!("{fresh} AND priority > 0"), std::slice::from_ref(&now))? {
             return Ok(Some(row));
         }
-        let unprioritized = format!("{FRESH} AND priority = 0 ORDER BY discovered_at, match_id DESC");
+        let unprioritized = format!("{fresh} AND priority = 0 ORDER BY discovered_at, match_id DESC");
         if let Some(row) = self.first_row(&unprioritized, std::slice::from_ref(&now))? {
             return Ok(Some(row));
+        }
+        if quota_used_up {
+            return Ok(None);
         }
         if let Some(row) = self.fair_pick("status = 'backfill'", &[])? {
             return Ok(Some(row));
@@ -157,7 +192,7 @@ impl<'a> DrainWorker<'a> {
     /// The first queue row for a WHERE condition, with an optional ORDER BY after it.
     fn first_row(&self, condition: &str, params: &[Value]) -> Result<Option<QueueRow>> {
         let sql = format!(
-            "SELECT match_id, attempts, deferred_since, discovered_for_account
+            "SELECT match_id, attempts, deferred_since, discovered_for_account, last_attempt_at, next_retry_at, last_error
              FROM fetch_queue WHERE {condition} LIMIT 1"
         );
         let rows = query_all(self.conn, &sql, params, |row| {
@@ -166,6 +201,9 @@ impl<'a> DrainWorker<'a> {
                 attempts: row.get::<_, Option<i64>>(1)?.unwrap_or(0),
                 deferred_since: row.get(2)?,
                 account_id: row.get(3)?,
+                last_attempt_at: row.get(4)?,
+                next_retry_at: row.get(5)?,
+                last_error: row.get(6)?,
             })
         })?;
         Ok(rows.into_iter().next())
@@ -214,18 +252,25 @@ impl<'a> DrainWorker<'a> {
             Ok(response) => response,
             Err(e) => {
                 tracing::warn!("match {match_id}: network error ({e}) -> transient");
-                return self.transient_failure(match_id, &fetched_at);
+                return self.transient_failure(row, 0.0, &fetched_at);
             }
         };
+        // Any answer but a 5xx shows that the service is up.
+        if response.status < 500 {
+            self.transient_strikes = 0;
+        }
+        if response.status != 429 {
+            self.rate_limit_strikes = 0;
+        }
         if response.status == 200 {
             return self.handle_success(row, &url, &response.body, &fetched_at);
         }
         archive_response(self.conn, &url, response.status, &response.body, &fetched_at)?;
         match response.status {
-            429 => Ok(self.rate_limited(match_id, &response)),
+            429 => self.rate_limited(row, &response, &fetched_at),
             500.. => {
                 tracing::warn!("match {match_id}: HTTP {} -> transient", response.status);
-                self.transient_failure(match_id, &fetched_at)
+                self.transient_failure(row, rate_limit_wait_s(&response, 0.0), &fetched_at)
             }
             _ if is_not_parsed(&response) => self.defer(row, &fetched_at),
             status => self.match_fault(row, &format!("HTTP {status}"), &fetched_at),
@@ -237,13 +282,12 @@ impl<'a> DrainWorker<'a> {
     fn handle_success(&mut self, row: &QueueRow, url: &str, body: &str, fetched_at: &str) -> Result<Outcome> {
         match self.store(row.match_id, body, fetched_at) {
             Ok(()) => {
-                self.transient_strikes = 0;
                 tracing::info!("match {} pending -> fetched", row.match_id);
                 Ok(Outcome::Fetched)
             }
             // Passing this on would end the pass with the row still pending, and the same
             // body would stop every later pass as well.
-            Err(e) if is_bad_payload(&e) => {
+            Err(e) if e.is_bad_data() => {
                 archive_response(self.conn, url, 200, body, fetched_at)?;
                 let error: String = format!("bad payload: {e}").chars().take(200).collect();
                 tracing::warn!("match {}: {error} -> fault", row.match_id);
@@ -288,7 +332,7 @@ impl<'a> DrainWorker<'a> {
         match (self.parts.refresh_assets)(self.conn, self.client, self.clock.now()) {
             Ok(()) => {}
             // Not this match's fault, so it is stored anyway.
-            Err(e @ (Error::Network(_) | Error::Shape(_))) => {
+            Err(e) if matches!(e, Error::Network(_)) || e.is_bad_data() => {
                 tracing::warn!("unknown-hero asset refresh failed ({e}); using placeholders");
             }
             Err(e) => return Err(e),
@@ -358,49 +402,91 @@ impl<'a> DrainWorker<'a> {
         Ok(Outcome::Deferred)
     }
 
-    /// Slow down. The queue row stays exactly as it was.
-    fn rate_limited(&self, match_id: i64, response: &HttpResponse) -> Outcome {
-        let wait_s = rate_limit_wait_s(response, DEFAULT_RATE_LIMIT_SLEEP_S);
-        tracing::warn!("match {match_id}: HTTP 429, sleeping {wait_s:.0}s (row untouched)");
-        self.clock.sleep(wait_s);
-        Outcome::RateLimited
+    /// A 429: this match needs a quota that is used up. It is retried when the quota is
+    /// back, without spending an attempt, and so is everything else likely to need it.
+    fn rate_limited(&mut self, row: &QueueRow, response: &HttpResponse, fetched_at: &str) -> Result<Outcome> {
+        let match_id = row.match_id;
+        let until = self.after(quota_wait_s(response));
+        // A deferred match stays deferred, or it would jump the queue.
+        self.conn.execute(
+            "UPDATE fetch_queue SET status = CASE status WHEN 'deferred' THEN 'deferred' ELSE 'failed' END,
+                                    last_attempt_at = ?, next_retry_at = ?, last_error = ?
+             WHERE match_id = ?",
+            (fetched_at, &until, RATE_LIMITED_ERROR, match_id),
+        )?;
+        extend_pause(self.conn, STEAM_QUOTA_KEY, &until)?;
+        tracing::warn!("match {match_id}: HTTP 429, retry at {until} (attempts unchanged)");
+        self.rate_limit_strikes += 1;
+        if self.rate_limit_strikes >= STRIKE_LIMIT {
+            tracing::warn!("{STRIKE_LIMIT} HTTP 429s in a row, pausing metadata calls until {until}");
+            extend_pause(self.conn, METADATA_KEY, &until)?;
+            self.rate_limit_strikes = 0;
+        }
+        Ok(Outcome::RateLimited)
     }
 
-    /// Retry in five minutes without spending an attempt, and pause after too many in a row.
-    fn transient_failure(&mut self, match_id: i64, fetched_at: &str) -> Result<Outcome> {
+    /// Retry without spending an attempt, no sooner than the server asks. Too many in a
+    /// row pause the loop.
+    fn transient_failure(&mut self, row: &QueueRow, asked_wait_s: f64, fetched_at: &str) -> Result<Outcome> {
+        let match_id = row.match_id;
+        let next_retry = self.after(transient_backoff_s(row)?.max(asked_wait_s));
         self.conn.execute(
-            "UPDATE fetch_queue SET status = 'failed', last_attempt_at = ?, next_retry_at = ?, last_error = 'transient'
+            "UPDATE fetch_queue SET status = 'failed', last_attempt_at = ?, next_retry_at = ?, last_error = ?
              WHERE match_id = ?",
-            (fetched_at, self.after(TRANSIENT_RETRY_S as f64), match_id),
+            (fetched_at, &next_retry, TRANSIENT_ERROR, match_id),
         )?;
         self.transient_strikes += 1;
         let strikes = self.transient_strikes;
-        tracing::info!("match {match_id} -> failed (transient, strike {strikes}/{STRIKE_LIMIT}, attempts unchanged)");
+        tracing::info!(
+            "match {match_id} -> failed (transient, strike {strikes}/{STRIKE_LIMIT}, retry at {next_retry}, \
+             attempts unchanged)"
+        );
         if strikes >= STRIKE_LIMIT {
-            tracing::warn!("circuit breaker: {strikes} transient failures in a row, pausing {STRIKE_PAUSE_S}s");
-            self.clock.sleep(STRIKE_PAUSE_S);
+            let until = self.after(STRIKE_PAUSE_S);
+            tracing::warn!("circuit breaker: {strikes} transient failures in a row, pausing metadata until {until}");
+            extend_pause(self.conn, METADATA_KEY, &until)?;
             self.transient_strikes = 0;
         }
         Ok(Outcome::Transient)
     }
 
     fn after(&self, seconds: f64) -> String {
-        to_iso(self.clock.now() + TimeDelta::microseconds((seconds * 1e6).round() as i64))
+        to_iso(after(self.clock.now(), seconds))
     }
 }
 
-/// deadlock-api answers 400 with a body about replay "salts" when it has no data for a
-/// match (docs/api-findings.md). Any other 400 is a real one.
+/// deadlock-api answers 400, or since 2026-06-29 also 404, with a body about replay "salts"
+/// when it has no data for a match (docs/api-findings.md). Any other 4xx is a real one.
 fn is_not_parsed(response: &HttpResponse) -> bool {
-    response.status == 400 && response.body.to_lowercase().contains("salts")
+    matches!(response.status, 400 | 404) && response.body.to_lowercase().contains("salts")
 }
 
-/// Whether the body is to blame: it has the wrong shape, or its rows break a constraint.
-/// A locked or full database is not the match's fault.
-fn is_bad_payload(error: &Error) -> bool {
-    match error {
-        Error::Shape(_) => true,
-        Error::Db(rusqlite::Error::SqliteFailure(e, _)) => e.code == ErrorCode::ConstraintViolation,
-        _ => false,
-    }
+/// Seconds until the quota behind a 429 is back.
+///
+/// Refused calls count against the per-IP quota, this one too, so its countdown is not
+/// enough: retrying when it ended kept the quota used up for days (docs/api-findings.md).
+/// Only a whole quiet window clears it. Everyone shares the "Global" one, so there the
+/// server's own time is the best guess.
+fn quota_wait_s(response: &HttpResponse) -> f64 {
+    let window_s = || {
+        let body: serde_json::Value = serde_json::from_str(&response.body).ok()?;
+        let error = body.get("error")?;
+        if error.get("type")? != "IP" {
+            return None;
+        }
+        error.get("quota")?.get("period")?.as_f64()
+    };
+    rate_limit_wait_s(response, RATE_LIMIT_WAIT_S).max(window_s().unwrap_or(0.0))
+}
+
+/// Twice the wait before, if this match's last answer was a transient failure too.
+fn transient_backoff_s(row: &QueueRow) -> Result<f64> {
+    let first = TRANSIENT_RETRY_S as f64;
+    let (Some(TRANSIENT_ERROR), Some(tried), Some(retry)) =
+        (row.last_error.as_deref(), &row.last_attempt_at, &row.next_retry_at)
+    else {
+        return Ok(first);
+    };
+    let waited = iso_to_unix(retry)? - iso_to_unix(tried)?;
+    Ok((waited as f64 * 2.0).clamp(first, TRANSIENT_CAP_S))
 }

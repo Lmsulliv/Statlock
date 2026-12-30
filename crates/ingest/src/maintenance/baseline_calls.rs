@@ -9,11 +9,11 @@ use serde::de::DeserializeOwned;
 use tracker::http::{BASE_URL, HttpGet, archive_response, rate_limit_wait_s};
 use tracker::time::{Clock, to_iso};
 
+use super::after;
 use super::baselines::{
-    BASELINE_RATE_LIMIT_PAUSE_S, BASELINE_RETRY_BASE_S, BASELINE_RETRY_CAP_S, DECADE_BRACKETS, EraSpan, after,
-    pause_baselines,
+    BASELINE_RATE_LIMIT_PAUSE_S, BASELINE_RETRY_BASE_S, BASELINE_RETRY_CAP_S, DECADE_BRACKETS, EraSpan, pause_baselines,
 };
-use crate::Result;
+use crate::{Result, is_constraint_violation};
 
 /// The analytics endpoints, by the names stored in `baseline_fetch_failures`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +57,8 @@ pub enum CallOutcome {
     Stored,
     /// The old rows stay, and a retry is scheduled.
     Failed,
+    /// The same, after no response at all.
+    Unreachable,
     /// A 429. It says nothing about this call: every baseline call must stop, because
     /// the quota is shared with match-history and pushing on would block discovery.
     RateLimited,
@@ -116,8 +118,16 @@ impl BaselineCall {
         clock: &dyn Clock,
     ) -> Result<CallOutcome> {
         let url = self.url();
-        let response = client.get(&url)?;
+        let response = client.get(&url);
         let now = clock.now();
+        let response = match response {
+            Ok(response) => response,
+            Err(e) => {
+                tracing::warn!("baselines: network error from {url} ({e}); will retry");
+                self.record_failure(conn, now)?;
+                return Ok(CallOutcome::Unreachable);
+            }
+        };
         archive_response(conn, &url, response.status, &response.body, &to_iso(now))?;
         if response.status == 429 {
             pause_baselines(conn, rate_limit_wait_s(&response, BASELINE_RATE_LIMIT_PAUSE_S), now)?;
@@ -130,8 +140,9 @@ impl BaselineCall {
         }
         match self.store(conn, snapshot_id, &response.body, &to_iso(now)) {
             Ok(()) => Ok(CallOutcome::Stored),
-            Err(StoreError::Db(e)) => Err(e.into()),
-            Err(StoreError::Body(e)) => {
+            // A row the tables refuse is as unusable as a body that does not parse.
+            Err(StoreError::Db(e)) if !is_constraint_violation(&e) => Err(e.into()),
+            Err(e) => {
                 tracing::warn!("baselines: unusable 200 body from {url} ({e}); will retry");
                 self.record_failure(conn, now)?;
                 Ok(CallOutcome::Failed)

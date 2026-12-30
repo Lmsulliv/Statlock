@@ -24,7 +24,7 @@ alongside it as a second process sharing the same SQLite file.
 
 | Variable            | Used by | Required | Meaning |
 |---------------------|---------|----------|---------|
-| `DEADLOCK_DB`       | API     | No (image defaults to `/data/tracker.db`) | Path to the SQLite database the API reads. The worker uses its own `--db` flag instead (see below). |
+| `DEADLOCK_DB`       | Both    | No (image defaults to `/data/tracker.db`) | Path to the SQLite database. The worker's `--db` flag, when given, wins (see below). |
 | `DEADLOCK_BASE_URL` | API     | No (unset → auth off) | The app's public origin (e.g. `https://stats.example.com`). When set, Steam login is required: writes need a session (401 without one) and are CSRF-protected. Steam redirects back to `<base>/api/auth/callback`. Use `https://` in production so the login cookies are `Secure`. |
 | `DEADLOCK_OPEN_WRITES` | API  | No (unset → writes closed unless `DEADLOCK_BASE_URL` is set) | Set to `1` for a private single-user deploy: writes are open with **no login**, running as one local user. Ignored when `DEADLOCK_BASE_URL` is set (Steam login wins). With **neither** variable set, writes fail closed — every write returns `403` while reads stay open — so a deploy that forgets to configure auth can't expose a shared admin panel. |
 | `STEAM_API_KEY`     | Worker  | No (clean no-op when unset) | Steam Web API key for persona (display-name) enrichment during worker maintenance. Without it, accounts fall back to bare ids. (Not needed for login — Steam OpenID doesn't use it.) |

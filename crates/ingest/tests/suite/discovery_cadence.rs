@@ -112,7 +112,7 @@ fn a_dormant_account_is_visited_once_per_schedule() {
     let client = history_client(played(1, 20));
     assert_eq!(
         discover_due(&db, &client, &ManualClock::default()).unwrap().into_iter().collect::<Vec<_>>(),
-        [(ACCT, 0)]
+        [(ACCT, 1)] // the known match was never queued; finding it late is not a sign of play
     );
     assert_eq!(next_at(&db, ACCT), Some(in_seconds(INTERVAL_DORMANT_S)));
     assert!(discover_due(&db, &client, &ManualClock::default()).unwrap().is_empty());

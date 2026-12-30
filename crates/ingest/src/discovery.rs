@@ -26,44 +26,51 @@ pub const INTERVAL_ACTIVE_S: i64 = 30 * 60;
 pub const INTERVAL_IDLE_S: i64 = 6 * 3600;
 pub const INTERVAL_DORMANT_S: i64 = 24 * 3600;
 
+/// The next try after a failed first import, whose owner is looking at an empty page.
+pub const FIRST_IMPORT_RETRY_S: i64 = 5 * 60;
+
 /// How many matches of a first import are urgent. About an hour of draining, and what a
 /// new user looks at first; the older rest waits as 'backfill' behind everyone's new games.
 pub const PRIORITY_IMPORT_COUNT: usize = 50;
 const FRESH_PRIORITY: i64 = 1;
 
 /// Fetch one account's match history and queue what is new. Returns how many are new.
+///
+/// A visit that fails, whether without a response, with an error status or with an
+/// unusable body, is not a sync: it only schedules the next try, and returns 0.
 pub fn discover_account(conn: &Connection, client: &dyn HttpGet, account_id: i64, now: DateTime<Utc>) -> Result<i64> {
     let state = sync_state(conn, account_id)?;
     let url = format!("{BASE_URL}/v1/players/{account_id}/match-history");
     let fetched_at = to_iso(now);
-    let response = client.get(&url)?;
+    let response = match client.get(&url) {
+        Ok(response) => response,
+        Err(e) => {
+            tracing::warn!("discovery: account {account_id} network error ({e})");
+            return failed_visit(conn, account_id, &state, now);
+        }
+    };
     archive_response(conn, &url, response.status, &response.body, &fetched_at)?;
     if response.status != 200 {
         tracing::warn!("discovery: account {account_id} history HTTP {}", response.status);
-        // Try again at the active pace. Left as "due now", a failing account would be
-        // fetched on every pass of the loop.
-        conn.execute(
-            "UPDATE sync_state SET next_discovery_at = ? WHERE account_id = ?",
-            (after(now, INTERVAL_ACTIVE_S), account_id),
-        )?;
-        return Ok(0);
+        return failed_visit(conn, account_id, &state, now);
     }
 
-    let history = parse_history(&response.body, account_id);
+    let Some(history) = parse_history(&response.body, account_id) else {
+        return failed_visit(conn, account_id, &state, now);
+    };
     let match_ids: Vec<i64> = history.iter().filter_map(|game| int(game, "match_id")).collect();
-    let mut new_ids: Vec<i64> = match_ids.iter().copied().filter(|id| *id > state.high_water).collect();
-    new_ids.sort_unstable_by(|a, b| b.cmp(a));
-    let max_seen = match_ids.iter().copied().max().unwrap_or(state.high_water);
+    let new_ids = unqueued(conn, &match_ids, state.high_water)?;
+    let max_seen = match_ids.iter().copied().max().unwrap_or(0).max(state.high_water);
 
     let tx = conn.unchecked_transaction()?;
-    queue_matches(&tx, account_id, &new_ids, state.first_import, &fetched_at)?;
+    queue_matches(&tx, account_id, &new_ids, &match_ids, &state, &fetched_at)?;
     // Every game, not only the new ones: it is the same payload, and writing the old rows
     // again picks up anything the API has corrected.
     for game in &history {
         upsert_summary(&tx, account_id, game, &fetched_at)?;
     }
     let ranked = upsert_ranks_from_history(&tx, account_id, &history)?;
-    let next_at = next_discovery_at(&tx, account_id, !new_ids.is_empty(), now)?;
+    let next_at = next_discovery_at(&tx, account_id, max_seen > state.high_water, now)?;
     tx.execute(
         "UPDATE sync_state SET last_match_id = ?, last_synced_at = ?, next_discovery_at = ? WHERE account_id = ?",
         (max_seen, &fetched_at, &next_at, account_id),
@@ -74,6 +81,14 @@ pub fn discover_account(conn: &Connection, client: &dyn HttpGet, account_id: i64
         new_ids.len()
     );
     Ok(new_ids.len() as i64)
+}
+
+/// Schedule the next try. Left as "due now", a failing account would be fetched on every
+/// pass of the loop.
+fn failed_visit(conn: &Connection, account_id: i64, state: &SyncState, now: DateTime<Utc>) -> Result<i64> {
+    let wait_s = if state.first_import { FIRST_IMPORT_RETRY_S } else { INTERVAL_ACTIVE_S };
+    conn.execute("UPDATE sync_state SET next_discovery_at = ? WHERE account_id = ?", (after(now, wait_s), account_id))?;
+    Ok(0)
 }
 
 /// `discover_account` for every tracked account: account id -> new matches. It ignores
@@ -126,42 +141,63 @@ fn sync_state(conn: &Connection, account_id: i64) -> Result<SyncState> {
     Ok(state.unwrap_or(SyncState { high_water: 0, first_import: true }))
 }
 
-/// The rows of a history body. A 200 sometimes carries an empty, truncated or
-/// error-shaped body; that counts as "no history" so it can't stop the other accounts.
-fn parse_history(body: &str, account_id: i64) -> Vec<Value> {
-    if body.trim().is_empty() {
-        tracing::warn!("discovery: account {account_id} empty history body");
-        return Vec::new();
-    }
+/// The rows of a history body, or None for the empty, truncated or error-shaped body that
+/// a 200 sometimes carries.
+fn parse_history(body: &str, account_id: i64) -> Option<Vec<Value>> {
     match serde_json::from_str(body) {
-        Ok(Value::Array(rows)) => rows,
+        Ok(Value::Array(rows)) => Some(rows),
         Ok(_) => {
             tracing::warn!("discovery: account {account_id} history body was not a list");
-            Vec::new()
+            None
         }
         Err(e) => {
             tracing::warn!("discovery: account {account_id} malformed history body ({e})");
-            Vec::new()
+            None
         }
     }
 }
 
-/// Queue `new_ids`, given newest first. OR IGNORE lets the first discoverer win: a match
-/// queued through another account keeps its owner and priority.
+/// The matches of a history to queue, newest first: all above the high-water mark, and
+/// any below it that are neither queued nor stored. The API sometimes lists a match only
+/// after newer ones, and the mark alone would skip it for good.
+fn unqueued(conn: &Connection, match_ids: &[i64], high_water: i64) -> Result<Vec<i64>> {
+    let mut known = conn.prepare_cached(
+        "SELECT EXISTS (SELECT 1 FROM fetch_queue WHERE match_id = ?1)
+             OR EXISTS (SELECT 1 FROM matches WHERE match_id = ?1)",
+    )?;
+    let mut ids = Vec::new();
+    for id in match_ids {
+        if *id > high_water || !known.query_row([id], |row| row.get::<_, bool>(0))? {
+            ids.push(*id);
+        }
+    }
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(ids)
+}
+
+/// Queue `new_ids`. The older part of a first import, and old matches found late, are
+/// backfill. OR IGNORE lets the first discoverer win: a match queued through another
+/// account keeps its owner and priority.
 fn queue_matches(
     conn: &Connection,
     account_id: i64,
     new_ids: &[i64],
-    first_import: bool,
+    history_ids: &[i64],
+    state: &SyncState,
     discovered_at: &str,
 ) -> Result<()> {
     let mut insert = conn.prepare_cached(
         "INSERT OR IGNORE INTO fetch_queue(match_id, discovered_at, status, priority, discovered_for_account)
          VALUES (?, ?, ?, ?, ?)",
     )?;
-    for (rank, match_id) in new_ids.iter().enumerate() {
+    let mut newest_first = history_ids.to_vec();
+    newest_first.sort_unstable_by(|a, b| b.cmp(a));
+    // The oldest match that is still urgent when it is not simply newer than the last visit.
+    let oldest_urgent = newest_first.get(PRIORITY_IMPORT_COUNT - 1).copied().unwrap_or(i64::MIN);
+    for match_id in new_ids {
+        let since_last_visit = !state.first_import && *match_id > state.high_water;
         let (status, priority) =
-            if first_import && rank >= PRIORITY_IMPORT_COUNT { ("backfill", 0) } else { ("pending", FRESH_PRIORITY) };
+            if since_last_visit || *match_id >= oldest_urgent { ("pending", FRESH_PRIORITY) } else { ("backfill", 0) };
         insert.execute((match_id, discovered_at, status, priority, account_id))?;
     }
     Ok(())

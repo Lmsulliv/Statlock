@@ -41,8 +41,9 @@ services:
     volumes:
       - deadlock-data:/data
     environment:
-      # The worker reads the DB via the --db flag (its CLI contract), not
-      # DEADLOCK_DB -- point it at the same file on the shared volume.
+      # The rate-limit stamp and the heartbeat live on the volume, so the limit also
+      # holds across restarts and one-off `docker compose run` commands.
+      DEADLOCK_STATE_DIR: /data
       STEAM_API_KEY: ${STEAM_API_KEY:-}
       # deadlock-api key + rate ceiling (both optional). See .env.example -- the
       # rate must only be raised with the deadlock-api maintainers' blessing.

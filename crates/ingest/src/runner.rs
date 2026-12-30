@@ -8,7 +8,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::Connection;
 use tracker::config::Config;
-use tracker::http::HttpGet;
+use tracker::http::{HttpGet, HttpResponse, NetworkError};
 use tracker::paths::worker_heartbeat_path;
 use tracker::time::{Clock, to_iso};
 
@@ -63,6 +63,7 @@ pub fn run_daemon(
     clock: &dyn Clock,
     max_iterations: Option<u64>,
 ) -> Result<()> {
+    let client = &Beating { client, config, clock };
     let mut worker = DrainWorker::new(conn, client, clock);
     let mut iterations = 0;
     tracing::info!("daemon started");
@@ -88,6 +89,21 @@ pub fn run_daemon(
     Ok(())
 }
 
+/// A client that renews the heartbeat before every request. One iteration can take dozens
+/// of slow requests, far longer than the healthcheck waits.
+struct Beating<'a> {
+    client: &'a dyn HttpGet,
+    config: &'a Config,
+    clock: &'a dyn Clock,
+}
+
+impl HttpGet for Beating<'_> {
+    fn get(&self, url: &str) -> std::result::Result<HttpResponse, NetworkError> {
+        touch_heartbeat(self.config, self.clock.now());
+        self.client.get(url)
+    }
+}
+
 /// One daemon iteration: whatever is due, then one step of draining.
 fn run_pass(
     conn: &Connection,
@@ -103,7 +119,7 @@ fn run_pass(
     // It costs one small query when no account is due.
     discover_due(conn, client, clock)?;
     // A new account gets its first import at once instead of waiting for a schedule.
-    for account_id in never_synced_accounts(conn)? {
+    for account_id in never_synced_accounts(conn, clock.now())? {
         discover_account(conn, client, account_id, clock.now())?;
     }
     if worker.step()?.is_some() {
@@ -119,15 +135,16 @@ fn run_pass(
     Ok(())
 }
 
-/// Accounts discovery has never visited. The LEFT JOIN also finds one without a
-/// sync_state row.
-fn never_synced_accounts(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
+/// Accounts without a first import, unless a failed one is waiting for its next try. The
+/// LEFT JOIN also finds an account without a sync_state row.
+fn never_synced_accounts(conn: &Connection, now: DateTime<Utc>) -> rusqlite::Result<Vec<i64>> {
     conn.prepare_cached(
         "SELECT ta.account_id FROM tracked_accounts ta
            LEFT JOIN sync_state ss ON ss.account_id = ta.account_id
-          WHERE ss.last_synced_at IS NULL",
+          WHERE ss.last_synced_at IS NULL
+            AND (ss.next_discovery_at IS NULL OR ss.next_discovery_at <= ?)",
     )?
-    .query_map([], |row| row.get(0))?
+    .query_map([to_iso(now)], |row| row.get(0))?
     .collect()
 }
 

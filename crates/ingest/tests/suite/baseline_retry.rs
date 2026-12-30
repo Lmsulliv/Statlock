@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use serde_json::json;
 use tracker::http::{HttpResponse, NetworkError, rate_limit_wait_s};
 use tracker::migrate::{migrate, migrate_to};
-use tracker::testing::{FakeClient, ManualClock, TestDb, ok, status};
+use tracker::testing::{FakeClient, ManualClock, TestDb, network_error, ok, status};
 use tracker::time::{Clock, parse_instant, to_iso};
 
 use crate::maintenance::test_config;
@@ -187,6 +187,35 @@ fn retry_respects_max_calls() {
 
     assert_eq!(retry_failed_baselines(&db, &client_with(item_rows(5)), &clock, Some(1)).unwrap(), 1);
     assert_eq!(failures(&db).len(), 1);
+}
+
+/// No response, and a row the table refuses, are failures of that call alone.
+#[test]
+fn a_network_error_or_an_impossible_row_fails_only_its_own_call() {
+    let twice = json!([{"bucket": 1, "item_id": 7, "wins": 1, "matches": 2}, {"bucket": 1, "item_id": 7, "wins": 1, "matches": 2}]);
+    for answer in [network_error("timed out"), ok(twice)] {
+        let db = TestDb::new();
+        let era = one_era(&db);
+        assert_eq!(refresh_baselines(&db, &client_with(answer), &clock(), None).unwrap(), 2);
+        let failed: Vec<_> = failures(&db).iter().map(|f| (f.era_id, f.endpoint.clone(), f.badge_min)).collect();
+        assert_eq!(failed, [(0, "item-stats".to_string(), 50), (era, "item-stats".to_string(), 50)]);
+        assert!(db.count("SELECT COUNT(*) FROM baseline_hero_item_stats") > 0);
+    }
+}
+
+/// With no network at all, 37 timeouts in a row would only block the other loops.
+#[test]
+fn three_network_errors_in_a_row_leave_the_span_due() {
+    let db = TestDb::new();
+    one_era(&db);
+    let client = FakeClient::new();
+    client.add("/analytics/", [network_error("no route")]);
+    for _ in 0..2 {
+        assert_eq!(refresh_baselines(&db, &client, &clock(), None).unwrap(), 0);
+    }
+    assert_eq!(client.calls().len(), 6);
+    assert_eq!(db.count("SELECT COUNT(*) FROM baseline_refresh_state"), 0);
+    assert_eq!(db.count("SELECT COUNT(*) FROM baseline_snapshots"), 1, "the empty snapshot is used again");
 }
 
 #[test]

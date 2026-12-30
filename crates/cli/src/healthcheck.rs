@@ -10,7 +10,8 @@ use crate::CliResult;
 
 /// An endpoint anyone may read, on the port the container serves.
 const API_URL: &str = "http://127.0.0.1:8000/api/sync-status";
-/// The longest one daemon iteration takes is a baseline span, about 4 minutes.
+/// The daemon renews its heartbeat before every request, and the slowest request takes
+/// about 4 minutes.
 const MAX_HEARTBEAT_AGE_S: u64 = 900;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

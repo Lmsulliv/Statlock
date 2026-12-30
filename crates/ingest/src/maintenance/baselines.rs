@@ -6,13 +6,13 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use tracker::http::HttpGet;
 use tracker::time::{Clock, iso_to_unix, to_iso};
 
 pub use super::baseline_calls::{BaselineCall, CallOutcome, Endpoint};
-use super::{set_worker_meta, worker_meta};
+use super::{after, paused_until, set_worker_meta};
 use crate::{Error, Result};
 
 /// The era id of the all-time span. Not NULL, which would not deduplicate inside a
@@ -50,6 +50,9 @@ pub const BASELINE_RETRY_BASE_S: f64 = 3600.0;
 pub const BASELINE_RETRY_CAP_S: f64 = 86_400.0;
 /// The pause after a 429 that names no time: the API's quota window.
 pub const BASELINE_RATE_LIMIT_PAUSE_S: f64 = 3600.0;
+/// Calls in a row without any response before a refresh stops. With no network, a span
+/// of timeouts would only hold up the other loops.
+const UNREACHABLE_LIMIT: u32 = 3;
 
 /// One baseline time window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,22 +121,35 @@ fn latest_snapshot_id(conn: &Connection) -> rusqlite::Result<Option<i64>> {
 }
 
 /// The snapshot to update. A database with no refresh state starts a new one, which the
-/// spans then fill, since without that state all of them are due.
+/// spans then fill, since without that state all of them are due. One that is still
+/// empty, because the first span never got an answer, is used again.
 fn working_snapshot(conn: &Connection, fetched_at: &str) -> rusqlite::Result<i64> {
     let has_state: bool =
         conn.query_row("SELECT EXISTS (SELECT 1 FROM baseline_refresh_state)", [], |row| row.get(0))?;
-    if has_state && let Some(snapshot_id) = latest_snapshot_id(conn)? {
+    if let Some(snapshot_id) = latest_snapshot_id(conn)?
+        && (has_state || is_empty_snapshot(conn, snapshot_id)?)
+    {
         return Ok(snapshot_id);
     }
     conn.execute("INSERT INTO baseline_snapshots(fetched_at, notes) VALUES (?, 'staggered baselines')", [fetched_at])?;
     Ok(conn.last_insert_rowid())
 }
 
+fn is_empty_snapshot(conn: &Connection, snapshot_id: i64) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM baseline_hero_matchups WHERE snapshot_id = ?1)
+            AND NOT EXISTS (SELECT 1 FROM baseline_hero_item_stats WHERE snapshot_id = ?1)
+            AND NOT EXISTS (SELECT 1 FROM baseline_hero_totals WHERE snapshot_id = ?1)",
+        [snapshot_id],
+        |row| row.get(0),
+    )
+}
+
 /// Refresh the era spans that are due, at most `max_spans` of them (None = all).
 /// Returns how many were refreshed: 0 when nothing is due or a 429 has baselines paused.
 ///
 /// A span counts as refreshed even if some of its calls failed, because those are
-/// retried on their own. A 429 leaves its span due, to restart after the pause.
+/// retried on their own. A 429, or no network, leaves the span due, to start again.
 pub fn refresh_baselines(
     conn: &Connection,
     client: &dyn HttpGet,
@@ -152,6 +168,7 @@ pub fn refresh_baselines(
     let fetched_at = to_iso(now);
     let snapshot_id = working_snapshot(conn, &fetched_at)?;
 
+    let mut unreachable = 0;
     for (done, span) in due.iter().enumerate() {
         let calls = BaselineCall::all_for(*span);
         let mut succeeded = 0;
@@ -160,7 +177,16 @@ pub fn refresh_baselines(
                 CallOutcome::Stored => succeeded += 1,
                 CallOutcome::Failed => {}
                 CallOutcome::RateLimited => return Ok(done),
+                CallOutcome::Unreachable => {
+                    unreachable += 1;
+                    if unreachable >= UNREACHABLE_LIMIT {
+                        tracing::warn!("baselines: {unreachable} calls in a row got no response, stopping");
+                        return Ok(done);
+                    }
+                    continue;
+                }
             }
+            unreachable = 0;
         }
         conn.execute(
             "INSERT INTO baseline_refresh_state(era_id, last_refreshed_at) VALUES (?, ?)
@@ -198,11 +224,19 @@ pub fn retry_failed_baselines(
 
     let mut attempted = 0;
     let mut recovered = 0;
+    let mut unreachable = 0;
     for call in due_retries(conn, now, max_calls)? {
         match call.fetch(conn, client, snapshot_id, clock)? {
             CallOutcome::RateLimited => break,
-            CallOutcome::Failed => {}
+            CallOutcome::Failed => unreachable = 0,
+            CallOutcome::Unreachable => {
+                unreachable += 1;
+                if unreachable >= UNREACHABLE_LIMIT {
+                    break;
+                }
+            }
             CallOutcome::Stored => {
+                unreachable = 0;
                 recovered += 1;
                 // The API's baseline cache watches this stamp. The era's own
                 // last_refreshed_at must not move: it decides when the era is due.
@@ -241,12 +275,6 @@ fn due_retries(conn: &Connection, now: DateTime<Utc>, max_calls: Option<usize>) 
         .collect()
 }
 
-/// `seconds` after `now`, limited to a month so that no value a server sends can
-/// overflow a date.
-pub(super) fn after(now: DateTime<Utc>, seconds: f64) -> DateTime<Utc> {
-    now + TimeDelta::milliseconds((seconds.min(MONTHLY_S as f64) * 1000.0) as i64)
-}
-
 /// Stop all baseline calls for `wait_s`. Kept in the database, so that a restart does
 /// not go back to a quota that is used up.
 pub(super) fn pause_baselines(conn: &Connection, wait_s: f64, now: DateTime<Utc>) -> rusqlite::Result<()> {
@@ -257,6 +285,5 @@ pub(super) fn pause_baselines(conn: &Connection, wait_s: f64, now: DateTime<Utc>
 }
 
 fn baselines_paused(conn: &Connection, now: DateTime<Utc>) -> rusqlite::Result<bool> {
-    let until = worker_meta(conn, "baselines_paused_until")?;
-    Ok(until.is_some_and(|until| to_iso(now) < until))
+    paused_until(conn, "baselines_paused_until", now)
 }

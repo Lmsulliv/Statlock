@@ -20,9 +20,11 @@ Keeping them separate matters: discovery is cheap (one match-history call per ac
 each daemon iteration:
     for each account DUE by sync_state.next_discovery_at (or flagged in discovery_requests):
         history = GET match-history(account_id)
-        new = history where match_id > sync_state.last_match_id, NEWEST first
-        for i, match in enumerate(new):
-            if this is the account's FIRST sync and i >= 50:
+        new = history where match_id > sync_state.last_match_id
+              or the match is neither queued nor stored, NEWEST first
+        for match in new:
+            if (this is the account's FIRST sync or match_id <= last_match_id)
+               and the match is not among the history's newest 50:
                 status, priority = 'backfill', 0     # older remainder of an import
             else:
                 status, priority = 'pending', 1      # fresh, user-facing work
@@ -38,7 +40,8 @@ Design notes:
 - **`INSERT OR IGNORE` makes discovery idempotent.** If you and your brother both appear in the same match, it gets discovered twice but queued once. Idempotency (safe to run the same operation repeatedly) is the property to aim for everywhere in this system. It also makes the **first discoverer win**: a match already queued through another account keeps its original `discovered_for_account` and priority.
 - **The first-import split (newest 50 pending, rest backfill).** A fresh import's newest matches are what the user opens the app for — and the oldest are the likeliest to 400 on missing replay salts — so only the newest 50 queue as priority-1 `pending`; everything older queues as `backfill`, which drains only when nothing fresh is eligible anywhere. Once an account is synced, its few new matches per cycle all queue at priority 1 so fresh games appear quickly.
 - **`discovered_for_account` is the fairness handle.** The drain loop round-robins across the accounts owning eligible rows (see Loop 2), so two simultaneous bulk imports interleave instead of the first starving the second.
-- **The high-water mark (`last_match_id`) makes restarts cheap.** If the process dies and restarts, it doesn't re-walk your entire history, just everything newer than the mark.
+- **The high-water mark (`last_match_id`) tells new from old, not known from unknown.** The API sometimes lists a match only after newer ones. Until 2026-12-29 only ids above the mark were queued, so such a match was skipped for good (406 of them had piled up). Every id in the history is now checked against the queue and `matches`, which costs no extra request.
+- **A visit that fails is not a sync.** No response, a non-200 and an unusable 200 body all return 0, leave `last_synced_at` alone and schedule the next try: 30 min, or 5 min while the account's first import is outstanding. One account's failure never stops the others.
 
 ### Activity-aware cadence (schema v20)
 
@@ -51,7 +54,7 @@ A flat 30-minute poll costs one API call per tracked account forever, and accoun
 | Dormant | last match > 14 days ago, or never any | 24 h |
 
 - The daemon's discovery pass selects only accounts **due** by `next_discovery_at` (`NULL` = due now, so accounts predating the migration are visited once and then scheduled). Total calls per cycle track the *active* account count, so the registry can grow without discovery swallowing the budget.
-- **A non-200 reschedules on the active cadence too** (30 min), not "due now" — otherwise a persistently-erroring account would be retried every single iteration instead of every 30 min.
+- **A failed visit reschedules on the active cadence too** (30 min; 5 min for a first import), not "due now" — otherwise a persistently-erroring account would be retried every single iteration instead of every 30 min.
 - 30 minutes for an active account is deliberate. Deadlock matches run 25 to 45 minutes, so polling faster buys almost nothing and just burns the API's goodwill.
 - The manual **run-once** path (`statlock ingest run-once`) still visits *everyone* regardless of schedule — the "catch up when you play" shape — and stamps the same schedule as a side effect, so a manual run and the daemon share one cadence.
 
@@ -78,6 +81,9 @@ forever:
       (c) 'backfill' rows: same per-account fairness as (a), newest first
       (d) 'deferred' rows whose retry is due: ORDER BY next_retry_at (unchanged,
             always last -- see the deferral notes below)
+    while metadata is paused: no row    # five 429s or five transient failures in a row
+    while the Steam quota is used up:   # after any 429, see "The Steam quota"
+        skip (c), (d) and rows whose last answer was a 429
     if no row: sleep 60s, continue      # (daemon: baseline chunk first, Loop 3)
 
     after the fetch attempt completes -- ANY outcome, a 404 or 429 spent a
@@ -90,33 +96,55 @@ forever:
     case response:
     200 -> parse (see Parsing notes), write in ONE transaction,
            mark status='fetched'
-           reset transient_strikes to 0
            if the body can't be parsed/inserted -> bad payload (below):
                treat as the match's fault, roll back, spend one attempt
-    404 or "not yet available" ->        # the match's fault
+    400 or 404 about "salts" ->          # nobody's fault: not parsed yet
+           status='deferred', retry hourly, NO attempt spent
+           (given up after 14 days)
+    any other 4xx ->                     # the match's fault
            attempts += 1
            if attempts >= 5: status='unavailable'
            else: status='failed', next_retry_at = backoff(attempts)
-    429 ->                               # our fault: global, not per-match
-           leave the row untouched entirely
-           sleep for the Retry-After header, else the body's
-           error.next_request_in, else 5 minutes
+    429 ->                               # our fault
+           do NOT increment attempts; a deferred row stays deferred
+           status='failed', next_retry_at = when the quota is back
+           the Steam quota is used up until then
+           five in a row: pause all metadata calls until then
     5xx or timeout ->                    # the world's fault
            do NOT increment attempts
-           status='failed', next_retry_at = now() + 5 minutes
-           transient_strikes += 1
+           status='failed', next_retry_at = now() + 5 minutes, doubling to
+               1 hour while the same match keeps failing this way, and
+               never sooner than a Retry-After header asks
+           transient_strikes += 1        # any answer below 500 resets it
            if transient_strikes >= 5:
-               pause the drain loop for 15 minutes   # circuit breaker
+               pause all metadata calls for 15 minutes   # circuit breaker
                reset transient_strikes
 ```
+
+A pause is a time in `worker_meta` (`metadata_paused_until`, `steam_quota_paused_until`),
+never a sleep: discovery, maintenance and baselines go on, a restart doesn't forget it,
+and `run-once` exits instead of waiting.
+
+### The Steam quota
+
+deadlock-api answers a metadata call from its cache, or else asks Steam. Only the second
+kind has the small quota (2-3 an hour per IP), and refused calls count against it
+(api-findings, "Rate-limit quotas"). Two rules follow:
+
+- **Wait out a whole window, not the countdown.** For a per-IP 429 the wait is the
+  quota's `period`. Retrying when `next_request_in` ended kept the quota used up for days
+  in December 2026. For a "Global" quota, which everyone shares, the server's time is used.
+- **Keep fetching new matches.** They may well be cached. Backfill, deferred matches and
+  those that already got a 429 are the likeliest to need Steam, so they wait.
 
 ### Rate limiting
 
 Use a token bucket, the standard pattern and worth learning by name:
 
-- The bucket holds up to `burst` tokens (say 5) and refills at `rate` tokens per second (say 0.2, i.e. one request every 5 seconds).
+- The bucket holds one token (a larger one would allow bursts) and refills at `rate` tokens per second (say 0.2, i.e. one request every 5 seconds).
 - Every API call costs one token. No token available means the worker sleeps until one is.
-- Add jitter: after each call, sleep an extra random 0 to 2 seconds. Perfectly periodic traffic is the signature of a bot misbehaving; jitter makes you a polite citizen and avoids thundering-herd patterns if you ever run more than one worker.
+- The time of the last request is in a stamp file, read under a file lock for every request, so a one-off command and the daemon share one limit.
+- Add jitter: before each call, on top of the wait for a token, sleep an extra random 0 to 2 seconds. Perfectly periodic traffic is the signature of a bot misbehaving; jitter makes you a polite citizen and avoids thundering-herd patterns if you ever run more than one worker.
 
 Start very conservative (one request per 5 seconds is only ~17k/day, far more than a personal tracker needs) and check deadlock-api's published limits and headers before tuning up. They're community-run on donations; treat their servers the way you wish Valve treated your match report unlocks.
 
@@ -132,7 +160,7 @@ The intuition: if something failed just now, it'll probably still fail in one se
 
 ### The two failure kinds (this distinction does a lot of work)
 
-- **The match's fault** (404, not yet parsed, metadata missing, **bad payload**): increment `attempts`, eventually give up to `unavailable`. These are your throttled old match reports.
+- **The match's fault** (a 4xx that is not about salts, **bad payload**): increment `attempts`, eventually give up to `unavailable`. These are your throttled old match reports.
 - **Our fault or the world's fault** (429, network blips, 5xx): never count against the match. The match is fine; the conditions weren't. Retrying it later costs nothing.
 
 Mixing these up is a classic ingestion bug: a flaky network at 3 a.m. permanently marks 50 perfectly good matches as unavailable.
@@ -244,8 +272,15 @@ Per-span rules (unchanged in substance):
   the server gives (`worker_meta.baselines_paused_until`, so it survives restarts).
   The era stays due. Baselines share an hourly quota with match-history
   (api-findings, "Rate-limit quotas"), so pushing on would block discovery.
-- A network error (no HTTP response) still aborts the span, which stays due and
-  is refetched from the start.
+- A network error (no HTTP response) is that call's failure too. Three in a row stop
+  the refresh and leave the span due: with no network, a span of timeouts would only hold
+  up the other loops.
+
+### When a maintenance step fails
+
+Each step of the nightly job is logged and skipped if it fails, and the night is still
+stamped as done. Before, one malformed assets body restarted the whole job on every pass
+and nothing else ran. The failed step gets its next chance the following night.
 
 The manual `run-once` shape runs the fast nightly part (if due), then discovery and
 drain, and **only then** all due spans and failed-call retries. Baselines ran first
@@ -291,12 +326,12 @@ Worth writing down now, because these become your test suite and the acceptance 
 
 1. Run discovery twice in a row: queue contains no duplicates.
 2. Kill the process mid-drain, restart: no match is lost or double-written.
-3. Simulate a 429: worker slows down and the match's `attempts` is unchanged.
+3. Simulate a 429: the match's `attempts` is unchanged, new matches, discovery and baselines go on without a sleep, and backfill and deferred matches wait for the quota. Five in a row stop all metadata calls, also after a restart.
 4. Simulate five 404s on one match: it lands in `unavailable`; nightly job revives it.
 5. Two tracked accounts in the same match: one queue row, one fetch, both visible in stats.
 6. A 200 with an empty / `not json` / `{}` body: the match is marked `failed` (bad payload, one attempt spent) and the drain loop proceeds to the next queued match instead of crashing; five such payloads land it in `unavailable`.
 7. A match whose players include a `hero_id` not in the assets table: exactly one asset refresh fires, and the match still ingests — via the refreshed assets, or via a `'Unknown hero <id>'` placeholder row if the refresh didn't learn it. A burst of new-hero matches triggers at most one refresh per daemon run.
-8. Discovery (or rank sync) on a malformed / non-list 200 body returns 0 and the daemon continues; history/mmr rows without a `match_id` are skipped, not crashed on.
+8. Discovery on a malformed / non-list 200 body returns 0, does not count as a sync, and the daemon continues; history/mmr rows without a `match_id` are skipped, not crashed on.
 9. The nightly revive never touches `'not parsed (gave up)'` rows; the monthly pass resets them (including `deferred_since`) exactly once per ~30 days.
 10. An unexpected exception inside one daemon iteration is logged with a traceback and the daemon sleeps 30 s and continues; `KeyboardInterrupt` still exits cleanly.
 11. The first metadata fetch after a fresh import is that account's NEWEST match; a first import of more than 50 matches queues the newest 50 as priority-1 `pending` and the remainder as `backfill`.
@@ -315,3 +350,7 @@ Worth writing down now, because these become your test suite and the acceptance 
 24. A bracket with hero totals but no item rows is left out of both sides of the buy rate and reported as skipped.
 25. After migrating to v26, every era already marked refreshed has its hero-totals call queued, without refetching the rest of the era.
 26. The overall matchup call sends `same_lane_filter=false` and the same-lane call sends `true`. After migrating to v27, every stored overall bracket is queued for refetching, and same-lane rows are untouched.
+27. A match listed below the high-water mark that is neither queued nor stored gets queued: urgent if among the history's newest 50, else as backfill.
+28. A maintenance step that fails (no network, an unusable body) does not stop the others, and the night is stamped as done.
+29. Two running processes share the 1-request-per-5-seconds limit, and a clock set back costs one ordinary wait.
+30. The worker's heartbeat is renewed before every request.

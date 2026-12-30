@@ -21,14 +21,35 @@ From 429 bodies archived in `raw_api_responses`. Shape:
 | Seen on | Quota (per IP) |
 | --- | --- |
 | `/v1/analytics/*` and `/v1/players/{id}/match-history` | 65,000 per 3600 s, one **shared** counter |
-| `/v1/matches/{id}/metadata` | 3 per 3600 s (probably only the Steam fallback) |
+| `/v1/matches/{id}/metadata`, type `IP` | 3 per 3600 s; 2 on 2026-12-30. Steam fallback only |
+| `/v1/matches/{id}/metadata`, type `Global` | 1500 per 3600 s in July, 300 on 2026-12-30. Shared by everyone |
 
-- `next_request_in` counts down to a fixed window reset; rejected calls don't move it.
+- On the 65,000 quota, `next_request_in` counts down to a fixed window reset; rejected
+  calls don't move it.
+- **On the metadata IP quota, rejected calls count, and the window slides** (3,216
+  archived 429s, 2026-06-28 to 12-05). Retrying about every 5 minutes held it at
+  `"requests":11` with `"next_request_in"` near 284 for over ten hours at a time. Only a
+  full quiet hour clears it.
+- **Cached matches don't use the metadata quota.** 25 matches were answered with a 200
+  while it was used up, and 267 were fetched in under half an hour on 2026-12-30.
+- **Not tried:** `disable_steam=true` (see "How salts/metadata fetching actually works")
+  should let us ask for cached matches only, without risking a 429. What it answers for an
+  uncached match is not known.
 - Metadata calls succeeded while the 65,000 quota was exhausted, and didn't move its counter.
 - **Inferred, not documented:** successful analytics calls cost far more than one
   unit. The window opened as our baseline refresh began, and under 200 of our calls
   took the counter to 65,971. Each rejected call added exactly 1, so nothing else on
   the IP was adding to it at that point.
+
+## Other metadata failures (archived 2026-06-29 to 2026-12-30)
+
+| Status | Body | Seen |
+| --- | --- | --- |
+| 404 | `{"status":404,"error":"Failed to fetch match salts for match <id>"}` | 29 |
+| 503 | `{"status":503,"error":"Steam is busy. Retry after the delay in the Retry-After header."}` | 46 |
+
+The 404 means the same as the older 400 "Match salts for match <id> cannot be fetched",
+which was last seen on 2026-06-23. Every archived 404 has this body.
 
 ## Authentication header (choice, not yet verified — 2026-07-06)
 

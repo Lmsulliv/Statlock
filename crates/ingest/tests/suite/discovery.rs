@@ -120,16 +120,27 @@ fn a_match_two_accounts_share_is_queued_once() {
     assert_eq!(db.count("SELECT COUNT(*) FROM fetch_queue WHERE match_id = 86714494"), 1);
 }
 
-/// Scenario 8.
+/// Scenario 8. Nothing was learned, so it is not a sync: counting it as one would turn
+/// a new account's whole import into 60 urgent matches, or show it as empty.
 #[test]
-fn an_unusable_history_body_counts_as_no_history() {
+fn an_unusable_history_body_is_a_failed_visit() {
     for body in ["", "  ", "not json", r#"{"error":"nope"}"#] {
         let db = tracked_db();
         assert_eq!(discover(&db, &history_client(body)), 0, "{body:?}");
         assert_eq!(db.count("SELECT COUNT(*) FROM fetch_queue"), 0);
-        // The visit counts as a sync, with nothing learned.
-        assert_eq!(db.count("SELECT last_match_id FROM sync_state WHERE last_synced_at IS NOT NULL"), 0);
+        assert_eq!(db.count("SELECT COUNT(*) FROM sync_state WHERE last_synced_at IS NULL"), 1);
+        assert_eq!(db.count("SELECT COUNT(*) FROM sync_state WHERE next_discovery_at IS NOT NULL"), 1);
+        // The next visit is still the first import.
+        discover(&db, &history_client(import_history(60, 1000)));
+        assert_eq!(db.count("SELECT COUNT(*) FROM fetch_queue WHERE status = 'backfill'"), 10);
     }
+}
+
+#[test]
+fn an_empty_history_is_a_sync() {
+    let db = tracked_db();
+    assert_eq!(discover(&db, &history_client("[]")), 0);
+    assert_eq!(db.count("SELECT COUNT(*) FROM sync_state WHERE last_synced_at IS NOT NULL"), 1);
 }
 
 /// Neither a 429 nor a 5xx is a sync: only the next visit is stamped.
@@ -150,12 +161,40 @@ fn a_failed_history_call_is_archived_and_is_not_a_sync() {
 }
 
 #[test]
-fn a_network_error_is_passed_on_and_changes_nothing() {
+fn a_network_error_for_one_account_does_not_stop_the_next() {
     let db = tracked_db();
+    track(&db, BROTHER);
     let client = FakeClient::new();
-    client.add("match-history", [network_error("timed out")]);
-    assert!(matches!(discover_account(&db, &client, ME, now()), Err(ingest::Error::Network(_))));
-    assert_eq!(db.count("SELECT COUNT(*) FROM sync_state WHERE next_discovery_at IS NULL"), 1);
+    client.add("/v1/players/890069947/", [network_error("timed out")]);
+    client.add("/v1/players/891231519/", [ok(my_history())]);
+    let found = discover_all(&db, &client, &ManualClock::default()).unwrap();
+    assert_eq!((found[&BROTHER], found[&ME]), (0, 3));
+    let failed = format!("account_id = {BROTHER} AND last_synced_at IS NULL AND next_discovery_at IS NOT NULL");
+    assert_eq!(db.count(&format!("SELECT COUNT(*) FROM sync_state WHERE {failed}")), 1);
+}
+
+/// The API sometimes lists a match only after newer ones, below the high-water mark.
+#[test]
+fn a_match_the_history_lists_late_is_queued_too() {
+    let db = tracked_db();
+    let full = import_history(70, 1000);
+    let late = [1005, 1065];
+    let first: Value =
+        full.as_array().unwrap().iter().filter(|g| !late.contains(&g["match_id"].as_i64().unwrap())).cloned().collect();
+    // Stored already, but without a queue row: `reprocess-archive` recovers such matches.
+    db.execute(
+        "INSERT INTO matches(match_id, start_time, duration_s, winning_team, raw_json, ingested_at)
+         VALUES (1003, 't', 1, 0, '', 't')",
+        [],
+    )
+    .unwrap();
+    discover(&db, &history_client(first));
+    db.execute("DELETE FROM fetch_queue WHERE match_id = 1003", []).unwrap();
+
+    assert_eq!(discover(&db, &history_client(full)), 2);
+    assert_eq!(queued(&db, 1065), ("pending".to_string(), 1, Some(ME))); // among the newest 50
+    assert_eq!(queued(&db, 1005), ("backfill".to_string(), 0, Some(ME)));
+    assert_eq!(db.count("SELECT COUNT(*) FROM fetch_queue WHERE match_id = 1003"), 0);
 }
 
 #[test]

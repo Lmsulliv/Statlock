@@ -9,7 +9,7 @@ fn seconds(clock: &ManualClock) -> f64 {
 }
 
 fn bucket_with(clock: &ManualClock, rate: f64, jitter: impl FnMut() -> f64 + 'static) -> TokenBucket {
-    TokenBucket::with_parts(rate, 1.0, None, Box::new(clock.clone()), Box::new(jitter))
+    TokenBucket::with_parts(rate, None, Box::new(clock.clone()), Box::new(jitter))
 }
 
 fn bucket(clock: &ManualClock) -> TokenBucket {
@@ -56,9 +56,9 @@ fn there_is_no_wait_after_a_long_idle_time() {
     assert_eq!(clock.now(), before);
 }
 
-/// Hard rule 3: even after an hour the bucket holds one token, so nothing bursts.
+/// Hard rule 3: even after an hour the bucket holds one token.
 #[test]
-fn capacity_one_means_no_bursts() {
+fn nothing_bursts() {
     let clock = ManualClock::default();
     let bucket = bucket(&clock);
     clock.advance(3600.0);
@@ -85,8 +85,7 @@ fn the_stamp_file_carries_the_limit_across_processes() {
     let dir = TestDb::unmigrated();
     let stamp = dir.path.with_file_name("state").join("stamp"); // the folder doesn't exist yet
     let clock = ManualClock::default();
-    let new_process =
-        || TokenBucket::with_parts(0.2, 1.0, Some(stamp.clone()), Box::new(clock.clone()), Box::new(|| 0.0));
+    let new_process = || TokenBucket::with_parts(0.2, Some(stamp.clone()), Box::new(clock.clone()), Box::new(|| 0.0));
     let start = seconds(&clock);
 
     new_process().acquire().unwrap(); // no stamp yet, so no wait
@@ -99,13 +98,55 @@ fn the_stamp_file_carries_the_limit_across_processes() {
     assert_eq!(recorded, seconds(&clock));
 }
 
+/// Another process may make a request at any time, not only before this one starts.
+#[test]
+fn two_running_processes_share_the_limit() {
+    let dir = TestDb::unmigrated();
+    let stamp = dir.path.with_file_name("stamp");
+    let clock = ManualClock::default();
+    let process = || TokenBucket::with_parts(0.2, Some(stamp.clone()), Box::new(clock.clone()), Box::new(|| 0.0));
+    let (daemon, one_off) = (process(), process());
+    let times: Vec<f64> = [&daemon, &one_off, &daemon, &one_off]
+        .map(|bucket| {
+            bucket.acquire().unwrap();
+            seconds(&clock)
+        })
+        .to_vec();
+    assert!(times.windows(2).all(|pair| pair[1] - pair[0] >= 5.0), "{times:?}");
+}
+
+/// A clock set back must cost one wait, not a wait until it catches up.
+#[test]
+fn a_stamp_from_the_future_costs_one_ordinary_wait() {
+    let dir = TestDb::unmigrated();
+    let stamp = dir.path.with_file_name("stamp");
+    let clock = ManualClock::default();
+    std::fs::write(&stamp, (seconds(&clock) + 86400.0).to_string()).unwrap();
+    let bucket = TokenBucket::with_parts(0.2, Some(stamp), Box::new(clock.clone()), Box::new(|| 0.0));
+    bucket.acquire().unwrap();
+    assert_eq!(clock.sleeps(), [5.0]);
+    clock.advance(-3600.0);
+    bucket.acquire().unwrap();
+    assert_eq!(clock.sleeps(), [5.0, 5.0]);
+}
+
+/// Slept within the wait for a token, jitter changed nothing: a busy worker's requests
+/// were exactly 5 s apart.
+#[test]
+fn jitter_varies_the_spacing_of_a_busy_worker() {
+    let clock = ManualClock::default();
+    let mut jitters = [0.0, 1.5, 0.5].into_iter();
+    let bucket = bucket_with(&clock, 0.2, move || jitters.next().unwrap());
+    assert_eq!(gaps(&bucket, &clock, 3), [6.5, 5.5]);
+}
+
 #[test]
 fn an_unreadable_stamp_counts_as_none() {
     let dir = TestDb::unmigrated();
     let stamp = dir.path.with_file_name("stamp");
     std::fs::write(&stamp, "garbage").unwrap();
     let clock = ManualClock::default();
-    let bucket = TokenBucket::with_parts(0.2, 1.0, Some(stamp), Box::new(clock.clone()), Box::new(|| 0.0));
+    let bucket = TokenBucket::with_parts(0.2, Some(stamp), Box::new(clock.clone()), Box::new(|| 0.0));
     bucket.acquire().unwrap();
     assert!(clock.sleeps().is_empty());
 }
@@ -116,6 +157,6 @@ fn a_stamp_that_cannot_be_written_is_an_error() {
     let dir = TestDb::unmigrated();
     let not_a_folder = dir.path.join("stamp"); // "inside" the database file
     let clock = ManualClock::default();
-    let bucket = TokenBucket::with_parts(0.2, 1.0, Some(not_a_folder), Box::new(clock), Box::new(|| 0.0));
+    let bucket = TokenBucket::with_parts(0.2, Some(not_a_folder), Box::new(clock), Box::new(|| 0.0));
     assert!(bucket.acquire().is_err());
 }

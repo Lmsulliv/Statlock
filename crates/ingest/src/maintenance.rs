@@ -88,6 +88,26 @@ pub(crate) fn set_worker_meta(conn: &Connection, key: &str, value: &str) -> rusq
     Ok(())
 }
 
+/// Whether the pause kept under `key` is still on. Pauses live in the database, so that a
+/// restart does not go back to a quota that is used up.
+pub(crate) fn paused_until(conn: &Connection, key: &str, now: DateTime<Utc>) -> rusqlite::Result<bool> {
+    Ok(worker_meta(conn, key)?.is_some_and(|until| to_iso(now) < until))
+}
+
+/// Pause `key` until `until`, or for longer if it already is.
+pub(crate) fn extend_pause(conn: &Connection, key: &str, until: &str) -> rusqlite::Result<()> {
+    if worker_meta(conn, key)?.is_some_and(|current| current.as_str() >= until) {
+        return Ok(());
+    }
+    set_worker_meta(conn, key, until)
+}
+
+/// `seconds` after `now`, limited to 30 days so that no value a server sends can
+/// overflow a date.
+pub(crate) fn after(now: DateTime<Utc>, seconds: f64) -> DateTime<Utc> {
+    now + TimeDelta::microseconds((seconds.min(MONTHLY_REVIVE_S as f64) * 1e6).round() as i64)
+}
+
 type Loader = fn(&Connection, &[Value], &str) -> rusqlite::Result<()>;
 
 /// Each assets endpoint and what is loaded from it. Items and abilities share a response.
@@ -95,24 +115,37 @@ const ASSETS: [(&str, &[Loader]); 3] =
     [("heroes", &[load_heroes]), ("items", &[load_items, load_abilities]), ("ranks", &[load_ranks])];
 
 /// Reload heroes, items, abilities and ranks from the assets API, archiving each answer
-/// first. An endpoint that answers with an error keeps its old rows until tomorrow and
-/// does not hold up the others, unlike in the `statlock refresh-assets` command, where
+/// first. An endpoint that fails, or sends something unusable, keeps its old rows until
+/// tomorrow and does not hold up the others, unlike in the `statlock refresh-assets` command, where
 /// somebody is there to read the failure.
 pub fn refresh_assets(conn: &Connection, client: &dyn HttpGet, now: DateTime<Utc>) -> Result<()> {
     let fetched_at = to_iso(now);
     for (what, loaders) in ASSETS {
         let url = format!("{BASE_URL}/v1/assets/{what}");
-        let response = client.get(&url)?;
+        let response = match client.get(&url) {
+            Ok(response) => response,
+            Err(e) => {
+                tracing::warn!("assets: {what} network error ({e})");
+                continue;
+            }
+        };
         archive_response(conn, &url, response.status, &response.body, &fetched_at)?;
         if response.status != 200 {
             tracing::warn!("assets: {what} HTTP {}", response.status);
             continue;
         }
-        let rows: Vec<Value> =
-            serde_json::from_str(&response.body).map_err(|e| Error::Shape(format!("assets: {what}: {e}")))?;
-        for load in loaders {
-            load(conn, &rows, &fetched_at)?;
+        match load_assets(conn, &response.body, loaders, &fetched_at) {
+            Err(e) if e.is_bad_data() => tracing::warn!("assets: {what} unusable 200 body ({e})"),
+            result => result?,
         }
+    }
+    Ok(())
+}
+
+fn load_assets(conn: &Connection, body: &str, loaders: &[Loader], fetched_at: &str) -> Result<()> {
+    let rows: Vec<Value> = serde_json::from_str(body).map_err(|e| Error::Shape(e.to_string()))?;
+    for load in loaders {
+        load(conn, &rows, fetched_at)?;
     }
     Ok(())
 }
@@ -166,24 +199,33 @@ pub fn queue_depth(counts: &BTreeMap<String, i64>) -> i64 {
     ["pending", "failed"].iter().filter_map(|status| counts.get(*status)).sum()
 }
 
-/// The nightly job without the baselines. It is stamped as done only at the end, so a
-/// run that fails part way is repeated.
+/// The nightly job without the baselines. A step that fails is logged and left for
+/// tomorrow. Stopping there would start the whole job again on every pass, and nothing
+/// else would run until the cause was gone.
 pub fn run_fast_maintenance(
     conn: &Connection,
     client: &dyn HttpGet,
     config: &Config,
     clock: &dyn Clock,
 ) -> Result<MaintenanceSummary> {
-    let revived = revive_unavailable(conn, clock.now())?;
-    let revived_gave_up = revive_gave_up(conn, clock.now())?;
-    let expired_sessions = delete_expired_sessions(conn, clock.now())?;
-    refresh_assets(conn, client, clock.now())?;
-    let personas = refresh_personas_if_configured(conn, config, clock.now())?;
-    let era_candidates = detect_era_candidates(conn, client, clock.now())?;
+    let revived = or_tomorrow("revive", revive_unavailable(conn, clock.now()));
+    let revived_gave_up = or_tomorrow("monthly revive", revive_gave_up(conn, clock.now()));
+    let expired_sessions =
+        or_tomorrow("expired sessions", delete_expired_sessions(conn, clock.now()).map_err(Error::from));
+    or_tomorrow("assets", refresh_assets(conn, client, clock.now()));
+    let personas = or_tomorrow("personas", refresh_personas_if_configured(conn, config, clock.now()));
+    let era_candidates = or_tomorrow("era candidates", detect_era_candidates(conn, client, clock.now()));
     let queue = queue_counts(conn)?;
     set_worker_meta(conn, "last_maintenance_at", &to_iso(clock.now()))?;
 
     let summary = MaintenanceSummary { revived, revived_gave_up, expired_sessions, era_candidates, personas, queue };
     summary.log();
     Ok(summary)
+}
+
+fn or_tomorrow<T: Default>(step: &str, result: Result<T>) -> T {
+    result.unwrap_or_else(|e| {
+        tracing::error!("maintenance: {step} failed ({e}); trying again tomorrow");
+        T::default()
+    })
 }

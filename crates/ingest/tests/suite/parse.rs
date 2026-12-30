@@ -392,3 +392,15 @@ fn reprocess_clears_stored_brawl_zeros_only() {
         assert_eq!((summary(555), summary(556)), (None, Some(0)));
     }
 }
+
+/// One damaged match must not stop the rebuild of all the others.
+#[test]
+fn reprocess_skips_a_match_with_an_unusable_body() {
+    let db = TestDb::new();
+    store_brawl_and_normal_twin(&db);
+    db.execute("UPDATE matches SET raw_json = x'00ff' WHERE match_id = ?", [BRAWL_MATCH.min(NORMAL_TWIN)]).unwrap();
+    db.execute_batch("DELETE FROM laning_stats").unwrap();
+    let done = ingest::reprocess::reprocess_archive(&db, chrono::Utc::now()).unwrap();
+    assert_eq!(done.matches_skipped, 1);
+    assert_eq!(done.laning_rows_rebuilt, 8);
+}

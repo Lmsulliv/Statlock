@@ -55,6 +55,18 @@ fn text(path: &Path) -> &str {
 }
 
 #[test]
+fn ingest_uses_the_same_database_variable_as_the_other_commands() {
+    let cli = Cli::new();
+    let run = |args: &[&str]| {
+        assert!(cli.command(args).env("DEADLOCK_DB", cli.path("env.db")).output().unwrap().status.success());
+    };
+    run(&["ingest", "status"]);
+    assert!(cli.path("env.db").exists() && !cli.path("data/tracker.db").exists());
+    run(&["ingest", "--db", "flag.db", "status"]); // the flag wins
+    assert!(cli.path("flag.db").exists());
+}
+
+#[test]
 fn add_account_then_status() {
     let cli = Cli::new();
     // The default path, below a folder that doesn't exist yet.

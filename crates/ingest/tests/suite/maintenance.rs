@@ -11,7 +11,7 @@ use ingest::maintenance::{
     MONTHLY_REVIVE_S, delete_expired_sessions, refresh_assets, revive_gave_up, revive_unavailable, run_fast_maintenance,
 };
 use tracker::config::Config;
-use tracker::testing::{FakeClient, ManualClock, TestDb, fixture_text, load_fixture, ok, status};
+use tracker::testing::{FakeClient, ManualClock, TestDb, fixture_text, load_fixture, network_error, ok, status};
 use tracker::time::{Clock, to_iso};
 
 const N_BRACKETS: usize = DECADE_BRACKETS.len();
@@ -520,6 +520,27 @@ fn maintenance_does_every_job_and_stamps_itself() {
         let stamp: String =
             db.query_row("SELECT value FROM worker_meta WHERE key = ?", [key], |row| row.get(0)).unwrap();
         assert_eq!(stamp, to_iso(noon()), "{key}");
+    }
+}
+
+/// Each job stands alone: whatever fails, the others run and the night counts as done.
+/// Otherwise one bad answer would restart the whole job on every pass.
+#[test]
+fn a_failing_job_does_not_stop_the_others() {
+    for (route, answer) in [
+        ("/v1/assets/heroes", network_error("timed out")),
+        ("/v1/assets/heroes", ok("not json")),
+        ("/v1/assets/heroes", ok(r#"[{"no_id": 1}]"#)),
+        ("GetNewsForApp", network_error("timed out")),
+    ] {
+        let db = TestDb::new();
+        let client = FakeClient::new();
+        client.add(route, [answer]);
+        add_maintenance_routes(&client);
+        run_fast_maintenance(&db, &client, &test_config(&db), &ManualClock::at(noon())).unwrap();
+        assert!(db.count("SELECT COUNT(*) FROM items") > 0);
+        assert_eq!(db.count("SELECT COUNT(*) FROM era_candidates") > 0, route != "GetNewsForApp");
+        assert_eq!(db.count("SELECT COUNT(*) FROM worker_meta WHERE key = 'last_maintenance_at'"), 1);
     }
 }
 

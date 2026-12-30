@@ -1,8 +1,6 @@
 //! The drain loop: which match is next, and what each kind of answer does to its row.
 //! Scenario numbers are those of docs/ingestion-spec.md.
 
-use std::cell::Cell;
-
 use chrono::{DateTime, TimeDelta, Utc};
 use ingest::Error;
 use ingest::discovery::{discover_account, discover_all};
@@ -150,23 +148,99 @@ fn a_crash_mid_write_leaves_nothing_behind_and_a_restart_is_clean() {
 
 // ── Scenario 3: 429 ──────────────────────────────────────────────────────────
 
+/// The real bodies (archived 2026-12-05 and 2026-12-30). Rejected calls count against
+/// the IP quota, so its own countdown is too short: only a full quiet window clears it.
+const IP_QUOTA: &str = r#"{"status":429,"error":{"type":"IP","quota":{"limit":3,"period":3600},"requests":11,"remaining":0,"next_request_in":284}}"#;
+const GLOBAL_QUOTA: &str = r#"{"status":429,"error":{"type":"Global","quota":{"limit":300,"period":3600},"requests":300,"remaining":0,"next_request_in":65}}"#;
+
 #[test]
-fn a_429_sleeps_as_told_and_leaves_the_row_untouched() {
+fn a_429_reschedules_its_match_without_an_attempt_or_a_sleep() {
     let with_header = Ok(HttpResponse {
         status: 429,
         headers: vec![("Retry-After".to_string(), "120".to_string())],
         body: String::new(),
     });
-    let from_body = status(429, r#"{"error":{"next_request_in":42}}"#);
-    for (response, expected_sleep) in [(with_header, 120.0), (from_body, 42.0), (status(429, ""), 300.0)] {
+    let cases = [
+        (with_header, 120),
+        (status(429, GLOBAL_QUOTA), 65),
+        (status(429, IP_QUOTA), 3600),
+        (status(429, ""), 3600),
+        (status(429, r#"{"error":{"next_request_in":1e300}}"#), 30 * 86400), // no date can hold it
+    ];
+    for (response, wait_s) in cases {
         let (db, clock) = (populated_db(), ManualClock::default());
         enqueue(&db, MATCH, &clock, &[]);
-        let before = queue_row(&db, MATCH);
         let client = metadata_client(response);
         assert_eq!(worker(&db, &client, &clock).step().unwrap(), Some(Outcome::RateLimited));
-        assert_eq!(queue_row(&db, MATCH), before);
-        assert_eq!(clock.sleeps(), [expected_sleep]);
+        let row = queue_row(&db, MATCH);
+        assert_eq!((row.status.as_str(), row.attempts), ("failed", 0));
+        assert_eq!(row.next_retry_at, Some(in_seconds(&clock, wait_s)));
+        assert!(clock.sleeps().is_empty(), "the other loops must go on");
     }
+}
+
+/// The quota is for matches that need Steam. Cached ones are served all the same
+/// (docs/api-findings.md), and a new match is the likeliest to be cached.
+#[test]
+fn after_a_429_only_new_matches_are_fetched_until_the_quota_is_back() {
+    let (db, clock) = (populated_db(), ManualClock::default());
+    let past = text(&in_seconds(&clock, -60));
+    enqueue(&db, 104, &clock, &[("priority", Sql::Integer(1))]);
+    enqueue(&db, 103, &clock, &[("priority", Sql::Integer(1))]);
+    enqueue(&db, 102, &clock, &[("status", text("backfill"))]);
+    enqueue(&db, 101, &clock, &[("status", text("deferred")), ("next_retry_at", past)]);
+    let client = FakeClient::new();
+    client.add("/v1/matches/104/", [status(429, IP_QUOTA), ok(metadata_body(104))]);
+    for match_id in 101..=103 {
+        client.add(&format!("/v1/matches/{match_id}/"), [ok(metadata_body(match_id))]);
+    }
+    assert_eq!(worker(&db, &client, &clock).drain(None).unwrap(), 2);
+    assert_eq!(queue_row(&db, 103).status, "fetched");
+    // A restarted worker still knows.
+    assert_eq!(worker(&db, &client, &clock).step().unwrap(), None);
+
+    clock.advance(3600.0);
+    assert_eq!(worker(&db, &client, &clock).drain(None).unwrap(), 3);
+    assert_eq!(db.count("SELECT COUNT(*) FROM fetch_queue WHERE status = 'fetched'"), 4);
+}
+
+#[test]
+fn a_deferred_match_stays_deferred_after_a_429() {
+    let (db, clock) = (populated_db(), ManualClock::default());
+    let since = in_seconds(&clock, -3600);
+    enqueue_deferred(&db, MATCH, &clock, &since);
+    worker(&db, &metadata_client(status(429, IP_QUOTA)), &clock).step().unwrap();
+    let row = queue_row(&db, MATCH);
+    assert_eq!((row.status.as_str(), row.deferred_since), ("deferred", Some(since)));
+    assert_eq!(row.next_retry_at, Some(in_seconds(&clock, 3600)));
+}
+
+/// The shared quota clears in a minute; ours is still used up after that.
+#[test]
+fn a_short_wait_does_not_cut_a_longer_one_short() {
+    let (db, clock) = (populated_db(), ManualClock::default());
+    enqueue(&db, 101, &clock, &[]);
+    enqueue(&db, 100, &clock, &[]);
+    enqueue(&db, 99, &clock, &[("status", text("backfill"))]);
+    let client = FakeClient::new();
+    client.add("/v1/matches/101/", [status(429, IP_QUOTA)]);
+    client.add("/v1/matches/100/", [status(429, GLOBAL_QUOTA)]);
+    assert_eq!(worker(&db, &client, &clock).drain(None).unwrap(), 2);
+    clock.advance(66.0);
+    assert_eq!(worker(&db, &client, &clock).step().unwrap(), None);
+}
+
+#[test]
+fn five_429s_in_a_row_stop_every_metadata_call() {
+    let (db, clock) = (populated_db(), ManualClock::default());
+    for match_id in 100..110 {
+        enqueue(&db, match_id, &clock, &[]);
+    }
+    let client = metadata_client(status(429, IP_QUOTA));
+    assert_eq!(worker(&db, &client, &clock).drain(None).unwrap(), 5);
+    assert_eq!(worker(&db, &client, &clock).step().unwrap(), None);
+    clock.advance(3600.0);
+    assert_eq!(worker(&db, &client, &clock).drain(None).unwrap(), 5);
 }
 
 // ── Scenario 4: 404s ─────────────────────────────────────────────────────────
@@ -259,20 +333,8 @@ fn a_match_two_accounts_share_is_fetched_once_and_counts_for_both() {
 
 // ── Transient failures ───────────────────────────────────────────────────────
 
-/// A clock whose sleeps take no time, so that retries stay in the future.
-struct FrozenClock(ManualClock, Cell<f64>);
-
-impl Clock for FrozenClock {
-    fn now(&self) -> DateTime<Utc> {
-        self.0.now()
-    }
-    fn sleep(&self, seconds: f64) {
-        self.1.set(self.1.get() + seconds);
-    }
-}
-
 #[test]
-fn five_500s_in_a_row_pause_the_loop_and_spend_no_attempts() {
+fn five_500s_in_a_row_pause_the_drain_and_spend_no_attempts() {
     let (db, clock) = (populated_db(), ManualClock::default());
     let client = FakeClient::new();
     for match_id in 100..105 {
@@ -282,19 +344,64 @@ fn five_500s_in_a_row_pause_the_loop_and_spend_no_attempts() {
     }
     enqueue(&db, MATCH, &clock, &[]);
     client.add("/metadata", [ok(metadata_body(MATCH))]);
-    let frozen = FrozenClock(clock, Cell::new(0.0));
-    let mut drain = worker(&db, &client, &frozen);
+    let mut drain = worker(&db, &client, &clock);
 
     for (match_id, strikes) in [(100, 1), (101, 2), (102, 3), (103, 4), (104, 0)] {
         assert_eq!(drain.step().unwrap(), Some(Outcome::Transient));
         let row = queue_row(&db, match_id);
         assert_eq!((row.status.as_str(), row.attempts), ("failed", 0));
-        assert_eq!(row.next_retry_at, Some(in_seconds(&frozen.0, TRANSIENT_RETRY_S)));
+        assert_eq!(row.next_retry_at, Some(in_seconds(&clock, TRANSIENT_RETRY_S)));
         assert_eq!(drain.transient_strikes(), strikes);
-        assert_eq!(frozen.1.get(), if strikes == 0 { STRIKE_PAUSE_S } else { 0.0 });
     }
+    assert_eq!(drain.step().unwrap(), None);
+    assert_eq!(worker(&db, &client, &clock).step().unwrap(), None, "a restart keeps the pause");
+    assert!(clock.sleeps().is_empty());
+    clock.advance(STRIKE_PAUSE_S);
+    set(&db, 104, "next_retry_at", text(FAR_FUTURE));
+    db.execute("UPDATE fetch_queue SET next_retry_at = ? WHERE status = 'failed'", [FAR_FUTURE]).unwrap();
     assert_eq!(drain.step().unwrap(), Some(Outcome::Fetched));
+}
+
+/// Any answer shows the service is up, not only a 200.
+#[test]
+fn a_404_resets_the_strikes() {
+    let (db, clock) = (populated_db(), ManualClock::default());
+    enqueue(&db, 101, &clock, &[]);
+    enqueue(&db, 100, &clock, &[]);
+    let client = FakeClient::new();
+    client.add("/v1/matches/101/", [status(502, "")]);
+    client.add("/v1/matches/100/", [status(404, "not found")]);
+    let mut drain = worker(&db, &client, &clock);
+    drain.step().unwrap();
+    assert_eq!(drain.transient_strikes(), 1);
+    drain.step().unwrap();
     assert_eq!(drain.transient_strikes(), 0);
+}
+
+/// A match the server can never answer for must not cost a request every five minutes.
+#[test]
+fn repeated_transient_failures_of_one_match_back_off_to_an_hour() {
+    let (db, clock) = (populated_db(), ManualClock::default());
+    enqueue(&db, MATCH, &clock, &[]);
+    let client = metadata_client(status(504, ""));
+    for wait_s in [300, 600, 1200, 2400, 3600, 3600] {
+        // A new worker each time, so that the strikes never add up to a pause.
+        assert_eq!(worker(&db, &client, &clock).step().unwrap(), Some(Outcome::Transient));
+        assert_eq!(queue_row(&db, MATCH).next_retry_at, Some(in_seconds(&clock, wait_s)));
+        clock.advance(wait_s as f64);
+    }
+    assert_eq!(queue_row(&db, MATCH).attempts, 0);
+}
+
+/// "Steam is busy. Retry after the delay in the Retry-After header."
+#[test]
+fn a_503_waits_at_least_as_long_as_it_asks() {
+    let (db, clock) = (populated_db(), ManualClock::default());
+    enqueue(&db, MATCH, &clock, &[]);
+    let headers = vec![("Retry-After".to_string(), "900".to_string())];
+    let client = metadata_client(Ok(HttpResponse { status: 503, headers, body: String::new() }));
+    worker(&db, &client, &clock).step().unwrap();
+    assert_eq!(queue_row(&db, MATCH).next_retry_at, Some(in_seconds(&clock, 900)));
 }
 
 #[test]
@@ -336,7 +443,10 @@ fn salts_400() -> Result<HttpResponse, NetworkError> {
 fn a_match_not_parsed_yet_is_deferred_without_an_attempt() {
     let (db, clock) = (populated_db(), ManualClock::default());
     enqueue(&db, MATCH, &clock, &[]);
-    let client = metadata_client(salts_400());
+    // The API has said the same thing in two ways.
+    let as_404 = status(404, r#"{"status":404,"error":"Failed to fetch match salts for match 86714494"}"#);
+    let client = FakeClient::new();
+    client.add("/metadata", [salts_400(), as_404]);
     let mut drain = worker(&db, &client, &clock);
     assert_eq!(drain.step().unwrap(), Some(Outcome::Deferred));
     let row = queue_row(&db, MATCH);

@@ -11,7 +11,7 @@ use ingest::runner::{UNEXPECTED_ERROR_SLEEP_S, run_daemon};
 use rusqlite::Connection;
 use tracker::db::connect;
 use tracker::http::{HttpGet, HttpResponse, NetworkError};
-use tracker::testing::{ManualClock, TestDb, network_error, ok};
+use tracker::testing::{ManualClock, TestDb, ok};
 use tracker::time::Clock;
 
 use crate::maintenance::test_config;
@@ -142,7 +142,8 @@ fn the_daemon_releases_the_write_lock_before_backing_off() {
                 db.execute_batch("BEGIN IMMEDIATE").unwrap();
                 panic!("a bug");
             }
-            network_error("timed out").map(|_| ())
+            db.execute_batch("DROP TABLE raw_api_responses") // the answer cannot be archived
+                .map_err(|e| NetworkError(e.to_string()))
         });
         let clock = LockWatchingClock { time: ManualClock::default(), conn: &db, sleeps: RefCell::default() };
 
