@@ -232,6 +232,31 @@ fn a_bad_query_parameter_is_422() {
     }
 }
 
+/// The bracket list has one entry per ten badges, so a range without limits let one
+/// request use up the server's memory.
+#[test]
+fn a_badge_range_off_the_ladder_is_422() {
+    let server = Server::local();
+    let item = format!("/api/items/{IT_WEAK}?");
+    for (query, name) in [
+        ("badge_min=-1", "badge_min"),
+        ("badge_min=-9000000000000000000&badge_max=59", "badge_min"),
+        ("badge_min=117", "badge_min"),
+        ("badge_max=117", "badge_max"),
+        ("badge_max=9223372036854775807", "badge_max"),
+        ("badge_max=-1", "badge_max"),
+        ("badge_min=60&badge_max=59", "badge_min"),
+    ] {
+        for path in ["/api/scope-window?", "/api/ranks?", "/api/popular-items?hero_id=7&", &item] {
+            assert_invalid(&server.client().get(&format!("{path}{query}")), name, &format!("{path}{query}"));
+        }
+    }
+    for query in ["badge_min=0&badge_max=116", "badge_min=50&badge_max=59", "badge_min=116", "badge_max=0"] {
+        let reply = server.client().get(&format!("{item}{query}"));
+        assert_eq!(reply.status, 200, "{query}: {}", reply.body);
+    }
+}
+
 #[test]
 fn accepted_spellings_repeats_and_unknown_parameters() {
     let server = Server::local();

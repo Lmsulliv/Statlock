@@ -1,10 +1,12 @@
 //! The schema, and upgrading an older database in place.
 
 use std::collections::BTreeSet;
+use std::sync::Barrier;
 
 use rusqlite::types::FromSql;
 use rusqlite::{Connection, ErrorCode, Row};
-use tracker::migrate::{STEPS, migrate, migrate_to, schema_version};
+use tracker::db::connect;
+use tracker::migrate::{MigrateError, STEPS, migrate, migrate_to, schema_version};
 use tracker::testing::{TestDb, repo_root};
 
 const HEAD: usize = 27;
@@ -139,6 +141,78 @@ fn migrating_again_changes_nothing() {
     assert_eq!(migrate(&db).unwrap().len(), HEAD);
     assert!(migrate(&db).unwrap().is_empty());
     assert_eq!(schema_version(&db).unwrap(), HEAD);
+}
+
+// ── Interrupted and simultaneous upgrades ────────────────────────────────────
+
+fn foreign_keys_on(conn: &Connection) -> bool {
+    value::<i64>(conn, "PRAGMA foreign_keys") == 1
+}
+
+/// Step 026 adds columns, then creates tables. A table already in the way makes it fail
+/// after the columns, which is what a crash half way through would leave behind.
+#[test]
+fn a_step_that_fails_half_way_leaves_nothing_behind_and_can_be_retried() {
+    let db = TestDb::unmigrated();
+    migrate_to(&db, 25).unwrap();
+    db.execute_batch("CREATE TABLE baseline_hero_totals (in_the_way INTEGER)").unwrap();
+
+    assert!(matches!(migrate(&db), Err(MigrateError::Db(_))));
+    assert_eq!(schema_version(&db).unwrap(), 25);
+    assert!(!columns(&db, "items").contains("cost"), "the finished half was undone");
+    assert!(!names_of_type(&db, "table").contains("item_components"));
+
+    db.execute_batch("DROP TABLE baseline_hero_totals").unwrap();
+    assert_eq!(migrate(&db).unwrap().len(), HEAD - 25);
+    assert_eq!(schema_version(&db).unwrap(), HEAD);
+}
+
+/// Steps 005 and 011 rebuild tables with foreign keys off, so they check them at the end.
+#[test]
+fn a_rebuild_that_finds_a_broken_foreign_key_is_undone() {
+    let db = TestDb::unmigrated();
+    migrate_to(&db, 4).unwrap();
+    db.execute_batch(
+        "PRAGMA foreign_keys = OFF;
+         INSERT INTO sync_state(account_id) VALUES (404);
+         PRAGMA foreign_keys = ON;",
+    )
+    .unwrap();
+
+    let error = migrate(&db).unwrap_err();
+    assert!(matches!(error, MigrateError::ForeignKeys { step: "005_player_slot.sql", .. }), "{error}");
+    assert_eq!(schema_version(&db).unwrap(), 4);
+    assert!(!columns(&db, "match_players").contains("player_slot"));
+    assert!(foreign_keys_on(&db), "enforced again after a failure");
+
+    db.execute_batch("DELETE FROM sync_state").unwrap();
+    migrate(&db).unwrap();
+    assert!(foreign_keys_on(&db), "enforced again after a success");
+}
+
+/// The api and worker containers start together and both migrate the same file.
+#[test]
+fn processes_migrating_at_once_apply_each_step_once() {
+    const PROCESSES: usize = 3;
+    for start in [0, 4, 12, 24] {
+        for _ in 0..3 {
+            let db = TestDb::unmigrated();
+            migrate_to(&db, start).unwrap();
+            let ready = Barrier::new(PROCESSES);
+            let run = || {
+                let conn = connect(&db.path).unwrap();
+                ready.wait();
+                migrate(&conn).unwrap_or_else(|e| panic!("from {start}: {e}"))
+            };
+            let mut applied: Vec<&str> = std::thread::scope(|scope| {
+                let runs: Vec<_> = (0..PROCESSES).map(|_| scope.spawn(run)).collect();
+                runs.into_iter().flat_map(|run| run.join().unwrap()).collect()
+            });
+            applied.sort_unstable_by_key(|name| STEPS.iter().position(|(step, _)| step == name));
+            assert_eq!(applied, STEPS[start..].iter().map(|(name, _)| *name).collect::<Vec<_>>(), "from {start}");
+            assert_eq!(schema_version(&db).unwrap(), HEAD);
+        }
+    }
 }
 
 #[test]

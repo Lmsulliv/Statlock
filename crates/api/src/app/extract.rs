@@ -210,7 +210,7 @@ impl Call<'_> {
     }
 
     fn scope_params(&self) -> Result<Scope> {
-        Ok(Scope {
+        Scope {
             account_id: self.optional_int("account_id")?,
             era_ids: parse_era_ids(self.query("era_ids"))?,
             badge_min: self.int_or("badge_min", FULL_BADGE_MIN)?,
@@ -228,7 +228,7 @@ impl Call<'_> {
             )?,
             ..Scope::default()
         }
-        .snapped())
+        .validated()
     }
 
     /// The scope of a read about an account, refused when that account is private. Without

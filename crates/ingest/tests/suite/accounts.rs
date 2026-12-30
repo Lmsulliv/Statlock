@@ -40,6 +40,21 @@ fn garbage_is_rejected() {
     assert_eq!(to_account_id("0"), Err(AccountIdError::NotPositive("0".to_string())));
 }
 
+/// Account 0 is every anonymized player at once, and ids are 32-bit: tracking anything
+/// else would spend the request budget on an account that can't exist.
+#[test]
+fn ids_no_account_can_have_are_rejected() {
+    let largest = i64::from(u32::MAX);
+    assert_eq!(to_account_id(&largest.to_string()), Ok(largest));
+    assert_eq!(to_account_id(&to_steamid64(largest).to_string()), Ok(largest));
+
+    let zero = STEAMID64_OFFSET.to_string();
+    assert_eq!(to_account_id(&zero), Err(AccountIdError::NotPositive(zero)));
+    for id in [largest + 1, 99_999_999_999, STEAMID64_OFFSET - 1, to_steamid64(largest + 1), i64::MAX] {
+        assert_eq!(to_account_id(&id.to_string()), Err(AccountIdError::Unrecognized(id.to_string())), "{id}");
+    }
+}
+
 #[test]
 fn a_steamid64_converts_both_ways() {
     assert_eq!(to_steamid64(ACCOUNT), ACCOUNT + STEAMID64_OFFSET);

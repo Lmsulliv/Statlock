@@ -235,8 +235,9 @@ If the server or the `deadlock-data` volume is lost, restore to the **real** pat
 docker volume create deadlock-tracker_deadlock-data   # name = <project>_<volume>
 
 # Run a one-off litestream container to restore straight onto the volume:
+# (No second "litestream": the image already runs it, unlike with `exec` above.)
 docker compose -f docker-compose.prod.yml run --rm --no-deps litestream \
-  litestream restore -config /etc/litestream.yml -o /data/tracker.db /data/tracker.db
+  restore -config /etc/litestream.yml -o /data/tracker.db /data/tracker.db
 
 # Now bring the stack up normally; the api migrates the restored DB (idempotent).
 docker compose -f docker-compose.prod.yml up -d --build

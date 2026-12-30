@@ -173,8 +173,27 @@ impl Scope {
         is_full_range(self.badge_min, self.badge_max)
     }
 
-    /// The scope with its badge range moved out to decade edges, as every request and
-    /// command does. Baselines are stored per decade, so a range must never split one.
+    /// The scope of a request or command: its badge range checked, then `snapped`. The
+    /// check is also a safety limit, because pages list one bracket per ten badges.
+    pub fn validated(self) -> Result<Self> {
+        for (name, badge) in [("badge_min", self.badge_min), ("badge_max", self.badge_max)] {
+            if !(FULL_BADGE_MIN..=FULL_BADGE_MAX).contains(&badge) {
+                return Err(Error::Invalid(format!(
+                    "{name}: {badge} is not from {FULL_BADGE_MIN} to {FULL_BADGE_MAX}"
+                )));
+            }
+        }
+        if self.badge_min > self.badge_max {
+            return Err(Error::Invalid(format!(
+                "badge_min: {} is above badge_max, {}",
+                self.badge_min, self.badge_max
+            )));
+        }
+        Ok(self.snapped())
+    }
+
+    /// The scope with its badge range moved out to decade edges. Baselines are stored per
+    /// decade, so a range must never split one.
     pub fn snapped(mut self) -> Self {
         (self.badge_min, self.badge_max) = snap_badge_range(self.badge_min, self.badge_max);
         self
@@ -229,9 +248,8 @@ pub fn overlapped_era_ids(eras: &[Era], date_from: NaiveDate, selected: Option<&
 /// finest partition the analytics badge filter supports (api-findings finding 6). The
 /// full range stays the full range.
 pub fn snap_badge_range(badge_min: i64, badge_max: i64) -> (i64, i64) {
-    // Saturating, because the values come from the query string and can be any integer.
-    let floor = |badge: i64| badge.div_euclid(10).saturating_mul(10);
-    (floor(badge_min), floor(badge_max).saturating_add(9).min(FULL_BADGE_MAX))
+    let floor = |badge: i64| badge.div_euclid(10) * 10;
+    (floor(badge_min), (floor(badge_max) + 9).min(FULL_BADGE_MAX))
 }
 
 /// The decade bracket one above the one `badge` is in, or None from the top one.

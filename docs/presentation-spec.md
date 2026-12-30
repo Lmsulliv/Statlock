@@ -379,7 +379,7 @@ Design stance: **the system proposes, you decide.** Confirming a candidate creat
 
 ## API contract sketch
 
-All endpoints are GET, all take the scope params (`account_id`, `era_ids`, `date_window`, `badge_min`, `badge_max`, `compare_to`, `min_games`).
+All endpoints are GET, all take the scope params (`account_id`, `era_ids`, `date_window`, `badge_min`, `badge_max`, `compare_to`, `min_games`). Badges run from 0 to 116; one outside that, or `badge_min` above `badge_max`, is a 422 on every endpoint.
 
 ```
 GET /api/overview               (optional nudge=false skips the discovery-request write; last_matches[].analysis_state)

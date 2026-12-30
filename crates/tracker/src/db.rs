@@ -1,12 +1,16 @@
 //! Database connection and small query helpers.
 
 use std::path::Path;
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use rusqlite::types::Value;
 use rusqlite::{Connection, Row, params_from_iter};
 
 use crate::time::parse_instant;
+
+/// How long a second writer waits for the first.
+pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Open a SQLite connection with sane defaults.
 ///
@@ -16,7 +20,7 @@ use crate::time::parse_instant;
 /// "database is locked". The timeout comes first so the WAL switch itself waits too.
 pub fn connect(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
-    conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", true)?;
     // Queries are assembled from scope clauses, so there are more distinct

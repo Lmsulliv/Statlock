@@ -129,7 +129,7 @@ impl ScopeArgs {
             compare_to: self.compare_to.as_deref().and_then(CompareTo::parse),
             ..Scope::default()
         };
-        Ok(scope.snapped())
+        scope.validated()
     }
 }
 

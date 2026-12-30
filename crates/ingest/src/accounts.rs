@@ -46,13 +46,15 @@ pub fn to_account_id(value: &str) -> Result<i64, AccountIdError> {
         return Err(unrecognized());
     }
     let number: i64 = digits.parse().map_err(|_| unrecognized())?;
-    if number >= STEAMID64_OFFSET {
-        return Ok(number - STEAMID64_OFFSET);
-    }
-    if number <= 0 {
+    let account_id = if number >= STEAMID64_OFFSET { number - STEAMID64_OFFSET } else { number };
+    // 0 is what the API calls every anonymized player, so it is nobody's account.
+    if account_id <= 0 {
         return Err(AccountIdError::NotPositive(value.to_string()));
     }
-    Ok(number)
+    if account_id > i64::from(u32::MAX) {
+        return Err(unrecognized());
+    }
+    Ok(account_id)
 }
 
 /// The inverse of `to_account_id`.

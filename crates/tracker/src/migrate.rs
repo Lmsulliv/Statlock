@@ -3,11 +3,17 @@
 //! `PRAGMA user_version` is SQLite's built-in integer slot for schema versioning.
 //! Migrations are an ordered list of SQL files; a database at version N gets every
 //! step after the Nth, in order. Running it again is a no-op (idempotent: doing it
-//! twice has the same effect as doing it once), so it is safe on every startup.
+//! twice has the same effect as doing it once), so it is safe on every startup, and in
+//! two processes at once. Each step is one transaction, so the scripts must not contain
+//! BEGIN or COMMIT.
 //!
 //! The SQL is compiled into the binary, so a deployed server needs no db/ folder.
 
-use rusqlite::Connection;
+use std::time::Duration;
+
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+
+use crate::db::BUSY_TIMEOUT;
 
 /// Step k (0-based) upgrades a database from user_version k to k + 1.
 pub const STEPS: &[(&str, &str)] = &[
@@ -44,20 +50,81 @@ pub fn schema_version(conn: &Connection) -> rusqlite::Result<usize> {
     conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0)).map(|v| v as usize)
 }
 
+/// How long to wait for another process to finish a step. Rebuilding a large table takes
+/// far longer than the ordinary busy timeout.
+const STEP_WAIT: Duration = Duration::from_secs(120);
+
+#[derive(Debug, thiserror::Error)]
+pub enum MigrateError {
+    #[error(transparent)]
+    Db(#[from] rusqlite::Error),
+    #[error("{step}: {count} rows break a foreign key, the first in {table}; the step was undone")]
+    ForeignKeys { step: &'static str, table: String, count: usize },
+}
+
 /// Apply every pending step. Returns the names of the files applied, oldest first.
-pub fn migrate(conn: &Connection) -> rusqlite::Result<Vec<&'static str>> {
+pub fn migrate(conn: &Connection) -> Result<Vec<&'static str>, MigrateError> {
     migrate_to(conn, STEPS.len())
 }
 
 /// Apply steps up to `target` only. Tests use it to stand on an older schema.
-pub fn migrate_to(conn: &Connection, target: usize) -> rusqlite::Result<Vec<&'static str>> {
+pub fn migrate_to(conn: &Connection, target: usize) -> Result<Vec<&'static str>, MigrateError> {
+    conn.busy_timeout(STEP_WAIT)?;
+    let applied = apply_pending(conn, target);
+    conn.busy_timeout(BUSY_TIMEOUT)?;
+    applied
+}
+
+fn apply_pending(conn: &Connection, target: usize) -> Result<Vec<&'static str>, MigrateError> {
     let mut applied = Vec::new();
-    let done = schema_version(conn)?;
-    for (step, (name, sql)) in STEPS.iter().enumerate().take(target).skip(done) {
-        conn.execute_batch(sql)?;
-        conn.pragma_update(None, "user_version", (step + 1) as i64)?;
-        tracing::debug!("migrated to schema version {} ({name})", step + 1);
-        applied.push(*name);
+    loop {
+        let done = schema_version(conn)?;
+        let Some((name, sql)) = STEPS.iter().take(target).nth(done) else { return Ok(applied) };
+        // SQLite ignores this pragma inside a transaction, so a script that asks for it
+        // needs it set out here.
+        let rebuilds_tables = sql.contains("PRAGMA foreign_keys = OFF");
+        if rebuilds_tables {
+            conn.pragma_update(None, "foreign_keys", false)?;
+        }
+        let outcome = apply_step(conn, done, name, sql, rebuilds_tables);
+        if rebuilds_tables {
+            conn.pragma_update(None, "foreign_keys", true)?;
+        }
+        if outcome? {
+            tracing::debug!("migrated to schema version {} ({name})", done + 1);
+            applied.push(*name);
+        }
     }
-    Ok(applied)
+}
+
+/// Run one step and record it in one transaction, so an interrupted step leaves nothing
+/// behind. False when another process applied it while this one waited for the lock.
+fn apply_step(
+    conn: &Connection,
+    done: usize,
+    name: &'static str,
+    sql: &str,
+    check_foreign_keys: bool,
+) -> Result<bool, MigrateError> {
+    // Immediate takes the write lock up front, so the version read next can't change.
+    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    if schema_version(&tx)? != done {
+        return Ok(false);
+    }
+    tx.execute_batch(sql)?;
+    if check_foreign_keys {
+        refuse_broken_foreign_keys(&tx, name)?;
+    }
+    tx.pragma_update(None, "user_version", (done + 1) as i64)?;
+    tx.commit()?;
+    Ok(true)
+}
+
+fn refuse_broken_foreign_keys(conn: &Connection, step: &'static str) -> Result<(), MigrateError> {
+    let tables: Vec<String> =
+        conn.prepare("PRAGMA foreign_key_check")?.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+    match tables.first() {
+        Some(table) => Err(MigrateError::ForeignKeys { step, table: table.clone(), count: tables.len() }),
+        None => Ok(()),
+    }
 }
