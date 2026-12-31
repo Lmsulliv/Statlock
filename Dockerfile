@@ -39,7 +39,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM debian:trixie-slim
 # The app runs as this user. /data is created with its ownership so that a new
 # volume starts out writable.
-RUN useradd --system --user-group --uid 10001 --home-dir /app statlock \
+RUN useradd --user-group --uid 10001 --home-dir /app statlock \
     && mkdir /data && chown statlock:statlock /data
 WORKDIR /app
 # Default DB path; the entrypoint migrates this on boot and a volume mounted at
