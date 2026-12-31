@@ -13,7 +13,7 @@ use api::scope::{
     Scope, parse_era_ids,
 };
 use api::service::deaths::{DeathPatterns, death_patterns};
-use api::service::matchups::{MatchupRow, matchups};
+use api::service::matchups::{MatchupRow, matchup_matches, matchups};
 use api::service::metrics::{MetricFields, MetricsRow, RowScope, laning, performance};
 use api::service::scoping::resolve_scope;
 use api::service::skill_order::{SkillFacts, SkillOrder, hero_skill_order};
@@ -43,6 +43,9 @@ enum StatsCommand {
         /// Only games on this hero of yours
         #[arg(long, allow_negative_numbers = true)]
         hero: Option<i64>,
+        /// Only enemies you laned against
+        #[arg(long)]
+        in_lane: bool,
         #[command(flatten)]
         scope: ScopeArgs,
     },
@@ -139,9 +142,11 @@ pub fn run(out: &mut dyn Write, args: StatsArgs, config: &Config, clock: &dyn Cl
         print_report(out, args, config, clock, render)
     };
     match args.command {
-        StatsCommand::Matchups { hero, scope } => {
-            report(scope, &|ctx, scope| Ok(render_matchups(&matchups(ctx, scope, hero)?, scope, hero)))
-        }
+        StatsCommand::Matchups { hero, in_lane, scope } => report(scope, &|ctx, scope| {
+            let scope = &Scope { in_lane, ..scope.clone() };
+            let header = hero_scope_label("Matchups", scope, hero, matchup_matches(ctx, scope, hero)?);
+            Ok(render_matchups(&matchups(ctx, scope, hero)?, header))
+        }),
         StatsCommand::Performance { scope } => report(scope, &|ctx, scope| {
             Ok(render_metrics(&performance(ctx, scope)?.rows, scope, "Performance", "performance data"))
         }),
@@ -191,9 +196,10 @@ fn scope_label(scope: &Scope) -> String {
 }
 
 /// The scope line of the reports that count games by hero.
-fn hero_scope_label(scope: &Scope, hero_id: Option<i64>, games: i64) -> String {
+fn hero_scope_label(report: &str, scope: &Scope, hero_id: Option<i64>, games: i64) -> String {
     let hero = hero_id.map(|id| format!("hero {id}, ")).unwrap_or_default();
-    format!("Matchups - {hero}{}, min {} games ({games} games shown)", scope_label(scope), scope.min_games)
+    let lane = if scope.in_lane { "in lane, " } else { "" };
+    format!("{report} - {hero}{lane}{} ({games} games)", scope_label(scope))
 }
 
 /// The selected eras and the date window, with the dates it stands for today.
@@ -287,10 +293,9 @@ fn empty_report(header: &str, noun: &str) -> String {
 
 // ── The reports ──────────────────────────────────────────────────────────────
 
-fn render_matchups(rows: &[MatchupRow], scope: &Scope, hero_id: Option<i64>) -> String {
-    let header = hero_scope_label(scope, hero_id, rows.iter().map(|row| row.games).sum());
+fn render_matchups(rows: &[MatchupRow], header: String) -> String {
     if rows.is_empty() {
-        return format!("{header}\n\nNo matchups meet this scope yet. Ingest more matches or lower --min-games.");
+        return empty_report(&header, "matchup data");
     }
     let columns = format!(
         "{:<16}{:>4}{:>4}{:>8}{:>16}{:>9}{:>9}  Verdict",
@@ -427,7 +432,7 @@ fn render_deaths(result: &DeathPatterns, scope: &Scope) -> String {
 
 fn render_skill_order(result: &SkillOrder, scope: &Scope) -> String {
     let mut lines = vec![
-        hero_scope_label(scope, Some(result.hero_id), result.overall.games),
+        hero_scope_label("Skill order", scope, Some(result.hero_id), result.overall.games),
         String::new(),
         "Skill order (descriptive -- what you did, not a verdict):".to_string(),
     ];

@@ -292,7 +292,7 @@ fn a_new_database_prints_only_the_empty_report() {
     let path = dir.path().join("new/tracker.db");
     let world = World::fixed();
     let nouns =
-        ["matchups meet", "performance data meets", "laning data meets", "trend data meets", "deaths data meets"];
+        ["matchup data meets", "performance data meets", "laning data meets", "trend data meets", "deaths data meets"];
     for (report, noun) in REPORTS.iter().zip(nouns) {
         let out = world.report(&with(report, &["--db", path.to_str().unwrap()]));
         let lines: Vec<_> = out.lines().collect();
@@ -394,6 +394,35 @@ fn laning_matches_the_api() {
     assert_metric_tables(&world.report(&["laning"]), &rows);
 }
 
+/// Two enemies in one match are two rows but one game.
+#[test]
+fn the_matchups_header_counts_matches_not_rows() {
+    let world = World::fixed();
+    world.exec(
+        "INSERT INTO match_players(match_id, player_slot, account_id, hero_id, team, lane, kills, deaths, won)
+         SELECT match_id, 3, 902, ?, 1, 3, 0, 0, 0 FROM matches WHERE match_id BETWEEN 100 AND 111",
+        [LONG_NAME],
+    );
+    assert_eq!(world.scope_line(&["matchups"]), "Matchups - Normal, all eras, all ranks (15 games)");
+    assert_eq!(
+        world.scope_line(&["matchups", "--hero", "7"]),
+        "Matchups - hero 7, Normal, all eras, all ranks (12 games)"
+    );
+}
+
+#[test]
+fn in_lane_matchups_match_the_api() {
+    let world = World::fixed();
+    // Against Lash in another lane in every game on this hero of mine.
+    world.exec("UPDATE match_players SET lane = 5 WHERE player_slot = 2 AND match_id >= 200 AND match_id < 300", []);
+    let rows = world.service(|ctx| matchups(ctx, &Scope { in_lane: true, ..Scope::default() }, None));
+    let out = world.report(&["matchups", "--in-lane"]);
+    assert!(out.starts_with("Matchups - in lane, Normal, all eras, all ranks (12 games)"), "{out}");
+    let games: Vec<_> = block(&out, "Enemy").iter().map(|line| cells(line, &[16, 4])[1].clone()).collect();
+    assert_eq!(games, rows.iter().map(|row| row.games.to_string()).collect::<Vec<_>>());
+    assert_eq!(rows.iter().map(|row| row.games).sum::<i64>(), 12);
+}
+
 #[test]
 fn trends_match_the_api() {
     let world = World::fixed();
@@ -481,7 +510,7 @@ fn numbers_in_a_window_match_the_api() {
     let lash = rows.iter().find(|row| row.enemy_hero_id == LASH).unwrap();
 
     let out = world.report(&["matchups", "--date-window", "last-30-days"]);
-    assert!(out.contains("(9 games shown)"));
+    assert!(out.contains("(9 games)"));
     // Eras A and B, not the all-time baseline of 51.1%.
     assert_eq!(percent(lash.stats.global_rate), "50.0%");
     assert!(block(&out, "Enemy")[0].contains("50.0%"));
@@ -545,5 +574,5 @@ fn numbers_against_the_bracket_above_match_the_api() {
 #[test]
 fn a_rank_range_is_printed_as_it_was_applied() {
     let line = World::fixed().scope_line(&["matchups", "--badge-min", "43", "--badge-max", "51"]);
-    assert_eq!(line, "Matchups - Normal, all eras, badge 40-59, min 3 games (15 games shown)");
+    assert_eq!(line, "Matchups - Normal, all eras, badge 40-59 (15 games)");
 }

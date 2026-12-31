@@ -1,4 +1,4 @@
-Matchups - Normal, all eras, all ranks, min 3 games (15 games shown)
+Matchups - Normal, all eras, all ranks (15 games)
 
 Enemy              G   W    Win%          95% CI   Global    Delta  Verdict
 Lash              11   7   63.6%     35.4%-84.8%    51.1%     +6.6  -

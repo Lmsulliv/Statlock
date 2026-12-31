@@ -79,6 +79,12 @@ pub fn matchups(ctx: &Ctx<'_>, scope: &Scope, hero_id: Option<i64>) -> Result<Ve
     Ok(rows)
 }
 
+/// How many of the account's matches the rows of `matchups` cover.
+pub fn matchup_matches(ctx: &Ctx<'_>, scope: &Scope, hero_id: Option<i64>) -> Result<i64> {
+    let Some(scope) = resolved(ctx, scope)? else { return Ok(0) };
+    Ok(queries::matchups::personal_matchup_matches(ctx.conn, &scope, hero_id)?)
+}
+
 fn totals_by_enemy(
     ctx: &Ctx<'_>,
     scope: &Scope,

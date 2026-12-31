@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params_from_iter};
 use serde::Serialize;
 use tracker::db::{placeholders, query_all};
 
@@ -60,6 +60,13 @@ pub fn personal_matchups(conn: &Connection, scope: &Scope, my_hero_id: Option<i6
     query_all(conn, &sql, &filter.params, |row| {
         Ok(PersonalMatchup { my_hero: row.get(0)?, enemy_hero: row.get(1)?, games: row.get(2)?, wins: row.get(3)? })
     })
+}
+
+/// How many matches are behind those records. Not their sum: a match has several enemies.
+pub fn personal_matchup_matches(conn: &Connection, scope: &Scope, my_hero_id: Option<i64>) -> Rows<i64> {
+    let filter = matchup_filter(scope, my_hero_id, None);
+    let sql = format!("SELECT COUNT(DISTINCT me.match_id){MATCHUP_TABLES}{}", filter.text);
+    conn.query_row(&sql, params_from_iter(&filter.params), |row| row.get(0))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
