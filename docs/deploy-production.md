@@ -251,16 +251,48 @@ docker compose -f docker-compose.prod.yml up -d --build
 
 ## 9. Updating
 
+Stop the app before the new version migrates the database: a worker of the old
+version must not keep writing to it, and `serve` refuses a schema it doesn't know.
+Caddy answers with an error until the api is back.
+
 ```sh
 cd deadlock-tracker
 git pull
 docker compose -f docker-compose.prod.yml build
+docker compose -f docker-compose.prod.yml stop api worker
+docker compose -f docker-compose.prod.yml run --rm --no-deps api statlock migrate /data/tracker.db
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-Compose recreates only the changed containers. The api re-runs the (idempotent)
-migration on boot, so schema changes apply automatically. The database persists
-on the `deadlock-data` volume across the whole cycle.
+The entrypoint migrates before the command you give it, so that command reports
+`Already at schema version N`. The database persists on the `deadlock-data`
+volume. Litestream keeps running and replicates the changes. Schema version 28
+rebuilds the baseline tables, and held the write lock for about 11 seconds on the
+development database. Going back to an older version after a migration means
+restoring a copy from before it (step 8).
+
+**Coming from an image that ran as root:** nothing to do. The entrypoint hands the
+volume to the app's user (uid 10001) on the first start. See
+[deploy.md](deploy.md), "User, limits and logs".
+
+### Optional: compress old data and reclaim disk
+
+Only for a database from an older version, or after deleting a lot. Always name
+the production file: a plain `docker compose` would use the development stack and
+publish port 8000. `vacuum` needs every user of the database stopped, Litestream
+included, and up to ~2× the database size in free space. It rewrites the whole
+file, so expect Litestream to upload a full copy again.
+
+```sh
+docker compose -f docker-compose.prod.yml stop api worker litestream
+docker compose -f docker-compose.prod.yml run --rm --no-deps worker statlock ingest --db /data/tracker.db compress-raw-json
+docker compose -f docker-compose.prod.yml run --rm --no-deps worker statlock ingest --db /data/tracker.db prune-archive
+docker compose -f docker-compose.prod.yml run --rm --no-deps worker statlock ingest --db /data/tracker.db compress-archive
+docker compose -f docker-compose.prod.yml run --rm --no-deps worker statlock vacuum /data/tracker.db
+docker compose -f docker-compose.prod.yml up -d
+```
+
+What each step does is in [deploy.md](deploy.md), "Housekeeping".
 
 ## 10. Monitoring
 
@@ -273,6 +305,10 @@ https://stats.example.com/api/sync-status
 It's an always-open read that returns JSON, so a non-200 or a timeout means the
 site is down and you get an alert. A 5-minute interval is plenty for a personal
 deploy. This is the same endpoint the api container's own healthcheck uses.
+
+It does not show a stuck worker. `docker compose -f docker-compose.prod.yml ps`
+does (its healthcheck), but Docker does not restart an unhealthy container by
+itself. `last_discovery_at` in the same JSON going stale is the remote sign.
 
 ## Optional: per-IP rate limiting
 

@@ -34,10 +34,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cp target/release/statlock /usr/local/bin/statlock
 
 # --- Stage 3: runtime with the binary + the built SPA ----------------------
+# No ca-certificates package: the trusted roots are compiled into the binary
+# (webpki-roots), so updating them means rebuilding the image.
 FROM debian:trixie-slim
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+# The app runs as this user. /data is created with its ownership so that a new
+# volume starts out writable.
+RUN useradd --system --user-group --uid 10001 --home-dir /app statlock \
+    && mkdir /data && chown statlock:statlock /data
 WORKDIR /app
 # Default DB path; the entrypoint migrates this on boot and a volume mounted at
 # /data persists it. Overridable at run time (see docs/deploy.md).
@@ -52,7 +55,9 @@ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
 EXPOSE 8000
-# The entrypoint migrates the DB, then execs whatever command is given. Default
-# is the API; the worker overrides the command (see docker-compose.yml).
+# The entrypoint drops from root to the statlock user, migrates the DB, then execs
+# whatever command is given. Default is the API; the worker overrides the command
+# (see docker-compose.yml). There is no USER line: the entrypoint needs root first,
+# to take over volumes written by older images, which ran as root.
 ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["statlock", "serve", "--host", "0.0.0.0", "--port", "8000"]

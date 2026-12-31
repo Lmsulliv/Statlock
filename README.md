@@ -51,37 +51,55 @@ no separate frontend server and no CORS.
 
 ## Quickstart (local, single user)
 
-Requires Docker. From the repo root:
+Requires Docker. From the repository folder, create a file named `.env`
+containing this one line (private single-user mode, no login):
 
-```sh
-echo DEADLOCK_OPEN_WRITES=1 > .env    # private single-user mode, no login
-docker compose up --build
+```dotenv
+DEADLOCK_OPEN_WRITES=1
 ```
 
-Then register your account so the worker has something to ingest:
+Save it as plain UTF-8. (In Windows PowerShell, `echo ... > .env` writes UTF-16,
+which Compose can't read.) Then start the app:
 
 ```sh
-docker compose run --rm worker statlock ingest --db /data/tracker.db \
-  add-account <account-id-or-SteamID64-or-profile-url> --self
+docker compose up -d --build
 ```
 
-The app is at <http://localhost:8000>; the worker backfills your match history
-in the background (politely: one API request per 5 seconds). See
-[docs/deploy.md](docs/deploy.md) for all environment variables and the
-bare-metal setup.
+and register your account so the worker has something to fetch:
+
+```sh
+docker compose run --rm worker statlock ingest --db /data/tracker.db add-account <account-id-or-SteamID64-or-profile-url> --self
+```
+
+The app is at <http://localhost:8000>, reachable from this machine only. The
+worker fetches your match history in the background (politely: one API request
+per 5 seconds). See [docs/deploy.md](docs/deploy.md) for all environment
+variables and the setup without Docker.
 
 ## Running locally without Docker (development)
 
 For working on the code, run the API and the Vite dev server (hot reload)
-directly. Vite serves the app at <http://localhost:5173> and forwards every
-`/api/...` request to the API on port 8000.
+directly. You need Rust (1.90 or newer) and Node 22. Vite serves the app at
+<http://localhost:5173> and forwards every `/api/...` request to the API on
+port 8000.
+
+Once, after cloning (and `migrate` again after pulling a schema change):
+
+```sh
+npm --prefix frontend ci
+cargo run -- migrate data/tracker.db
+cargo run -- ingest --db data/tracker.db add-account <account-id-or-SteamID64-or-profile-url> --self
+```
+
+`serve` does not create or change the database: it refuses to start until
+`migrate` has run.
 
 **Writes are off unless you turn them on.** Without `DEADLOCK_OPEN_WRITES=1` in
 the API's environment, reads work but every write (adding an account, renaming
 one, confirming or dismissing an era) is refused with a 403. The server does not
 read `.env`, so set the variable in the shell that starts it.
 
-PowerShell (Windows), one terminal each:
+PowerShell (Windows), one terminal each, all from the repository folder:
 
 ```powershell
 # 1. API: writes open, no login, reachable from this machine only
@@ -89,18 +107,17 @@ $env:DEADLOCK_OPEN_WRITES = "1"
 cargo run -- serve --host 127.0.0.1 --port 8000
 
 # 2. Frontend dev server
-cd frontend
-npm run dev
+npm --prefix frontend run dev
 
-# 3. Optional: the worker that actually ingests matches
+# 3. The worker, which fetches the matches
 cargo run -- ingest --db data/tracker.db run-daemon
 ```
 
-bash / zsh:
+bash / zsh, the same three:
 
 ```sh
 DEADLOCK_OPEN_WRITES=1 cargo run -- serve --host 127.0.0.1 --port 8000
-(cd frontend && npm run dev)
+npm --prefix frontend run dev
 cargo run -- ingest --db data/tracker.db run-daemon
 ```
 
@@ -123,7 +140,3 @@ without it. Please be considerate of their service if you self-host.
 Statlock is a fan project. It is **not affiliated with Valve Corporation** or
 with deadlock-api.com. Deadlock and its assets are trademarks and/or copyrights
 of Valve Corporation.
-
-## License
-
-[MIT](LICENSE).

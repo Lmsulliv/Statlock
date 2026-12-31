@@ -12,16 +12,28 @@
 # panel). DEADLOCK_BASE_URL -> Steam login required. DEADLOCK_OPEN_WRITES=1 ->
 # no login, single local user (ignored when DEADLOCK_BASE_URL is also set).
 
+# Docker keeps every line a container prints unless told to rotate the files.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   api:
     build: .
     image: deadlock-stats
+    # This machine only: with DEADLOCK_OPEN_WRITES=1 there is no login, so nobody else
+    # on the network may reach it. A public deploy uses docker-compose.prod.yml.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - deadlock-data:/data
     environment:
       DEADLOCK_DB: /data/tracker.db
+      # Shared with the worker, so that one-off commands in either container keep to
+      # the same rate limit as the daemon.
+      DEADLOCK_STATE_DIR: /data
       # Set to the public origin to require Steam login on writes (see docs/deploy.md).
       DEADLOCK_BASE_URL: ${DEADLOCK_BASE_URL:-}
       # Set to 1 for a private single-user deploy (writes open, no login). Leave both
@@ -35,13 +47,27 @@ services:
       # harmless on api. Leave both unset for the default unauthenticated 1 req/5 s.
       DEADLOCK_API_KEY: ${DEADLOCK_API_KEY:-}
       DEADLOCK_REQUESTS_PER_SECOND: ${DEADLOCK_REQUESTS_PER_SECOND:-}
+    healthcheck:
+      # The image has no curl, so the binary requests /api/sync-status (an
+      # always-open read) itself. Anything but a 200 -> unhealthy.
+      test: ["CMD", "statlock", "healthcheck", "api"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      # The boot-time migration runs first, and a large database can take a while.
+      start_period: 120s
+    # A small init process as PID 1, so that Ctrl-C also stops one-off commands.
+    init: true
+    mem_limit: 1g
+    logging: *logging
     restart: unless-stopped
 
   worker:
     image: deadlock-stats
-    # Reuse the image built by `api`; start the worker only after it exists.
+    # Reuse the image built by `api`, and wait until it has migrated and answers.
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     volumes:
       - deadlock-data:/data
     environment:
@@ -54,6 +80,16 @@ services:
       DEADLOCK_API_KEY: ${DEADLOCK_API_KEY:-}
       DEADLOCK_REQUESTS_PER_SECOND: ${DEADLOCK_REQUESTS_PER_SECOND:-}
     command: ["statlock", "ingest", "--db", "/data/tracker.db", "run-daemon"]
+    healthcheck:
+      # Unhealthy after 15 min without a heartbeat: running, but stuck.
+      test: ["CMD", "statlock", "healthcheck", "worker"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    init: true
+    mem_limit: 1g
+    logging: *logging
     restart: unless-stopped
 
 volumes:

@@ -95,4 +95,19 @@ jobs:
         with:
           persist-credentials: false
       # No layer cache between runs: that needs actions from outside GitHub's own.
-      - run: docker build .
+      - run: docker build -t statlock-ci .
+      # Start on a volume as an older image, which ran as root, left it. The app must
+      # take it over, answer, run without root, and stop cleanly on `docker stop`.
+      - name: smoke test
+        run: |
+          docker run --rm -v data:/data --entrypoint sh statlock-ci \
+            -c 'statlock migrate /data/tracker.db && chown -R root:root /data'
+          docker run -d --name api -v data:/data statlock-ci
+          for _ in $(seq 30); do docker exec api statlock healthcheck api && break; sleep 1; done
+          docker exec api statlock healthcheck api
+          docker exec api sh -c 'test "$(stat -c %u /proc/1)" = 10001'
+          docker exec api sh -c 'test "$(stat -c %u /data/tracker.db)" = 10001'
+          docker stop api
+          test "$(docker inspect -f '{{.State.ExitCode}}' api)" = 0
+      - if: failure()
+        run: docker logs api

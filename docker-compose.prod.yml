@@ -13,6 +13,13 @@
 # Config/secrets come from a sibling .env (Compose reads it automatically). See
 # .env.example for every variable, including the fail-closed write-auth rules.
 
+# Docker keeps every line a container prints unless told to rotate the files.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   # ── Reverse proxy: terminates TLS, forwards to the api on the compose network ──
   caddy:
@@ -32,6 +39,8 @@ services:
       - caddy-config:/config
     depends_on:
       - api
+    mem_limit: 256m
+    logging: *logging
     restart: unless-stopped
 
   # ── API + built SPA on one origin (same image/entrypoint as dev) ──────────────
@@ -70,15 +79,20 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-      # Cover the boot-time DB migration before the first probe counts against us.
-      start_period: 30s
+      # The boot-time migration runs first, and a large database can take a while.
+      start_period: 120s
+    init: true
+    mem_limit: 1g
+    logging: *logging
     restart: unless-stopped
 
   # ── Ingestion daemon (same image, --db points at the shared volume) ───────────
   worker:
     image: deadlock-stats
+    # Start once the api has migrated the database and answers.
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     volumes:
       - deadlock-data:/data
     environment:
@@ -100,6 +114,9 @@ services:
       retries: 3
       # First heartbeat lands after migration + the first loop; give it room.
       start_period: 60s
+    init: true
+    mem_limit: 1g
+    logging: *logging
     restart: unless-stopped
 
   # ── Continuous backup sidecar: streams the WAL to S3-compatible storage ───────
@@ -118,6 +135,8 @@ services:
       LITESTREAM_ACCESS_KEY_ID: ${LITESTREAM_ACCESS_KEY_ID:-}
       LITESTREAM_SECRET_ACCESS_KEY: ${LITESTREAM_SECRET_ACCESS_KEY:-}
     command: ["replicate", "-config", "/etc/litestream.yml"]
+    mem_limit: 256m
+    logging: *logging
     restart: unless-stopped
 
 volumes:
