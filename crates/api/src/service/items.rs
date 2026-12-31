@@ -5,20 +5,23 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use serde::Serialize;
-use stats::Z_CLEAR;
 use stats::items::{
-    MIN_GAMES_TO_COMPARE, POPULAR_SHARE, RankStatus, bought_clearly_less, buy_rate, coverage_share, games_to_compare,
-    is_popular, rank_status,
+    MIN_GAMES_TO_COMPARE, POPULAR_SHARE, RankStatus, bought_clearly_less, buy_rate, compare_item, coverage_share,
+    games_to_compare, is_popular, rank_status,
 };
+use stats::mix::{BaselineSize, Cell, FieldGames, Mix};
 use stats::num::round_to;
+use stats::{VERDICT_FLOOR, VerdictReason, Z_CLEAR};
 use tracker::time::parse_instant;
 
-use super::common::{Baseline, StatFields, TIME_DP, round_rate, stat_fields};
+use super::common::{StatFields, TIME_DP, empty_reason, round_rate};
 use super::ranks::{TierName, seasons_between, seasons_of_eras, tier_names};
 use super::scoping::{eras_with_ends, resolved};
 use crate::queries::items::{
-    BaselineItem, Bracket, BuyCount, BuyRateBrackets, FailedCall, HeroBuyCounts, ListedItem, PersonalItem, Played,
+    BaselineItem, Bracket, BuyCount, BuyRateBrackets, FailedCall, HeroBuyCounts, HeroGames, ItemCell, ListedItem,
+    PersonalItem, Played, WithAndWithout,
 };
+use crate::queries::stored::{ALL_TIME, StoredEras};
 use crate::scope::{GAME_MODE_NORMAL, NoComparison, Scope, snap_badge_range};
 use crate::{Ctx, Result, queries};
 
@@ -32,6 +35,15 @@ pub struct ItemRow {
     pub avg_purchase_s: Option<f64>,
     pub global_avg_purchase_s: Option<f64>,
     pub purchase_timing_delta_s: Option<f64>,
+    /// The player's own record on the hero, which `stats.global_rate` is worked out from.
+    pub hero_games: i64,
+    pub hero_winrate: Option<f64>,
+    /// The field's win rate on the hero with the item and without it. The verdict compares
+    /// what the item adds, not these rates.
+    pub field_winrate: Option<f64>,
+    pub field_winrate_without: Option<f64>,
+    /// `global_rate` here is the rate the player would have if the item helped them exactly
+    /// as much as it helps the field (`stats::items::compare_item`).
     #[serde(flatten)]
     pub stats: StatFields,
 }
@@ -41,11 +53,13 @@ pub fn cached_baseline_item_stats(
     scope: &Scope,
     hero_id: i64,
     snapshot_id: i64,
-) -> Result<Arc<HashMap<i64, BaselineItem>>> {
-    let key = format!("{:?}", ("items", snapshot_id, hero_id, scope.baseline_era_ids(), scope.baseline_badges()));
-    ctx.caches
-        .snapshot
-        .get_or_load(ctx.conn, key, || Ok(queries::items::baseline_item_stats(ctx.conn, scope, hero_id, snapshot_id)?))
+) -> Result<Arc<BTreeMap<ItemCell, BaselineItem>>> {
+    let eras = StoredEras::of(ctx.conn, scope)?;
+    let key = format!("{:?}", ("items", snapshot_id, hero_id, &eras, scope.baseline_badges()));
+    ctx.caches.snapshot.get_or_load(ctx.conn, key, || {
+        let brackets = cached_buy_rate_brackets(ctx, scope, snapshot_id)?;
+        Ok(queries::items::baseline_item_stats(ctx.conn, scope, &brackets.era_ids, hero_id, snapshot_id)?)
+    })
 }
 
 /// One row per item bought on a hero: confirmed calls first, then by the size of the gap.
@@ -57,9 +71,10 @@ pub fn items(ctx: &Ctx<'_>, scope: &Scope, hero_id: i64) -> Result<Vec<ItemRow>>
         None => Arc::default(),
     };
     let names = ItemNames::load(ctx)?;
+    let hero = queries::items::personal_hero_games(ctx.conn, &scope, hero_id)?;
     let mut rows: Vec<ItemRow> = queries::items::personal_item_stats(ctx.conn, &scope, hero_id)?
         .iter()
-        .map(|item| item_row(&scope, item, baseline.get(&item.item_id), &names))
+        .map(|item| item_row(&scope, item, hero, &baseline, &names))
         .collect();
     let gap = |row: &ItemRow| row.stats.delta.unwrap_or(0.0).abs();
     rows.sort_by(|a, b| {
@@ -82,22 +97,107 @@ impl ItemNames {
     }
 }
 
+/// What the field does with one item on one hero, weighted to the eras of the player's own
+/// games with it.
+struct ItemField {
+    rate_with: f64,
+    rate_without: f64,
+    size: BaselineSize,
+}
+
+impl ItemField {
+    /// None when the hero's own totals are missing for every era the item has rows in.
+    fn matched(mine: &BTreeMap<ItemCell, i64>, baseline: &BTreeMap<ItemCell, BaselineItem>) -> Option<Self> {
+        // The rarer side decides how much the pair of rates is worth.
+        let cells: BTreeMap<ItemCell, (WithAndWithout, i64)> = of_item(mine, baseline)
+            .filter_map(|(cell, item)| Some((*cell, item.without?)))
+            .map(|(cell, both)| (cell, (both, both.with.games.min(both.without.games))))
+            .collect();
+        let field =
+            cells.iter().map(|(cell, (_, games))| (*cell, FieldGames { games: *games, players: None })).collect();
+        let mix = Mix::new(mine, &field)?;
+        let rate = |record: HeroGames| record.wins as f64 / record.games as f64;
+        Some(ItemField {
+            rate_with: mix.mean(|cell| rate(cells[cell].0.with)),
+            rate_without: mix.mean(|cell| rate(cells[cell].0.without)),
+            size: mix.size,
+        })
+    }
+}
+
+/// The baseline cells of the one item that `mine` is about.
+fn of_item<'a>(
+    mine: &BTreeMap<ItemCell, i64>,
+    baseline: &'a BTreeMap<ItemCell, BaselineItem>,
+) -> impl Iterator<Item = (&'a ItemCell, &'a BaselineItem)> {
+    let item_id = mine.keys().next().map(|cell| cell.group);
+    item_id
+        .into_iter()
+        .flat_map(|group| baseline.range(Cell { group, era_id: None }..=Cell { group, era_id: Some(i64::MAX) }))
+}
+
+/// The field's mean purchase time, matched the same way.
+fn matched_purchase_s(mine: &BTreeMap<ItemCell, i64>, baseline: &BTreeMap<ItemCell, BaselineItem>) -> Option<f64> {
+    let times: BTreeMap<ItemCell, (f64, i64)> = of_item(mine, baseline)
+        .filter_map(|(cell, item)| Some((*cell, (item.avg_purchase_s?, item.matches))))
+        .collect();
+    let field = times.iter().map(|(cell, (_, games))| (*cell, FieldGames { games: *games, players: None })).collect();
+    Some(Mix::new(mine, &field)?.mean(|cell| times[cell].0))
+}
+
 /// One item on one hero, the player's record and timing against the baseline's. Shared by
 /// the hero's item table and the item page, so they can't differ.
-pub fn item_row(scope: &Scope, item: &PersonalItem, baseline: Option<&BaselineItem>, names: &ItemNames) -> ItemRow {
-    let global_avg = baseline.and_then(|b| b.avg_purchase_s);
-    let timing_delta = item.avg_purchase_s.zip(global_avg).map(|(mine, theirs)| mine - theirs);
-    let (global_wins, global_matches) = baseline.map_or((0, 0), |b| (b.wins, b.matches));
+pub fn item_row(
+    scope: &Scope,
+    item: &PersonalItem,
+    hero: HeroGames,
+    baseline: &BTreeMap<ItemCell, BaselineItem>,
+    names: &ItemNames,
+) -> ItemRow {
+    let mine: BTreeMap<ItemCell, i64> = item
+        .games_by_era
+        .iter()
+        .map(|(era_id, games)| (Cell { group: item.item_id, era_id: *era_id }, *games))
+        .collect();
+    let field = ItemField::matched(&mine, baseline);
+    let global_avg = matched_purchase_s(&mine, baseline);
+    let avg_purchase_s = item.avg_purchase_s();
+    let timing_delta = avg_purchase_s.zip(global_avg).map(|(mine, theirs)| mine - theirs);
     ItemRow {
         item_id: item.item_id,
         item_name: queries::name_or_id(&names.names, item.item_id),
         item_image_url: names.images.get(&item.item_id).cloned().flatten(),
         games: item.games,
         wins: item.wins,
-        avg_purchase_s: item.avg_purchase_s.map(round_time),
+        avg_purchase_s: avg_purchase_s.map(round_time),
         global_avg_purchase_s: global_avg.map(round_time),
         purchase_timing_delta_s: timing_delta.map(round_time),
-        stats: stat_fields(item.wins, item.games, global_wins, global_matches, Baseline::population(scope)),
+        hero_games: hero.games,
+        hero_winrate: (hero.games > 0).then(|| round_rate(hero.wins as f64 / hero.games as f64)),
+        field_winrate: field.as_ref().map(|field| round_rate(field.rate_with)),
+        field_winrate_without: field.as_ref().map(|field| round_rate(field.rate_without)),
+        stats: item_stats(item, hero, field.as_ref(), || {
+            let has_rows = of_item(&mine, baseline).next().is_some();
+            if has_rows { Some(VerdictReason::NoHeroBaseline) } else { empty_reason(scope) }
+        }),
+    }
+}
+
+fn item_stats(
+    item: &PersonalItem,
+    hero: HeroGames,
+    field: Option<&ItemField>,
+    no_field_reason: impl Fn() -> Option<VerdictReason>,
+) -> StatFields {
+    let Some(field) = field else { return StatFields::alone(item.wins, item.games, no_field_reason()) };
+    let compared = compare_item((item.wins, item.games), (hero.wins, hero.games), field.rate_with, field.rate_without);
+    match compared {
+        Some(compared) => StatFields::against_population(item.wins, item.games, compared, field.size),
+        // With enough games with it, what is missing is games without it.
+        None => {
+            let reason = (item.games >= VERDICT_FLOOR).then_some(VerdictReason::AlwaysBought);
+            StatFields { global_matches: field.size.games, ..StatFields::alone(item.wins, item.games, reason) }
+        }
     }
 }
 
@@ -223,7 +323,7 @@ pub struct Coverage {
 }
 
 pub fn coverage(ctx: &Ctx<'_>, scope: &Scope, snapshot: i64, brackets: &BuyRateBrackets) -> Result<Coverage> {
-    let games = queries::items::baseline_bracket_games(ctx.conn, scope, snapshot)?;
+    let games = queries::items::baseline_bracket_games(ctx.conn, scope, &brackets.era_ids, snapshot)?;
     // `brackets` is cached, so a refresh can land between the two reads and a used bracket
     // can be absent here.
     let games_used = brackets.used.iter().filter_map(|bracket| games.get(bracket)).sum();
@@ -231,12 +331,12 @@ pub fn coverage(ctx: &Ctx<'_>, scope: &Scope, snapshot: i64, brackets: &BuyRateB
     let missing = missing_brackets(ctx, scope, brackets)?;
 
     let mut eras = Vec::new();
-    match scope.baseline_era_ids() {
-        None => {
+    match brackets.era_ids.as_slice() {
+        [ALL_TIME] => {
             let (used, missing) = brackets_of_era(ctx, None, brackets, &missing)?;
             eras.push(CoveredEra { era_id: None, label: None, started_at: None, ended_at: None, used, missing });
         }
-        Some(era_ids) => {
+        era_ids => {
             for era in eras_with_ends(ctx, era_ids)? {
                 let (used, missing) = brackets_of_era(ctx, Some(era.era_id), brackets, &missing)?;
                 eras.push(CoveredEra {
@@ -284,7 +384,7 @@ fn brackets_of_era(
 /// A bracket with data on one side is in `skipped`. One with neither shows up only
 /// through a failed call or an era never fetched. When its calls worked, nobody played
 /// there and it is not missing.
-fn missing_brackets(
+pub fn missing_brackets(
     ctx: &Ctx<'_>,
     scope: &Scope,
     brackets: &BuyRateBrackets,
@@ -310,8 +410,7 @@ fn missing_brackets(
     };
 
     let Some(badges) = scope.baseline_badges() else { return Ok(BTreeMap::new()) };
-    let era_ids = queries::stored_baseline_era_ids(scope);
-    let expected = era_ids.iter().flat_map(|era_id| {
+    let expected = brackets.era_ids.iter().flat_map(|era_id| {
         decades(badges).map(|(badge_min, badge_max)| Bracket { era_id: *era_id, badge_min, badge_max })
     });
     Ok(expected
@@ -398,16 +497,26 @@ impl PopularItems {
     }
 }
 
+/// Finding them reads the whole item table, and every hero and item needs the same ones.
+pub fn cached_buy_rate_brackets(ctx: &Ctx<'_>, scope: &Scope, snapshot_id: i64) -> Result<Arc<BuyRateBrackets>> {
+    let eras = StoredEras::of(ctx.conn, scope)?;
+    let key = format!("{:?}", ("buy_rate_brackets", snapshot_id, &eras, scope.baseline_badges()));
+    ctx.caches
+        .snapshot
+        .get_or_load(ctx.conn, key, || Ok(queries::items::buy_rate_brackets(ctx.conn, scope, &eras, snapshot_id)?))
+}
+
 pub fn cached_baseline_hero_buy_counts(
     ctx: &Ctx<'_>,
     scope: &Scope,
     snapshot_id: i64,
     hero_id: i64,
 ) -> Result<Arc<HeroBuyCounts>> {
-    let key =
-        format!("{:?}", ("hero_buy_counts", snapshot_id, hero_id, scope.baseline_era_ids(), scope.baseline_badges()));
+    let eras = StoredEras::of(ctx.conn, scope)?;
+    let key = format!("{:?}", ("hero_buy_counts", snapshot_id, hero_id, &eras, scope.baseline_badges()));
     ctx.caches.snapshot.get_or_load(ctx.conn, key, || {
-        Ok(queries::items::baseline_hero_buy_counts(ctx.conn, scope, snapshot_id, hero_id)?)
+        let brackets = (*cached_buy_rate_brackets(ctx, scope, snapshot_id)?).clone();
+        Ok(queries::items::baseline_hero_buy_counts(ctx.conn, brackets, snapshot_id, hero_id)?)
     })
 }
 
@@ -418,7 +527,7 @@ pub fn popular_items(ctx: &Ctx<'_>, scope: &Scope, hero_id: i64) -> Result<Popul
         let out = PopularItems { games_needed: Some(games_to_compare(0)), ..PopularItems::empty(0) };
         return Ok(out.because(EmptyReason::TooFewGames));
     };
-    let games = queries::items::personal_hero_games(ctx.conn, &scope, hero_id)?;
+    let games = queries::items::personal_hero_games(ctx.conn, &scope, hero_id)?.games;
     let mut out = PopularItems::empty(games);
     if let Some(reason) = no_population_reason(&scope) {
         if reason == EmptyReason::NoComparison {
@@ -436,7 +545,7 @@ pub fn popular_items(ctx: &Ctx<'_>, scope: &Scope, hero_id: i64) -> Result<Popul
     if population.games == 0 {
         return Ok(out.because(EmptyReason::NoBaseline));
     }
-    if stats::baseline_is_thin(population.games) {
+    if BaselineSize::from(population.games).thin_reason().is_some() {
         return Ok(out.because(EmptyReason::ThinBaseline));
     }
     let games_needed = games_to_compare(games);

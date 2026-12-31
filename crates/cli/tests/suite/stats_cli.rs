@@ -162,7 +162,9 @@ impl World {
              VALUES (?, ?, 1800, '1', ?, ?, ?, ?, '{}', ?)",
             params![id, start, !game.won, era, game.badge, game.badge, start],
         );
-        let sides = [(1, game.account, game.hero, game.won), (2, ENEMY, game.enemy, !game.won)];
+        // The field is many people: a baseline from one player's games is thin.
+        let account = if game.account == FIELD { FIELD * 1000 + id % 40 } else { game.account };
+        let sides = [(1, account, game.hero, game.won), (2, ENEMY, game.enemy, !game.won)];
         for (slot, account, hero, won) in sides {
             self.exec(
                 "INSERT INTO match_players(match_id, player_slot, account_id, hero_id, team, lane, kills, deaths,
@@ -361,7 +363,7 @@ fn assert_metric_tables(out: &str, rows: &[MetricsRow]) {
     assert_eq!(out.matches("\n== ").count(), rows.len());
     for row in rows {
         let title = row.hero.hero_name.as_deref().unwrap_or("Overall");
-        let lines = block(out, &format!("== {title} ({} games) ==", row.games));
+        let lines = block(out, &format!("== {title} ({} games", row.games));
         assert_eq!(lines.len(), row.metrics.len() + 1); // and the column names
         for (metric, line) in row.metrics.iter().zip(&lines[1..]) {
             let fields = &metric.fields;
@@ -433,7 +435,7 @@ fn trends_match_the_api() {
     for metric in &result.metrics {
         let show = if metric.key == "win_rate" { percent } else { number };
         let baseline = metric.baseline.map_or("no baseline".to_string(), |value| show(Some(value)));
-        let lines = block(&out, &format!("== {} (baseline {baseline}) ==", metric.label));
+        let lines = block(&out, &format!("== {} (baseline {baseline}", metric.label));
         assert_eq!(lines.len(), metric.points.len() + 1);
         for (point, line) in metric.points.iter().zip(&lines[1..]) {
             let flag = if point.enough_data { "" } else { "(thin)" };
@@ -511,10 +513,16 @@ fn numbers_in_a_window_match_the_api() {
 
     let out = world.report(&["matchups", "--date-window", "last-30-days"]);
     assert!(out.contains("(9 games)"));
-    // Eras A and B, not the all-time baseline of 51.1%.
-    assert_eq!(percent(lash.stats.global_rate), "50.0%");
-    assert!(block(&out, "Enemy")[0].contains("50.0%"));
-    assert!(world.report(&["performance", "--date-window", "last-30-days"]).contains("== Overall (9 games) =="));
+    // Two games in era A (45%) and two in era B (75%), not the all-time baseline of 52.5%.
+    assert_eq!((lash.games, lash.left_out_games), (4, 3));
+    assert_eq!(percent(lash.stats.global_rate), "60.0%");
+    assert!(block(&out, "Enemy")[0].contains("60.0%"));
+    assert!(out.contains("without a baseline: Lash 3"));
+    assert!(
+        world
+            .report(&["performance", "--date-window", "last-30-days"])
+            .contains("== Overall (9 games, 3 without a baseline left out) ==")
+    );
 }
 
 #[test]

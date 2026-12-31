@@ -5,7 +5,7 @@ use stats::sessions::{
     Bucket, LOSS_STREAK_CAP, SESSION_GAP_S, SESSION_INDEX_CAP, by_loss_streak, by_session_index, group_sessions,
 };
 
-use super::common::{Baseline, StatFields, round_rate, stat_fields};
+use super::common::{StatFields, round_rate};
 use super::scoping::resolved;
 use crate::queries::results::account_history;
 use crate::scope::Scope;
@@ -28,7 +28,7 @@ impl OwnRecord {
 
     /// A part of this record, judged against the whole.
     pub fn compare(&self, wins: i64, games: i64) -> StatFields {
-        stat_fields(wins, games, self.wins, self.games, Baseline::Own)
+        StatFields::against_own(wins, games, self.wins, self.games)
     }
 }
 

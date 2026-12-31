@@ -12,8 +12,8 @@ use api::app::{AppState, ROUTES, router};
 use api::cache::Caches;
 use api::scope::Scope;
 use api::service::{
-    accounts, deaths, heroes, improvement, item_page, items, matches, matchups, metrics, overview, ranks, recurring,
-    scoping, skill_order, tilt, trends,
+    accounts, baseline_coverage, deaths, heroes, improvement, item_page, items, matches, matchups, metrics, overview,
+    ranks, recurring, scoping, skill_order, tilt, trends,
 };
 use axum::Router;
 use axum::body::Body;
@@ -478,6 +478,11 @@ fn reads(ctx: &Ctx<'_>, scope: &Scope) -> Vec<(&'static str, String, Option<Stri
             "/api/recurring-players",
             "/api/recurring-players?".into(),
             text(recurring::recurring_players(ctx, scope, None, Some(LOCAL_USER))),
+        ),
+        (
+            "/api/baseline-coverage",
+            "/api/baseline-coverage?".into(),
+            text(baseline_coverage::baseline_coverage(ctx, scope)),
         ),
         ("/api/scope-window", "/api/scope-window?".into(), text(scoping::scope_window(ctx, scope))),
         ("/api/scope-comparison", "/api/scope-comparison?".into(), text(scoping::scope_comparison(ctx, scope))),

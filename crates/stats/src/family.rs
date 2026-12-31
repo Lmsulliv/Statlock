@@ -12,21 +12,46 @@ pub const FAMILY_ERROR: f64 = 0.05;
 /// outside the 70% band.
 pub const LEAN_ERROR: f64 = 0.3;
 
-/// The normal critical value for one of `tests` comparisons that share `error`.
-pub fn corrected_z(error: f64, tests: i64) -> f64 {
-    normal_quantile(1.0 - error / 2.0 / tests.max(1) as f64)
+/// Some comparisons that are read together, with the error they share.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Family {
+    error: f64,
+    tests: i64,
 }
 
-/// Whether a win rate still differs from its baseline at the corrected level.
-pub fn rate_survives(comparison: &RateComparison, error: f64, tests: i64) -> bool {
-    comparison.differs(corrected_z(error, tests))
-}
+impl Family {
+    pub fn new(tests: i64) -> Self {
+        Family::one_of(1, tests)
+    }
 
-/// The same for a mean, given its t statistic (`mean_t`). It asks for `BASELINE_FLOOR`
-/// games: these metrics are skewed, and far out in the tail a small sample's mean is not
-/// normal enough to trust. `t_quantile` isn't accurate below that either.
-pub fn mean_survives(t: f64, n: i64, error: f64, tests: i64) -> bool {
-    n >= BASELINE_FLOOR && t.abs() > t_quantile(1.0 - error / 2.0 / tests.max(1) as f64, n - 1)
+    /// One of several kinds of comparison on the same page. Each kind gets an equal part of
+    /// the error, so a thousand item rows can't use up the chances of 38 matchups.
+    pub fn one_of(kinds: i64, tests: i64) -> Self {
+        Family { error: FAMILY_ERROR / kinds.max(1) as f64, tests: tests.max(1) }
+    }
+
+    /// The level each comparison has to reach.
+    fn quantile(&self) -> f64 {
+        1.0 - self.error / 2.0 / self.tests as f64
+    }
+
+    /// The normal critical value at that level.
+    pub fn z(&self) -> f64 {
+        normal_quantile(self.quantile())
+    }
+
+    /// Whether a win rate still differs from its baseline.
+    pub fn confirms_rate(&self, comparison: &RateComparison) -> bool {
+        comparison.differs(self.z())
+    }
+
+    /// The same for a mean of `n` values, given its t statistic (`mean_t`). It asks for
+    /// `BASELINE_FLOOR` games: these metrics are skewed, and far out in the tail a small
+    /// sample's mean is not normal enough to trust. `t_quantile` isn't accurate below that
+    /// either.
+    pub fn confirms_mean(&self, t: f64, n: i64) -> bool {
+        n >= BASELINE_FLOOR && t.abs() > t_quantile(self.quantile(), n - 1)
+    }
 }
 
 /// The most entries on a list of `tests` comparisons that chance alone explains, on

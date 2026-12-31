@@ -43,6 +43,15 @@ impl Verdict {
         matches!(self, Verdict::LeaningStrength | Verdict::LeaningWeakness)
     }
 
+    /// A clear call that didn't hold up among many (`family`).
+    pub fn unconfirmed(self) -> Self {
+        match self {
+            Verdict::ClearStrength => Verdict::LeaningStrength,
+            Verdict::ClearWeakness => Verdict::LeaningWeakness,
+            other => other,
+        }
+    }
+
     /// The same evidence for a metric where lower is better.
     pub fn flipped(self) -> Self {
         match self {

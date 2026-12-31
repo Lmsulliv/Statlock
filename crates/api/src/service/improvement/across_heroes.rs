@@ -1,14 +1,14 @@
 //! For a player with few games on every hero: a few numbers pooled over all of them.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::Serialize;
-use stats::{Verdict, VerdictReason};
+use stats::{RateComparison, Verdict, VerdictReason};
 
-use crate::queries::metrics::{EarlyDeaths, baseline_early_deaths, personal_early_deaths};
+use crate::queries::field::{MetricBaseline, count_cells};
+use crate::queries::metrics::{baseline_early_deaths, personal_early_deaths};
 use crate::scope::Scope;
-use crate::service::common::{Baseline, games_needed, stat_fields};
+use crate::service::common::{StatFields, empty_reason, games_needed};
 use crate::service::metrics::{MetricEntry, RowScope, live_baseline_key, performance};
 use crate::service::scoping::resolved;
 use crate::{Ctx, Result};
@@ -22,11 +22,14 @@ pub struct EarlyDeathShare {
     /// Only games whose death records can tell.
     pub games: i64,
     pub games_with: i64,
+    /// Games on heroes that nobody else played here, which are not in the share.
+    pub left_out_games: i64,
     pub rate: Option<f64>,
     pub ci_low: f64,
     pub ci_high: f64,
     pub baseline_rate: Option<f64>,
     pub baseline_games: i64,
+    pub baseline_players: Option<i64>,
     pub verdict: Verdict,
     pub verdict_reason: Option<VerdictReason>,
     pub games_needed: Option<i64>,
@@ -41,34 +44,47 @@ pub struct AcrossHeroes {
     pub early_deaths: Option<EarlyDeathShare>,
 }
 
-/// Per hero.
-pub fn cached_baseline_early_deaths(ctx: &Ctx<'_>, scope: &Scope) -> Result<Arc<HashMap<i64, EarlyDeaths>>> {
+pub fn cached_baseline_early_deaths(ctx: &Ctx<'_>, scope: &Scope) -> Result<Arc<MetricBaseline>> {
     ctx.caches
         .live
         .get_or_load(ctx.conn, live_baseline_key("early_deaths", scope), || Ok(baseline_early_deaths(ctx.conn, scope)?))
 }
 
 /// None when no game can be judged: an unknown share is not a share of zero.
-fn early_deaths(ctx: &Ctx<'_>, scope: &Scope, hero_ids: &[i64]) -> Result<Option<EarlyDeathShare>> {
-    let mine = personal_early_deaths(ctx.conn, scope)?;
-    if mine.games == 0 {
+fn early_deaths(ctx: &Ctx<'_>, scope: &Scope) -> Result<Option<EarlyDeathShare>> {
+    let mut mine = personal_early_deaths(ctx.conn, scope)?;
+    if mine.is_empty() {
         return Ok(None);
     }
-    let by_hero = cached_baseline_early_deaths(ctx, scope)?;
-    let field: EarlyDeaths = hero_ids.iter().filter_map(|id| by_hero.get(id)).copied().sum();
-    let stat = stat_fields(mine.games_with, mine.games, field.games_with, field.games, Baseline::population(scope));
+    let judged = mine.len();
+    let baseline = cached_baseline_early_deaths(ctx, scope)?;
+    let matched = baseline.metric(0).matched(&count_cells(mine.iter().map(|(cell, _)| *cell)));
+    mine.retain(|(cell, _)| matched.as_ref().is_none_or(|matched| matched.covers(cell.group)));
+
+    let games = mine.len() as i64;
+    let games_with = mine.iter().filter(|(_, early)| *early).count() as i64;
+    let size = matched.as_ref().map(|matched| matched.size).unwrap_or_default();
+    let stat = match &matched {
+        None => StatFields::alone(games_with, games, empty_reason(scope)),
+        Some(matched) => {
+            let compared = RateComparison::plain(games_with, games, matched.mean);
+            StatFields::against_population(games_with, games, compared, size)
+        }
+    };
     Ok(Some(EarlyDeathShare {
-        games: mine.games,
-        games_with: mine.games_with,
+        games,
+        games_with,
+        left_out_games: judged as i64 - games,
         rate: stat.winrate,
         ci_low: stat.ci_low,
         ci_high: stat.ci_high,
         baseline_rate: stat.global_rate,
-        baseline_games: stat.global_matches,
+        baseline_games: size.games,
+        baseline_players: size.players,
         // Dying early is bad, so a high share is the weakness.
         verdict: stat.verdict.flipped(),
         verdict_reason: stat.verdict_reason,
-        games_needed: games_needed(mine.games, field.games),
+        games_needed: games_needed(games, size),
     }))
 }
 
@@ -83,13 +99,12 @@ pub(super) fn across_heroes(ctx: &Ctx<'_>, scope: &Scope) -> Result<Option<Acros
         return Ok(None);
     }
 
-    let hero_ids: Vec<i64> = heroes.iter().filter_map(|row| row.hero.hero_id).collect();
     let pick = |key: &&str| overall.metrics.iter().find(|metric| metric.key == *key).cloned();
     Ok(Some(AcrossHeroes {
         games: overall.games,
         heroes: heroes.len(),
         provisional: performance.provisional,
         metrics: METRICS.iter().filter_map(pick).collect(),
-        early_deaths: early_deaths(ctx, &scope, &hero_ids)?,
+        early_deaths: early_deaths(ctx, &scope)?,
     }))
 }

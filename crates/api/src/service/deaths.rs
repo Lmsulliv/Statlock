@@ -1,17 +1,20 @@
 //! Who kills you, and when in the game.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use serde::Serialize;
-use stats::deaths::{DEATH_TIMELINE_CAP_MIN, build_timeline};
+use stats::VerdictReason;
+use stats::deaths::{DEATH_TIMELINE_CAP_MIN, build_timeline, no_deaths_bound, no_deaths_verdict};
+use stats::mix::{BaselineSize, FieldGames, Mix};
 use stats::num::round_to;
 
-use super::common::empty_reason;
+use super::common::{METRIC_DP, empty_reason};
 use super::metrics::{MetricFields, image_of, live_baseline_key, metric_fields};
 use super::scoping::resolved;
 use crate::queries::deaths::PopulationDeaths;
+use crate::queries::field::{HeroCell, count_cells};
 use crate::scope::Scope;
 use crate::{Ctx, Result, queries};
 
@@ -59,21 +62,24 @@ pub struct DeathPatterns {
     /// Deaths on the timeline, so without the untimed ones.
     pub total_deaths: i64,
     pub games: i64,
+    /// Games on heroes that nobody else played here. The timeline leaves them out.
+    pub timeline_left_out_games: i64,
 }
 
 pub fn death_patterns(ctx: &Ctx<'_>, scope: &Scope) -> Result<DeathPatterns> {
     let Some(scope) = resolved(ctx, scope)? else { return Ok(DeathPatterns::default()) };
-    let games = queries::deaths::scoped_match_count(ctx.conn, &scope)?;
-    if games == 0 {
+    let games = queries::deaths::scoped_matches(ctx.conn, &scope)?;
+    if games.is_empty() {
         return Ok(DeathPatterns::default());
     }
-    let timeline = timeline(ctx, &scope, games)?;
+    let (timeline, timeline_left_out_games) = timeline(ctx, &scope, &games)?;
     Ok(DeathPatterns {
         by_enemy_hero: killers(ctx, &scope)?,
         by_damage_source: damage_sources(ctx, &scope)?,
         total_deaths: timeline.iter().map(|bin| bin.deaths).sum(),
         timeline,
-        games,
+        games: games.len() as i64,
+        timeline_left_out_games,
     })
 }
 
@@ -118,25 +124,66 @@ fn damage_sources(ctx: &Ctx<'_>, scope: &Scope) -> Result<Vec<DamageSource>> {
     Ok(rows)
 }
 
-/// Per hero.
-pub fn cached_population_deaths(ctx: &Ctx<'_>, scope: &Scope) -> Result<Arc<HashMap<i64, PopulationDeaths>>> {
+pub fn cached_population_deaths(ctx: &Ctx<'_>, scope: &Scope) -> Result<Arc<PopulationDeaths>> {
     ctx.caches.live.get_or_load(ctx.conn, live_baseline_key("death_timeline", scope), || {
         Ok(queries::deaths::population_death_timeline(ctx.conn, scope)?)
     })
 }
 
-fn timeline(ctx: &Ctx<'_>, scope: &Scope, games: i64) -> Result<Vec<DeathBin>> {
-    let deaths = queries::deaths::personal_death_times(ctx.conn, scope)?;
-    let population = PopulationDeaths::pooled(&*cached_population_deaths(ctx, scope)?);
-    let empty = empty_reason(scope);
-    let bins = build_timeline(games, &deaths, &population.by_minute, population.games, DEATH_TIMELINE_CAP_MIN);
-    Ok(bins
-        .into_iter()
-        .map(|bin| DeathBin {
-            minute: bin.minute,
-            label: bin.label,
-            deaths: bin.deaths,
-            fields: metric_fields(&bin.per_game_counts, bin.baseline_mean, bin.baseline_games, false, empty),
+/// Deaths per game in each minute for the field, weighted to the player's games.
+fn matched_rates(mix: &Mix<i64>, population: &PopulationDeaths) -> HashMap<i64, f64> {
+    let minutes: BTreeSet<i64> = population.values().flat_map(|field| field.data.keys().copied()).collect();
+    let rate = |minute: i64| {
+        mix.mean(|cell| {
+            let field = &population[cell];
+            field.data.get(&minute).copied().unwrap_or(0) as f64 / field.games() as f64
         })
-        .collect())
+    };
+    minutes.into_iter().map(|minute| (minute, rate(minute))).collect()
+}
+
+/// The bins, and how many games were left out for want of anyone else on that hero.
+fn timeline(ctx: &Ctx<'_>, scope: &Scope, games: &BTreeMap<i64, HeroCell>) -> Result<(Vec<DeathBin>, i64)> {
+    let population = cached_population_deaths(ctx, scope)?;
+    let field = population
+        .iter()
+        .map(|(cell, field)| (*cell, FieldGames { games: field.games(), players: Some(&field.players) }))
+        .collect();
+    let mix = Mix::new(&count_cells(games.values().copied()), &field);
+    let compared = |cell: &HeroCell| mix.as_ref().is_none_or(|mix| mix.covers(cell.group));
+    let used = games.values().filter(|cell| compared(cell)).count() as i64;
+
+    let mut deaths = queries::deaths::personal_death_times(ctx.conn, scope)?;
+    deaths.retain(|(match_id, _)| games.get(match_id).is_some_and(compared));
+    let rates = mix.as_ref().map(|mix| matched_rates(mix, &population));
+    let size = mix.as_ref().map(|mix| mix.size).unwrap_or_default();
+    let empty = empty_reason(scope);
+    let bins = build_timeline(used, &deaths, rates.as_ref(), DEATH_TIMELINE_CAP_MIN);
+    let bins = bins.into_iter().map(|bin| DeathBin {
+        minute: bin.minute,
+        label: bin.label,
+        deaths: bin.deaths,
+        fields: bin_fields(bin.minute, bin.deaths, &bin.per_game_counts, bin.baseline_mean.map(|m| (m, size)), empty),
+    });
+    Ok((bins.collect(), games.len() as i64 - used))
+}
+
+/// A minute without a single death has no spread for `metric_fields` to measure, but the
+/// number of clean games is evidence too.
+fn bin_fields(
+    minute: i64,
+    deaths: i64,
+    per_game: &[f64],
+    baseline: Option<(f64, BaselineSize)>,
+    empty: Option<VerdictReason>,
+) -> MetricFields {
+    let mut fields = metric_fields(per_game, baseline, false, empty);
+    if deaths == 0 && minute < DEATH_TIMELINE_CAP_MIN && fields.games > 0 {
+        fields.ci_low = Some(0.0);
+        fields.ci_high = Some(round_to(no_deaths_bound(fields.games), METRIC_DP));
+        if let Some((mean, size)) = baseline {
+            fields.verdict = no_deaths_verdict(fields.games, mean, size).flipped();
+        }
+    }
+    fields
 }

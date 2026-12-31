@@ -13,8 +13,8 @@ use super::json;
 use crate::scope::Scope;
 use crate::service::accounts::{self, Me};
 use crate::service::{
-    deaths, heroes, improvement, item_page, items, matches, matchups, metrics, overview, ranks, recurring, scoping,
-    skill_order, tilt, trends,
+    baseline_coverage, deaths, heroes, improvement, item_page, items, matches, matchups, metrics, overview, ranks,
+    recurring, scoping, skill_order, tilt, trends,
 };
 use crate::{Error, Result, auth, privacy};
 
@@ -110,6 +110,7 @@ pub static ROUTES: &[Route] = &[
     get("/api/recurring-players", Scoped(recurring_players)),
     // The scope itself
     get("/api/scope-window", Scoped(|c, scope| json(scoping::scope_window(&c.ctx, scope)?))),
+    get("/api/baseline-coverage", Scoped(|c, scope| json(baseline_coverage::baseline_coverage(&c.ctx, scope)?))),
     get("/api/scope-comparison", Scoped(|c, scope| json(scoping::scope_comparison(&c.ctx, scope)?))),
     get("/api/ranks", Population(|c, scope| json(ranks::ranks(&c.ctx, scope)?))),
     // Overview and matches

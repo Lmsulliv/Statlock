@@ -114,6 +114,7 @@ mod improvement_digest {
             "confirmed_weaknesses": [],
             "confirmed_strengths": [],
             "watch_list": [],
+            "comparisons": {"total": 0, "watch_by_chance": 0},
             "win_conditions": [],
             "habits": [],
             "summary": {"work_on": nothing, "strengths": nothing},
@@ -149,12 +150,14 @@ mod matchups_and_items {
     };
     use api::queries::items::baseline_item_stats;
     use api::queries::matchups::{WinCount, baseline_matchups};
+    use api::queries::stored::StoredEras;
     use api::scope::Scope;
     use api::service::items::items;
     use api::service::matchups::{MatchupRow, matchups};
     use api::service::overview::rebin_eras;
     use api::service::ranks::ranks;
     use stats::Verdict;
+    use stats::mix::Cell;
 
     fn matchup_rows(world: &World, scope: &Scope) -> Vec<MatchupRow> {
         matchups(&world.ctx(), scope, None).unwrap()
@@ -253,7 +256,7 @@ mod matchups_and_items {
             row,
             json!({
                 "enemy_hero_id": E_WEAK, "enemy_hero_name": "Lash", "enemy_hero_image_url": null,
-                "games": 30, "wins": 6, "kills_by_them_on_you": 0, "kills_by_you_on_them": 0,
+                "games": 30, "wins": 6, "left_out_games": 0, "kills_by_them_on_you": 0, "kills_by_you_on_them": 0,
                 "winrate": 0.2, "ci_low": 0.095, "ci_high": 0.3731,
                 "global_matches": 500, "global_rate": 0.5, "adjusted_rate": 0.275,
                 "delta": -0.225, "raw_delta": -0.3, "verdict": "clear_weakness", "verdict_reason": null,
@@ -261,7 +264,8 @@ mod matchups_and_items {
         );
     }
 
-    /// Confirmed calls first, each with its timing against the baseline's.
+    /// Clear calls first, each with its timing against the baseline's. The item changes nothing
+    /// for the field, so what I'm expected to win with it is my own 16 of 49 on the hero.
     #[test]
     fn item_rows_have_every_key_of_the_contract() {
         let world = World::seeded();
@@ -273,9 +277,10 @@ mod matchups_and_items {
                 "item_id": IT_WEAK, "item_name": "Headshot Booster", "item_image_url": null,
                 "games": 30, "wins": 6,
                 "avg_purchase_s": 600.0, "global_avg_purchase_s": 540.0, "purchase_timing_delta_s": 60.0,
-                "winrate": 0.2, "ci_low": 0.095, "ci_high": 0.3731,
-                "global_matches": 500, "global_rate": 0.5, "adjusted_rate": 0.275,
-                "delta": -0.225, "raw_delta": -0.3, "verdict": "clear_weakness", "verdict_reason": null,
+                "hero_games": 49, "hero_winrate": 0.3265, "field_winrate": 0.5, "field_winrate_without": 0.5,
+                "winrate": 0.2, "ci_low": 0.126, "ci_high": 0.3023,
+                "global_matches": 500, "global_rate": 0.3265, "adjusted_rate": 0.2316,
+                "delta": -0.0949, "raw_delta": -0.1265, "verdict": "clear_weakness", "verdict_reason": null,
             })
         );
         assert_eq!((&rows[1]["item_id"], &rows[1]["purchase_timing_delta_s"]), (&json!(IT_WATCH), &json!(50.0)));
@@ -326,11 +331,13 @@ mod matchups_and_items {
         seed_decade_brackets(&world);
         // Badges 60-69 are the seventh bracket.
         for (scope, wins, matches) in [(Scope::default(), 78, 120), (at_badges(60, 69), 7, 10)] {
-            let matchups = baseline_matchups(&world.db, &scope, SNAPSHOT).unwrap();
-            assert_eq!(matchups[&(HERO, ENEMY_HERO)], WinCount { wins, matches });
-            let items = baseline_item_stats(&world.db, &scope, HERO, SNAPSHOT).unwrap();
-            assert_eq!((items[&ITEM].wins, items[&ITEM].matches), (wins, matches));
-            assert_eq!(items[&ITEM].avg_purchase_s, Some(300.0));
+            let eras = StoredEras::of(&world.db, &scope).unwrap();
+            let matchups = baseline_matchups(&world.db, &scope, &eras, SNAPSHOT).unwrap();
+            assert_eq!(matchups[&Cell { group: (HERO, ENEMY_HERO), era_id: Some(0) }], WinCount { wins, matches });
+            let items = baseline_item_stats(&world.db, &scope, &[0], HERO, SNAPSHOT).unwrap();
+            let item = items[&Cell { group: ITEM, era_id: Some(0) }];
+            assert_eq!((item.wins, item.matches), (wins, matches));
+            assert_eq!(item.avg_purchase_s, Some(300.0));
         }
     }
 

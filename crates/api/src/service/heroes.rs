@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use super::common::{Baseline, StatFields, stat_fields};
+use super::common::StatFields;
 use super::metrics::image_of;
 use super::scoping::resolved;
 use crate::queries::results::{hero_record_rows, played_hero_ids};
@@ -67,7 +67,7 @@ pub fn hero_records(ctx: &Ctx<'_>, scope: &Scope) -> Result<HeroRecords> {
             games: row.games,
             wins: row.wins,
             provisional: row.provisional,
-            stats: stat_fields(row.wins, row.games, wins, games, Baseline::Own),
+            stats: StatFields::against_own(row.wins, row.games, wins, games),
             games_needed: stats::games_to_floor(row.games),
         })
         .collect();

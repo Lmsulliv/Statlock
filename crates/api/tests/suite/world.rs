@@ -91,6 +91,16 @@ pub fn set_eras(conn: &Connection, eras: &[(&str, &str)]) -> rusqlite::Result<()
     Ok(())
 }
 
+/// What the field did on a hero in one stored bracket, with or without any item.
+pub fn add_hero_totals(world: &World, hero: i64, era: i64, badges: (i64, i64), wins: i64, games: i64) {
+    world.exec(
+        "INSERT OR REPLACE INTO baseline_hero_totals(snapshot_id, hero_id, era_id, badge_min, badge_max, wins, matches,
+                                                     fetched_at)
+         VALUES (1, ?, ?, ?, ?, ?, ?, 't')",
+        [hero, era, badges.0, badges.1, wins, games],
+    );
+}
+
 /// One 1v1 match: I am slot 1 on team 0, the enemy slot 2 on team 1.
 pub struct SeedMatch<'a> {
     pub match_id: i64,
@@ -119,6 +129,11 @@ impl Default for SeedMatch<'_> {
             items: &[],
         }
     }
+}
+
+/// Everyone but me stands for a crowd: a baseline from one player's games is thin.
+pub fn one_of_many(account_id: i64, match_id: i64) -> i64 {
+    if account_id == ME { ME } else { account_id * 1000 + match_id % 40 }
 }
 
 pub fn add_match(conn: &Connection, m: SeedMatch<'_>) -> rusqlite::Result<()> {
@@ -250,5 +265,11 @@ fn seed(conn: &Connection) -> rusqlite::Result<()> {
             params![SNAPSHOT, HERO_ME, item, avg_purchase_s, JUNE],
         )?;
     }
+    // Half of these games are without the item, and won as often.
+    conn.execute(
+        "INSERT INTO baseline_hero_totals(snapshot_id, hero_id, era_id, badge_min, badge_max, wins, matches, fetched_at)
+         VALUES (?, ?, 0, 0, 116, 500, 1000, ?)",
+        params![SNAPSHOT, HERO_ME, JUNE],
+    )?;
     Ok(())
 }

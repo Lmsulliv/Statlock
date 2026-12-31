@@ -4,11 +4,13 @@
 //! opponent still counts under the hero it played. The environment (towers, creeps) has
 //! no slot, so the per-hero rankings leave it out.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, Row};
+use stats::mix::Cell;
 use tracker::db::query_all;
 
+use super::field::{FieldCell, HeroCell};
 use super::{Sql, badge_clause, baseline_badge_clause, baseline_time_clause, time_clause};
 use crate::scope::Scope;
 
@@ -70,15 +72,18 @@ pub fn damage_taken_by_enemy_hero(conn: &Connection, scope: &Scope) -> Rows<Vec<
     )
 }
 
-/// How many games the death timeline is averaged over.
-pub fn scoped_match_count(conn: &Connection, scope: &Scope) -> Rows<i64> {
+/// The games the death timeline is averaged over, by match id.
+pub fn scoped_matches(conn: &Connection, scope: &Scope) -> Rows<BTreeMap<i64, HeroCell>> {
     let mut sql = Sql::new(
-        "SELECT COUNT(*) FROM match_players mp JOIN matches m ON m.match_id = mp.match_id \
+        "SELECT mp.match_id, mp.hero_id, m.era_id FROM match_players mp JOIN matches m ON m.match_id = mp.match_id \
          WHERE mp.account_id = ? AND m.game_mode = ? AND m.duration_s > 0",
         [scope.account_id.into(), scope.game_mode.clone().into()],
     );
     sql.push(time_clause(scope, "m")).push(badge_clause(scope, "mp.team", "m"));
-    conn.query_row(&sql.text, params_from_iter(&sql.params), |row| row.get(0))
+    let games = query_all(conn, &sql.text, &sql.params, |row| {
+        Ok((row.get(0)?, Cell { group: row.get(1)?, era_id: row.get(2)? }))
+    })?;
+    Ok(games.into_iter().collect())
 }
 
 /// The player's deaths as (match_id, game_time_s). Untimed ones have no place on a
@@ -95,31 +100,11 @@ pub fn personal_death_times(conn: &Connection, scope: &Scope) -> Rows<Vec<(i64, 
     query_all(conn, &sql.text, &sql.params, |row| Ok((row.get(0)?, row.get(1)?)))
 }
 
-/// Everyone else's deaths on one hero, for comparison.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PopulationDeaths {
-    /// Player-games, those without a death included.
-    pub games: i64,
-    /// Deaths per game minute, without a cap: `stats::deaths` folds the tail.
-    pub by_minute: HashMap<i64, i64>,
-}
+/// Everyone else's deaths per hero and era: how many in each game minute, without a cap,
+/// because `stats::deaths` folds the tail.
+pub type PopulationDeaths = BTreeMap<HeroCell, FieldCell<HashMap<i64, i64>>>;
 
-impl PopulationDeaths {
-    /// Every hero together.
-    pub fn pooled(by_hero: &HashMap<i64, PopulationDeaths>) -> Self {
-        let mut all = PopulationDeaths::default();
-        for hero in by_hero.values() {
-            all.games += hero.games;
-            for (minute, deaths) in &hero.by_minute {
-                *all.by_minute.entry(*minute).or_default() += deaths;
-            }
-        }
-        all
-    }
-}
-
-/// Everyone else's deaths, per hero they played.
-pub fn population_death_timeline(conn: &Connection, scope: &Scope) -> Rows<HashMap<i64, PopulationDeaths>> {
+pub fn population_death_timeline(conn: &Connection, scope: &Scope) -> Rows<PopulationDeaths> {
     // The games and their deaths take the same filters, so deaths per game is honest.
     let mut population = Sql::new(
         " WHERE v.account_id != ? AND m.game_mode = ? AND m.duration_s > 0",
@@ -127,24 +112,29 @@ pub fn population_death_timeline(conn: &Connection, scope: &Scope) -> Rows<HashM
     );
     population.push(baseline_time_clause(scope, "m")).push(baseline_badge_clause(scope, "v.team", "m"));
     let players = "FROM match_players v JOIN matches m ON m.match_id = v.match_id";
+    let read_cell = |row: &Row<'_>| -> Rows<HeroCell> { Ok(Cell { group: row.get(0)?, era_id: row.get(1)? }) };
 
-    let games = format!("SELECT v.hero_id, COUNT(*) {players}{} GROUP BY v.hero_id", population.text);
-    let mut by_hero: HashMap<i64, PopulationDeaths> = query_all(conn, &games, &population.params, |row| {
-        Ok((row.get(0)?, PopulationDeaths { games: row.get(1)?, by_minute: HashMap::new() }))
-    })?
-    .into_iter()
-    .collect();
+    let games = format!(
+        "SELECT v.hero_id, m.era_id, v.account_id, COUNT(*) {players}{} GROUP BY v.hero_id, m.era_id, v.account_id",
+        population.text
+    );
+    let games = query_all(conn, &games, &population.params, |row| Ok((read_cell(row)?, (row.get(2)?, row.get(3)?))))?;
+    let mut cells = PopulationDeaths::new();
+    for (cell, player) in games {
+        cells.entry(cell).or_default().players.push(player);
+    }
 
     // Counted here and not by a GROUP BY, for which SQLite picks a plan twice as slow.
     let deaths = format!(
-        "SELECT v.hero_id, ke.game_time_s / 60 {players} \
+        "SELECT v.hero_id, m.era_id, ke.game_time_s / 60 {players} \
          JOIN kill_events ke ON ke.match_id = v.match_id AND ke.victim_slot = v.player_slot{} \
          AND ke.game_time_s IS NOT NULL",
         population.text
     );
-    let deaths: Vec<(i64, i64)> = query_all(conn, &deaths, &population.params, |row| Ok((row.get(0)?, row.get(1)?)))?;
-    for (hero_id, minute) in deaths {
-        *by_hero.entry(hero_id).or_default().by_minute.entry(minute).or_default() += 1;
+    let deaths: Vec<(HeroCell, i64)> =
+        query_all(conn, &deaths, &population.params, |row| Ok((read_cell(row)?, row.get(2)?)))?;
+    for (cell, minute) in deaths {
+        *cells.entry(cell).or_default().data.entry(minute).or_default() += 1;
     }
-    Ok(by_hero)
+    Ok(cells)
 }

@@ -11,7 +11,7 @@ use serde_json::{Value, json as j};
 use stats::Verdict;
 
 use crate::habits::{ENEMY_HERO, HAZE, HIGH, IVY, LEANING_LOW, LOW, ME, SmallWorld, WHEN, above_me};
-use crate::world::json;
+use crate::world::{add_hero_totals, json};
 
 const FIELD_NET_WORTH: i64 = 4000;
 
@@ -19,9 +19,14 @@ fn nothing() -> SummarySide {
     SummarySide { entries: Vec::new(), confirmed: 0, leaning: 0 }
 }
 
-/// LEANING_LOW mirrored around the field's 5.
-fn leaning_high() -> [i64; 6] {
-    LEANING_LOW.map(|x| 10 - x)
+/// 40 games, enough to confirm a habit, with these values over and over.
+fn forty(values: &[i64; 6]) -> Vec<i64> {
+    values.iter().copied().cycle().take(40).collect()
+}
+
+/// The results of 40 games: 30 alike, then 10 of the other kind.
+fn mostly(won: i64) -> Vec<i64> {
+    [vec![won; 30], vec![1 - won; 10]].concat()
 }
 
 /// "habit Haze deaths", "item Ivy Item 100", "matchup Lash".
@@ -51,10 +56,12 @@ fn snapshot(w: &SmallWorld) {
     w.exec("INSERT OR IGNORE INTO baseline_snapshots(snapshot_id, fetched_at) VALUES (1, ?)", [WHEN]);
 }
 
-/// Every game I played on `hero` includes each item. The items come with the wins of
-/// their baseline, out of 1000.
-fn buy_in_every_match(w: &SmallWorld, hero: i64, items: &[(i64, i64)]) {
+/// I bought each item in all my games on `hero` that ended this way, and in no other. The
+/// items come with the wins of their baseline, out of 1000.
+fn buy_when(w: &SmallWorld, hero: i64, won: i64, items: &[(i64, i64)]) {
     snapshot(w);
+    let mean_wins = items.iter().map(|(_, wins)| wins).sum::<i64>() / items.len() as i64;
+    add_hero_totals(&w.world, hero, 0, (0, 116), 2 * mean_wins, 2000);
     for (item, wins) in items {
         w.exec(
             "INSERT OR IGNORE INTO items(item_id, name, fetched_at) VALUES (?, ?, ?)",
@@ -68,8 +75,9 @@ fn buy_in_every_match(w: &SmallWorld, hero: i64, items: &[(i64, i64)]) {
         );
         w.exec(
             "INSERT INTO match_item_purchases(match_id, player_slot, account_id, item_id, purchase_time_s)
-             SELECT match_id, 1, account_id, ?, 600 FROM match_players WHERE account_id = ? AND hero_id = ?",
-            [*item, ME, hero],
+             SELECT match_id, 1, account_id, ?, 600 FROM match_players
+             WHERE account_id = ? AND hero_id = ? AND won = ?",
+            [*item, ME, hero, won],
         );
     }
 }
@@ -100,10 +108,11 @@ fn many_confirmed_entries_are_capped_and_the_lists_stay_complete() {
     for hero in [HAZE, IVY] {
         w.field(hero, &[("kills", 5), ("assists", 5), ("denies", 5)]);
     }
-    w.mine(HAZE, &[("kills", &LOW), ("assists", &LOW), ("denies", &LOW)]);
-    w.mine(IVY, &[("kills", &HIGH), ("assists", &HIGH), ("denies", &HIGH), ("won", &[1; 6])]);
-    buy_in_every_match(&w, HAZE, &[(100, 600), (101, 700)]);
-    buy_in_every_match(&w, IVY, &[(200, 300), (201, 400)]);
+    let (low, high) = (forty(&LOW), forty(&HIGH));
+    w.mine(HAZE, &[("kills", &low), ("assists", &low), ("denies", &low), ("won", &mostly(0))]);
+    w.mine(IVY, &[("kills", &high), ("assists", &high), ("denies", &high), ("won", &mostly(1))]);
+    buy_when(&w, HAZE, 0, &[(100, 600), (101, 700)]);
+    buy_when(&w, IVY, 1, &[(200, 300), (201, 400)]);
 
     let body = w.digest();
     let Summary { work_on, strengths } = &body.summary;
@@ -132,8 +141,8 @@ fn many_confirmed_entries_are_capped_and_the_lists_stay_complete() {
 fn a_summary_entry_is_the_digest_entry_plus_its_extras() {
     let w = SmallWorld::new();
     w.field(HAZE, &[("assists", 5)]);
-    w.mine(HAZE, &[("assists", &LOW)]);
-    buy_in_every_match(&w, HAZE, &[(100, 700)]);
+    w.mine(HAZE, &[("assists", &forty(&LOW)), ("won", &mostly(0))]);
+    buy_when(&w, HAZE, 0, &[(100, 700)]);
 
     let body = json(w.digest());
     let with = |entry: &Value, extras: Value| {
@@ -150,8 +159,9 @@ fn a_summary_entry_is_the_digest_entry_plus_its_extras() {
 
 fn lose_with_two_habits_and_two_items(w: &SmallWorld) {
     w.field(HAZE, &[("assists", 5), ("kills", 5)]);
-    w.mine(HAZE, &[("assists", &LOW), ("kills", &[1, 4, 1, 4, 1, 4])]); // assists rank higher
-    buy_in_every_match(w, HAZE, &[(100, 600), (101, 700)]); // 101 has the larger gap
+    let kills = forty(&[1, 4, 1, 4, 1, 4]); // assists rank higher
+    w.mine(HAZE, &[("assists", &forty(&LOW)), ("kills", &kills), ("won", &mostly(0))]);
+    buy_when(w, HAZE, 0, &[(100, 600), (101, 700)]); // 101 has the larger gap
 }
 
 #[test]
@@ -169,12 +179,14 @@ fn a_kind_with_nothing_to_say_gives_up_its_turn() {
     assert_eq!(names(&w.digest().summary.work_on), ["habit Haze assists", "item Haze Item 101", "habit Haze kills"]);
 }
 
+/// 20 games are too few to confirm a habit, but the items' records are strong enough.
 #[test]
-fn confirmed_entries_come_before_leaning_ones() {
+fn confirmed_entries_come_before_unconfirmed_ones() {
     let w = SmallWorld::new();
     w.field(HAZE, &[("assists", 5)]);
-    w.mine(HAZE, &[("assists", &LEANING_LOW)]);
-    buy_in_every_match(&w, HAZE, &[(100, 600), (101, 700)]);
+    let won = [vec![0; 14], vec![1; 6]].concat();
+    w.mine(HAZE, &[("assists", &forty(&LOW)[..20]), ("won", &won)]);
+    buy_when(&w, HAZE, 0, &[(100, 600), (101, 700)]);
     let side = w.digest().summary.work_on;
     // Habits take the first turn, but only within the confirmed tier.
     assert_eq!(names(&side), ["item Haze Item 101", "item Haze Item 100", "habit Haze assists"]);
@@ -182,10 +194,10 @@ fn confirmed_entries_come_before_leaning_ones() {
 }
 
 #[test]
-fn a_leaning_entry_only_joins_its_own_side() {
+fn an_unconfirmed_entry_only_joins_its_own_side() {
     let w = SmallWorld::new();
     w.field(HAZE, &[("kills", 5), ("assists", 5)]);
-    w.mine(HAZE, &[("kills", &LEANING_LOW), ("assists", &leaning_high())]);
+    w.mine(HAZE, &[("kills", &LOW), ("assists", &HIGH)]);
     let body = w.digest();
     let watched: BTreeSet<_> = body.digest.habits[0].lists.watch_list.iter().map(|e| e.metric.key).collect();
     assert_eq!(watched, BTreeSet::from(["kills", "assists"]));
@@ -198,7 +210,7 @@ fn one_stat_on_one_hero_takes_one_place() {
     let w = SmallWorld::new();
     for hero in [HAZE, IVY] {
         w.field(hero, &[("denies", 5), ("lane_denies", 5)]);
-        w.mine(hero, &[("denies", &LOW), ("lane_denies", &LOW)]);
+        w.mine(hero, &[("denies", &forty(&LOW)), ("lane_denies", &forty(&LOW))]);
     }
     let side = w.digest().summary.work_on;
     let mut shown = names(&side);
@@ -211,8 +223,9 @@ fn one_stat_on_one_hero_takes_one_place() {
 fn a_stat_named_differently_at_lane_end_still_counts_as_one() {
     let w = SmallWorld::new();
     w.field(HAZE, &[("lane_net_worth", FIELD_NET_WORTH), ("net_worth", 20_000)]);
-    let lane = [2000, 2000, 2000, 2000, 2200, 2200, 2200, 2200];
-    w.mine(HAZE, &[("lane_net_worth", &lane), ("net_worth", &lane.map(|x| x * 5))]);
+    let lane = forty(&[2000, 2200, 2000, 2200, 2000, 2200]);
+    let end: Vec<i64> = lane.iter().map(|x| x * 5).collect();
+    w.mine(HAZE, &[("lane_net_worth", &lane), ("net_worth", &end)]);
     let side = w.digest().summary.work_on;
     assert_eq!(side.confirmed, 2); // net_worth at lane end, net_worth_per_min
     assert_eq!(side.entries.len(), 1);
@@ -231,14 +244,25 @@ fn a_player_with_only_strengths() {
 }
 
 #[test]
-fn nothing_confirmed_still_shows_and_counts_what_is_leaning() {
+fn nothing_confirmed_still_shows_and_counts_what_is_clear_alone() {
     let w = SmallWorld::new();
     w.field(HAZE, &[("assists", 5)]);
-    w.mine(HAZE, &[("assists", &LEANING_LOW)]);
+    w.mine(HAZE, &[("assists", &LOW)]);
     let summary = w.digest().summary;
     assert_eq!(summary.work_on.entries.iter().map(verdict_of).collect::<Vec<_>>(), [Verdict::LeaningWeakness]);
     assert_eq!((summary.work_on.confirmed, summary.work_on.leaning), (0, 1));
     assert_eq!(summary.strengths, nothing());
+}
+
+/// Its 95% interval includes the baseline. Three rows in ten lean like this by chance, so
+/// it is counted but never leads the page.
+#[test]
+fn a_merely_leaning_entry_is_counted_but_not_shown() {
+    let w = SmallWorld::new();
+    w.field(HAZE, &[("assists", 5)]);
+    w.mine(HAZE, &[("assists", &LEANING_LOW)]);
+    let work_on = w.digest().summary.work_on;
+    assert_eq!((names(&work_on), work_on.leaning), (vec![], 1));
 }
 
 #[test]

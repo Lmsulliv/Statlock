@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use stats::deaths::no_deaths_verdict;
-use stats::family::{FAMILY_ERROR, corrected_z, mean_survives, rate_survives};
+use stats::family::Family;
 use stats::items::compare_item;
 use stats::mix::{Cell, FieldGames, Mix};
 use stats::{RateComparison, Verdict, Z_CLEAR, mean_t, mean_verdict, rate_gap, verdict};
@@ -113,7 +113,7 @@ fn an_item_that_really_helps_is_still_found() {
 fn a_whole_digest_of_nothing_confirms_nothing_19_times_in_20() {
     const TESTS: i64 = 100;
     let mut dice = Dice(4);
-    let share_each = FAMILY_ERROR / 3.0;
+    let family = Family::one_of(3, TESTS);
     let mut clear_alone = 0;
     let any_confirmed = share(400, || {
         let mut confirmed = false;
@@ -122,10 +122,10 @@ fn a_whole_digest_of_nothing_confirms_nothing_19_times_in_20() {
             for _ in 0..2 {
                 let wins = dice.wins(n, 0.5);
                 clear_alone += i32::from(verdict(wins, n, 0.5, None).is_clear());
-                confirmed |= rate_survives(&RateComparison::plain(wins, n, 0.5), share_each, TESTS);
+                confirmed |= family.confirms_rate(&RateComparison::plain(wins, n, 0.5));
             }
             let values: Vec<f64> = (0..n).map(|_| dice.normal(5.0, 2.0)).collect();
-            confirmed |= mean_survives(mean_t(&values, 5.0).unwrap(), n, share_each, TESTS);
+            confirmed |= family.confirms_mean(mean_t(&values, 5.0).unwrap(), n);
         }
         confirmed
     });
@@ -143,7 +143,7 @@ fn a_split_that_means_nothing_is_called_a_win_condition_at_the_promised_rate() {
                 rate_gap(dice.wins(met, rate), met, dice.wins(not_met, rate), not_met, z).unwrap().is_clear()
             })
         };
-        let (alone, corrected) = (clear(Z_CLEAR), clear(corrected_z(FAMILY_ERROR, 3)));
+        let (alone, corrected) = (clear(Z_CLEAR), clear(Family::new(3).z()));
         assert!((0.02..=0.065).contains(&alone), "{met} v {not_met}: {alone}");
         assert!(corrected <= 0.025, "{met} v {not_met}: {corrected}");
     }

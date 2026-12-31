@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::world::{E_BRACKET, E_WEAK, HERO_ME, SNAPSHOT, World};
 use api::cache::BaselineCache;
+use api::queries::stored::StoredEras;
 use api::queries::{baseline_version, items::baseline_item_stats, matchups::baseline_matchups};
 use api::scope::Scope;
 use api::service::item_page::cached_baseline_item_population;
@@ -17,10 +18,14 @@ fn my_scope() -> Scope {
     Scope { account_id: Some(1), ..Default::default() }
 }
 
+fn stored_eras(world: &World, scope: &Scope) -> StoredEras {
+    StoredEras::of(&world.db, scope).unwrap()
+}
+
 /// The population's games on my hero against `enemy`, through the cache.
 fn cached_games(world: &World, scope: &Scope, enemy: i64) -> Option<i64> {
     let baseline = cached_baseline_matchups(&world.ctx(), scope, SNAPSHOT).unwrap();
-    baseline.get(&(HERO_ME, enemy)).map(|count| count.matches)
+    baseline.iter().find(|(cell, _)| cell.group == (HERO_ME, enemy)).map(|(_, count)| count.matches)
 }
 
 fn hits_and_misses(world: &World) -> (u64, u64) {
@@ -41,7 +46,7 @@ fn add_games_in_place(world: &World) {
 #[test]
 fn a_hit_returns_the_same_numbers_and_skips_the_query() {
     let world = World::seeded();
-    let direct = baseline_matchups(&world.db, &my_scope(), SNAPSHOT).unwrap();
+    let direct = baseline_matchups(&world.db, &my_scope(), &stored_eras(&world, &my_scope()), SNAPSHOT).unwrap();
 
     let first = cached_baseline_matchups(&world.ctx(), &my_scope(), SNAPSHOT).unwrap();
     add_games_in_place(&world); // a second query would see this
@@ -54,7 +59,7 @@ fn a_hit_returns_the_same_numbers_and_skips_the_query() {
 #[test]
 fn cached_item_stats_match_the_direct_query() {
     let world = World::seeded();
-    let direct = baseline_item_stats(&world.db, &my_scope(), HERO_ME, SNAPSHOT).unwrap();
+    let direct = baseline_item_stats(&world.db, &my_scope(), &[0], HERO_ME, SNAPSHOT).unwrap();
     let cached = cached_baseline_item_stats(&world.ctx(), &my_scope(), HERO_ME, SNAPSHOT).unwrap();
     assert_eq!(*cached, direct);
     assert!(!direct.is_empty());
@@ -99,7 +104,8 @@ fn the_account_and_the_mode_do_not_change_the_key() {
     assert_eq!(hits_and_misses(&world), (1, 1));
 }
 
-/// The same numbers in the key, for four kinds of value.
+/// The same numbers in the key, for five kinds of value. The brackets are the fifth, which
+/// the last three each look up while loading.
 #[test]
 fn different_kinds_never_share_a_key() {
     let world = World::seeded();
@@ -110,7 +116,7 @@ fn different_kinds_never_share_a_key() {
         cached_baseline_item_population(&ctx, &scope, SNAPSHOT, HERO_ME).unwrap();
         cached_baseline_hero_buy_counts(&ctx, &scope, SNAPSHOT, HERO_ME).unwrap();
     }
-    assert_eq!(hits_and_misses(&world), (4, 4));
+    assert_eq!(hits_and_misses(&world), (6, 5));
 }
 
 // ── Invalidation ─────────────────────────────────────────────────────────────

@@ -6,9 +6,11 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Row, params_from_iter};
 use serde::Serialize;
 use stats::bought_against::PlayerGame;
+use stats::mix::Cell;
 use tracker::db::{placeholders, query_all};
 
-use super::{Sql, badge_clause, baseline_badge_clause, baseline_time_clause, stored_baseline_era_ids, time_clause};
+use super::stored::StoredEras;
+use super::{Sql, badge_clause, baseline_badge_clause, baseline_time_clause, time_clause};
 use crate::scope::{Scope, is_full_range};
 
 type Rows<T> = rusqlite::Result<T>;
@@ -133,27 +135,64 @@ fn unranked_matches_left_out(conn: &Connection, scope: &Scope) -> Rows<i64> {
 // ── The player's own purchases ───────────────────────────────────────────────
 
 /// The player's record on one hero in the games they bought an item.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct PersonalItem {
     pub item_id: i64,
     pub games: i64,
     pub wins: i64,
-    pub avg_purchase_s: Option<f64>,
+    pub games_by_era: BTreeMap<Option<i64>, i64>,
+    purchase_s: f64,
+    timed: i64,
+}
+
+impl PersonalItem {
+    pub fn avg_purchase_s(&self) -> Option<f64> {
+        (self.timed > 0).then_some(self.purchase_s / self.timed as f64)
+    }
+
+    /// Add one era's games, from five columns starting at `first`: the era, the games, the
+    /// wins, the summed purchase times and how many there were.
+    fn add_era(&mut self, row: &Row<'_>, first: usize) -> Rows<()> {
+        let (era_id, games) = (row.get(first)?, row.get::<_, i64>(first + 1)?);
+        self.games += games;
+        self.wins += row.get::<_, i64>(first + 2)?;
+        self.purchase_s += row.get::<_, Option<f64>>(first + 3)?.unwrap_or(0.0);
+        self.timed += row.get::<_, i64>(first + 4)?;
+        if games > 0 {
+            self.games_by_era.insert(era_id, games);
+        }
+        Ok(())
+    }
 }
 
 pub fn personal_item_stats(conn: &Connection, scope: &Scope, hero_id: i64) -> Rows<Vec<PersonalItem>> {
     let mut sql = Sql::new(
-        "SELECT ip.item_id, COUNT(*) AS games, SUM(mp.won) AS wins, AVG(ip.purchase_time_s) AS avg_purchase_s \
+        "SELECT ip.item_id, m.era_id, COUNT(*), SUM(mp.won), \
+         CAST(SUM(ip.purchase_time_s) AS REAL), COUNT(ip.purchase_time_s) \
          FROM match_players mp \
          JOIN match_item_purchases ip ON ip.match_id = mp.match_id AND ip.player_slot = mp.player_slot \
          JOIN matches m ON m.match_id = mp.match_id \
          WHERE mp.account_id = ? AND mp.hero_id = ? AND m.game_mode = ?",
         [scope.account_id.into(), hero_id.into(), scope.game_mode.clone().into()],
     );
-    sql.push(time_clause(scope, "m")).push(badge_clause(scope, "mp.team", "m")).push_text(" GROUP BY ip.item_id");
-    query_all(conn, &sql.text, &sql.params, |row| {
-        Ok(PersonalItem { item_id: row.get(0)?, games: row.get(1)?, wins: row.get(2)?, avg_purchase_s: row.get(3)? })
-    })
+    sql.push(time_clause(scope, "m"))
+        .push(badge_clause(scope, "mp.team", "m"))
+        .push_text(" GROUP BY ip.item_id, m.era_id");
+    let mut items: BTreeMap<i64, PersonalItem> = BTreeMap::new();
+    let mut statement = conn.prepare(&sql.text)?;
+    let mut rows = statement.query(params_from_iter(&sql.params))?;
+    while let Some(row) = rows.next()? {
+        let item_id = row.get(0)?;
+        items.entry(item_id).or_insert(PersonalItem { item_id, ..Default::default() }).add_era(row, 1)?;
+    }
+    Ok(items.into_values().collect())
+}
+
+/// The account's games and wins on a hero.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeroGames {
+    pub games: i64,
+    pub wins: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -161,7 +200,7 @@ pub struct HeroItemUse {
     pub hero_id: i64,
     /// Analyzed games on the hero. A discovery summary has no purchases, and counting it
     /// would read as "didn't buy".
-    pub hero_games: i64,
+    pub hero: HeroGames,
     /// Equal to `personal_item_stats`' row, except that `games` can be 0 here.
     pub item: PersonalItem,
 }
@@ -169,9 +208,9 @@ pub struct HeroItemUse {
 /// One item across every hero the account played, most games first.
 pub fn personal_item_use(conn: &Connection, scope: &Scope, item_id: i64) -> Rows<Vec<HeroItemUse>> {
     let mut sql = Sql::new(
-        "SELECT mp.hero_id, COUNT(*) AS hero_games, COUNT(ip.item_id) AS games, \
-         COALESCE(SUM(CASE WHEN ip.item_id IS NOT NULL THEN mp.won END), 0) AS wins, \
-         AVG(ip.purchase_time_s) AS avg_purchase_s \
+        "SELECT mp.hero_id, COUNT(*), SUM(mp.won), \
+         m.era_id, COUNT(ip.item_id), COALESCE(SUM(CASE WHEN ip.item_id IS NOT NULL THEN mp.won END), 0), \
+         CAST(SUM(ip.purchase_time_s) AS REAL), COUNT(ip.purchase_time_s) \
          FROM match_players mp \
          JOIN matches m ON m.match_id = mp.match_id \
          LEFT JOIN match_item_purchases ip \
@@ -181,66 +220,150 @@ pub fn personal_item_use(conn: &Connection, scope: &Scope, item_id: i64) -> Rows
     );
     sql.push(time_clause(scope, "m"))
         .push(badge_clause(scope, "mp.team", "m"))
-        .push_text(" GROUP BY mp.hero_id ORDER BY hero_games DESC, mp.hero_id");
-    query_all(conn, &sql.text, &sql.params, |row| {
-        Ok(HeroItemUse {
-            hero_id: row.get(0)?,
-            hero_games: row.get(1)?,
-            item: PersonalItem { item_id, games: row.get(2)?, wins: row.get(3)?, avg_purchase_s: row.get(4)? },
-        })
-    })
+        .push_text(" GROUP BY mp.hero_id, m.era_id");
+    let mut heroes: BTreeMap<i64, HeroItemUse> = BTreeMap::new();
+    let mut statement = conn.prepare(&sql.text)?;
+    let mut rows = statement.query(params_from_iter(&sql.params))?;
+    while let Some(row) = rows.next()? {
+        let hero_id = row.get(0)?;
+        let item = PersonalItem { item_id, ..Default::default() };
+        let used = heroes.entry(hero_id).or_insert(HeroItemUse { hero_id, hero: HeroGames::default(), item });
+        used.hero.games += row.get::<_, i64>(1)?;
+        used.hero.wins += row.get::<_, i64>(2)?;
+        used.item.add_era(row, 3)?;
+    }
+    let mut heroes: Vec<_> = heroes.into_values().collect();
+    heroes.sort_by_key(|used| std::cmp::Reverse(used.hero.games));
+    Ok(heroes)
 }
 
-/// The account's analyzed games on one hero: `HeroItemUse::hero_games` without an item.
-pub fn personal_hero_games(conn: &Connection, scope: &Scope, hero_id: i64) -> Rows<i64> {
+/// The account's analyzed games on one hero: `HeroItemUse::hero` without an item.
+pub fn personal_hero_games(conn: &Connection, scope: &Scope, hero_id: i64) -> Rows<HeroGames> {
     let mut sql = Sql::new(
-        "SELECT COUNT(*) FROM match_players mp JOIN matches m ON m.match_id = mp.match_id \
+        "SELECT COUNT(*), COALESCE(SUM(mp.won), 0) FROM match_players mp JOIN matches m ON m.match_id = mp.match_id \
          WHERE mp.account_id = ? AND mp.hero_id = ? AND m.game_mode = ?",
         [scope.account_id.into(), hero_id.into(), scope.game_mode.clone().into()],
     );
     sql.push(time_clause(scope, "m")).push(badge_clause(scope, "mp.team", "m"));
-    conn.query_row(&sql.text, params_from_iter(&sql.params), |row| row.get(0))
+    conn.query_row(&sql.text, params_from_iter(&sql.params), |row| {
+        Ok(HeroGames { games: row.get(0)?, wins: row.get(1)? })
+    })
 }
 
 // ── Stored baselines ─────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, PartialEq)]
+/// An item in one era. Its group is the item.
+pub type ItemCell = Cell<i64>;
+
+/// The field's record with an item on one hero in one era.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BaselineItem {
     pub wins: i64,
     pub matches: i64,
     /// Weighted by matches across brackets.
     pub avg_purchase_s: Option<f64>,
+    /// The hero's games without the item, in the brackets where both counts are known. None
+    /// when the hero's own totals are missing there, or don't fit because the two calls were
+    /// made on different days.
+    pub without: Option<WithAndWithout>,
 }
 
-/// The population's record per item on one hero, summed over every stored bracket inside
-/// the badge range and over the eras.
+/// Wins and games on a hero, with an item and without it, over the same brackets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WithAndWithout {
+    pub with: HeroGames,
+    pub without: HeroGames,
+}
+
+/// The population's record per item and era on one hero, summed over every stored bracket
+/// inside the badge range. `era_ids` are those of `buy_rate_brackets`, so that a hero whose
+/// rows happen to be complete isn't read differently from the rest.
 pub fn baseline_item_stats(
     conn: &Connection,
     scope: &Scope,
+    era_ids: &[i64],
     hero_id: i64,
     snapshot_id: i64,
-) -> Rows<HashMap<i64, BaselineItem>> {
-    let Some(in_scope) = stored_brackets_clause(scope) else { return Ok(HashMap::new()) };
-    let mut sql = Sql::new(
-        "SELECT item_id, SUM(wins) AS wins, SUM(matches) AS matches, \
-         SUM(avg_purchase_s * matches) / NULLIF(SUM(matches), 0) AS avg_purchase_s \
-         FROM baseline_hero_item_stats WHERE snapshot_id = ? AND hero_id = ?",
-        [snapshot_id.into(), hero_id.into()],
+) -> Rows<BTreeMap<ItemCell, BaselineItem>> {
+    let Some(badges) = scope.baseline_badges() else { return Ok(BTreeMap::new()) };
+    let of_hero = |select: &str| -> Sql {
+        let mut sql = Sql::new(
+            format!("{select} WHERE snapshot_id = ? AND hero_id = ?"),
+            [snapshot_id, hero_id].map(Value::from),
+        );
+        sql.push(stored_in(era_ids, badges));
+        sql
+    };
+    let totals = of_hero("SELECT era_id, badge_min, badge_max, wins, matches FROM baseline_hero_totals");
+    let totals: HashMap<Bracket, HeroGames> = query_all(conn, &totals.text, &totals.params, |row| {
+        Ok((read_bracket(row)?, HeroGames { wins: row.get(3)?, games: row.get(4)? }))
+    })?
+    .into_iter()
+    .collect();
+    let items = of_hero(
+        "SELECT era_id, badge_min, badge_max, item_id, wins, matches, avg_purchase_s FROM baseline_hero_item_stats",
     );
-    sql.push(in_scope).push_text(" GROUP BY item_id");
-    let rows = query_all(conn, &sql.text, &sql.params, |row| {
-        Ok((row.get(0)?, BaselineItem { wins: row.get(1)?, matches: row.get(2)?, avg_purchase_s: row.get(3)? }))
+    let items = query_all(conn, &items.text, &items.params, |row| {
+        let record = HeroGames { wins: row.get(4)?, games: row.get(5)? };
+        Ok((read_bracket(row)?, row.get::<_, i64>(3)?, record, row.get::<_, Option<f64>>(6)?))
     })?;
-    Ok(rows.into_iter().collect())
+
+    let mut sums: BTreeMap<ItemCell, ItemSum> = BTreeMap::new();
+    for (bracket, item_id, record, purchase_s) in items {
+        let sum = sums.entry(Cell { group: item_id, era_id: Some(bracket.era_id) }).or_default();
+        sum.add(record, purchase_s, totals.get(&bracket).copied());
+    }
+    Ok(sums.into_iter().map(|(cell, sum)| (cell, sum.into())).collect())
 }
 
-/// The stored rows of the scope's baseline eras and ranks. None when there is no bracket
-/// to compare with.
-fn stored_brackets_clause(scope: &Scope) -> Option<Sql> {
-    let (badge_min, badge_max) = scope.baseline_badges()?;
-    let era_ids = stored_baseline_era_ids(scope);
+#[derive(Default)]
+struct ItemSum {
+    all: HeroGames,
+    purchase_s: f64,
+    timed: i64,
+    /// Over the brackets that have the hero's totals: the item's record, and the hero's.
+    matched: HeroGames,
+    hero: HeroGames,
+}
+
+impl ItemSum {
+    fn add(&mut self, record: HeroGames, purchase_s: Option<f64>, hero: Option<HeroGames>) {
+        self.all.add(record);
+        if let Some(seconds) = purchase_s {
+            self.purchase_s += seconds * record.games as f64;
+            self.timed += record.games;
+        }
+        if let Some(hero) = hero {
+            self.matched.add(record);
+            self.hero.add(hero);
+        }
+    }
+}
+
+impl HeroGames {
+    fn add(&mut self, other: HeroGames) {
+        self.games += other.games;
+        self.wins += other.wins;
+    }
+}
+
+impl From<ItemSum> for BaselineItem {
+    fn from(sum: ItemSum) -> Self {
+        let without = HeroGames { games: sum.hero.games - sum.matched.games, wins: sum.hero.wins - sum.matched.wins };
+        let fits = without.games > 0 && (0..=without.games).contains(&without.wins);
+        BaselineItem {
+            wins: sum.all.wins,
+            matches: sum.all.games,
+            avg_purchase_s: (sum.timed > 0).then_some(sum.purchase_s / sum.timed as f64),
+            without: fits.then_some(WithAndWithout { with: sum.matched, without }),
+        }
+    }
+}
+
+/// Keeps the rows of these eras inside the badge range.
+fn stored_in(era_ids: &[i64], (badge_min, badge_max): (i64, i64)) -> Sql {
     let text = format!(" AND era_id IN ({}) AND badge_min >= ? AND badge_max <= ?", placeholders(era_ids.len()));
-    Some(Sql::new(text, era_ids.into_iter().chain([badge_min, badge_max]).map(Value::from)))
+    Sql::new(text, era_ids.iter().copied().chain([badge_min, badge_max]).map(Value::from))
 }
 
 /// One stored piece of the baseline. Era 0 is all-time.
@@ -249,6 +372,10 @@ pub struct Bracket {
     pub era_id: i64,
     pub badge_min: i64,
     pub badge_max: i64,
+}
+
+fn era_badges<'a>(brackets: impl IntoIterator<Item = &'a Bracket>) -> BTreeSet<(i64, i64)> {
+    brackets.into_iter().map(|bracket| (bracket.era_id, bracket.badge_min)).collect()
 }
 
 fn read_bracket(row: &Row<'_>) -> Rows<Bracket> {
@@ -260,26 +387,37 @@ fn read_bracket(row: &Row<'_>) -> Rows<Bracket> {
 /// rate. One with neither is in neither list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BuyRateBrackets {
+    /// The eras to add up: `[0]` when all-time has rows of its own.
+    pub era_ids: Vec<i64>,
     pub used: Vec<Bracket>,
     /// Only one of the two sides has rows.
     pub skipped: Vec<Bracket>,
 }
 
-fn buy_rate_brackets(conn: &Connection, scope: &Scope, snapshot_id: i64) -> Rows<BuyRateBrackets> {
-    let Some(in_scope) = stored_brackets_clause(scope) else { return Ok(BuyRateBrackets::default()) };
+pub fn buy_rate_brackets(
+    conn: &Connection,
+    scope: &Scope,
+    eras: &StoredEras,
+    snapshot_id: i64,
+) -> Rows<BuyRateBrackets> {
+    let Some(badges) = scope.baseline_badges() else { return Ok(BuyRateBrackets::default()) };
     let brackets = |table: &str| -> Rows<BTreeSet<Bracket>> {
         let mut sql = Sql::new(
             format!("SELECT DISTINCT era_id, badge_min, badge_max FROM {table} WHERE snapshot_id = ?"),
             [snapshot_id.into()],
         );
-        sql.push(in_scope.clone());
+        sql.push(stored_in(&eras.candidates(), badges));
         Ok(query_all(conn, &sql.text, &sql.params, read_bracket)?.into_iter().collect())
     };
-    let items = brackets("baseline_hero_item_stats")?;
-    let totals = brackets("baseline_hero_totals")?;
+    let mut items = brackets("baseline_hero_item_stats")?;
+    let mut totals = brackets("baseline_hero_totals")?;
+    let era_ids = eras.choose(&[&era_badges(&items), &era_badges(&totals)]);
+    items.retain(|bracket| era_ids.contains(&bracket.era_id));
+    totals.retain(|bracket| era_ids.contains(&bracket.era_id));
     Ok(BuyRateBrackets {
         used: items.intersection(&totals).copied().collect(),
         skipped: items.symmetric_difference(&totals).copied().collect(),
+        era_ids,
     })
 }
 
@@ -321,8 +459,12 @@ pub struct ItemBuyCounts {
 }
 
 /// One item's buy count on every hero. Both numbers cover exactly the `used` brackets.
-pub fn baseline_buy_counts(conn: &Connection, scope: &Scope, snapshot_id: i64, item_id: i64) -> Rows<ItemBuyCounts> {
-    let brackets = buy_rate_brackets(conn, scope, snapshot_id)?;
+pub fn baseline_buy_counts(
+    conn: &Connection,
+    brackets: BuyRateBrackets,
+    snapshot_id: i64,
+    item_id: i64,
+) -> Rows<ItemBuyCounts> {
     if brackets.used.is_empty() {
         return Ok(ItemBuyCounts { heroes: BTreeMap::new(), brackets });
     }
@@ -351,11 +493,11 @@ pub struct ItemPopulation {
 
 pub fn baseline_item_population(
     conn: &Connection,
-    scope: &Scope,
+    brackets: BuyRateBrackets,
     snapshot_id: i64,
     item_id: i64,
 ) -> Rows<ItemPopulation> {
-    let counts = baseline_buy_counts(conn, scope, snapshot_id, item_id)?;
+    let counts = baseline_buy_counts(conn, brackets, snapshot_id, item_id)?;
     if counts.brackets.used.is_empty() {
         return Ok(ItemPopulation { counts, purchase_times: BTreeMap::new() });
     }
@@ -381,11 +523,10 @@ pub struct HeroBuyCounts {
 /// `baseline_buy_counts` turned around: every item's buy count on one hero.
 pub fn baseline_hero_buy_counts(
     conn: &Connection,
-    scope: &Scope,
+    brackets: BuyRateBrackets,
     snapshot_id: i64,
     hero_id: i64,
 ) -> Rows<HeroBuyCounts> {
-    let brackets = buy_rate_brackets(conn, scope, snapshot_id)?;
     if brackets.used.is_empty() {
         return Ok(HeroBuyCounts { brackets, ..Default::default() });
     }
@@ -405,13 +546,18 @@ pub fn baseline_hero_buy_counts(
 
 /// Player-games in every bracket the scope's baseline asks for, whether or not its item
 /// call worked.
-pub fn baseline_bracket_games(conn: &Connection, scope: &Scope, snapshot_id: i64) -> Rows<BTreeMap<Bracket, i64>> {
-    let Some(in_scope) = stored_brackets_clause(scope) else { return Ok(BTreeMap::new()) };
+pub fn baseline_bracket_games(
+    conn: &Connection,
+    scope: &Scope,
+    era_ids: &[i64],
+    snapshot_id: i64,
+) -> Rows<BTreeMap<Bracket, i64>> {
+    let Some(badges) = scope.baseline_badges() else { return Ok(BTreeMap::new()) };
     let mut sql = Sql::new(
         "SELECT era_id, badge_min, badge_max, SUM(matches) AS games FROM baseline_hero_totals WHERE snapshot_id = ?",
         [snapshot_id.into()],
     );
-    sql.push(in_scope).push_text(" GROUP BY era_id, badge_min, badge_max");
+    sql.push(stored_in(era_ids, badges)).push_text(" GROUP BY era_id, badge_min, badge_max");
     Ok(query_all(conn, &sql.text, &sql.params, |row| Ok((read_bracket(row)?, row.get(3)?)))?.into_iter().collect())
 }
 
@@ -427,6 +573,14 @@ pub fn failed_baseline_calls(conn: &Connection) -> Rows<HashSet<FailedCall>> {
     let rows = query_all(conn, "SELECT era_id, endpoint, badge_min FROM baseline_fetch_failures", &[], |row| {
         Ok(FailedCall { era_id: row.get(0)?, endpoint: row.get(1)?, badge_min: row.get(2)? })
     })?;
+    Ok(rows.into_iter().collect())
+}
+
+/// The (era, lower badge) of the matchup calls waiting for a retry.
+pub fn failed_matchup_calls(conn: &Connection, same_lane: bool) -> Rows<BTreeSet<(i64, i64)>> {
+    let sql = "SELECT era_id, badge_min FROM baseline_fetch_failures \
+               WHERE endpoint = 'hero-counter-stats' AND same_lane = ?";
+    let rows = query_all(conn, sql, &[same_lane.into()], |row| Ok((row.get(0)?, row.get(1)?)))?;
     Ok(rows.into_iter().collect())
 }
 

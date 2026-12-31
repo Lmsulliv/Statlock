@@ -1,12 +1,14 @@
 //! Personal and baseline matchup counts.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, Row, params_from_iter};
 use serde::Serialize;
+use stats::mix::Cell;
 use tracker::db::{placeholders, query_all};
 
-use super::{Sql, badge_clause, stored_baseline_era_ids, time_clause};
+use super::stored::{StoredEras, matchup_brackets};
+use super::{Sql, badge_clause, time_clause};
 use crate::scope::Scope;
 
 type Rows<T> = rusqlite::Result<T>;
@@ -40,25 +42,31 @@ const MATCHUP_TABLES: &str = " FROM match_players me \
      JOIN match_players opp ON opp.match_id = me.match_id AND opp.team != me.team \
      JOIN matches m ON m.match_id = me.match_id";
 
+/// My hero against an enemy hero, in one era.
+pub type PairCell = Cell<(i64, i64)>;
+
+fn read_cell(row: &Row<'_>) -> Rows<PairCell> {
+    Ok(Cell { group: (row.get(0)?, row.get(1)?), era_id: row.get(2)? })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonalMatchup {
-    pub my_hero: i64,
-    pub enemy_hero: i64,
+    pub cell: PairCell,
     pub games: i64,
     pub wins: i64,
 }
 
-/// The account's record per (my hero, enemy hero). Anonymized enemies count: their hero
+/// The account's record per (my hero, enemy hero) and era. Anonymized enemies count: their hero
 /// is known.
 pub fn personal_matchups(conn: &Connection, scope: &Scope, my_hero_id: Option<i64>) -> Rows<Vec<PersonalMatchup>> {
     let filter = matchup_filter(scope, my_hero_id, None);
     let sql = format!(
-        "SELECT me.hero_id AS my_hero, opp.hero_id AS enemy_hero, COUNT(*) AS games, SUM(me.won) AS wins\
-         {MATCHUP_TABLES}{} GROUP BY me.hero_id, opp.hero_id",
+        "SELECT me.hero_id, opp.hero_id, m.era_id, COUNT(*) AS games, SUM(me.won) AS wins\
+         {MATCHUP_TABLES}{} GROUP BY me.hero_id, opp.hero_id, m.era_id",
         filter.text
     );
     query_all(conn, &sql, &filter.params, |row| {
-        Ok(PersonalMatchup { my_hero: row.get(0)?, enemy_hero: row.get(1)?, games: row.get(2)?, wins: row.get(3)? })
+        Ok(PersonalMatchup { cell: read_cell(row)?, games: row.get(3)?, wins: row.get(4)? })
     })
 }
 
@@ -147,24 +155,30 @@ pub struct WinCount {
     pub matches: i64,
 }
 
-/// The population's record per (hero, enemy hero), summed over every stored bracket
-/// inside the badge range and over the eras. In-lane has its own stored rows.
-pub fn baseline_matchups(conn: &Connection, scope: &Scope, snapshot_id: i64) -> Rows<HashMap<(i64, i64), WinCount>> {
-    let Some((badge_min, badge_max)) = scope.baseline_badges() else { return Ok(HashMap::new()) };
-    let era_ids = stored_baseline_era_ids(scope);
+/// The population's record per (hero, enemy hero) and era, summed over every stored bracket
+/// inside the badge range. An all-time row has era 0. In-lane has its own stored rows.
+pub fn baseline_matchups(
+    conn: &Connection,
+    scope: &Scope,
+    eras: &StoredEras,
+    snapshot_id: i64,
+) -> Rows<BTreeMap<PairCell, WinCount>> {
+    let Some(badges) = scope.baseline_badges() else { return Ok(BTreeMap::new()) };
+    let stored = matchup_brackets(conn, snapshot_id, &eras.candidates(), badges, scope.in_lane)?;
+    let era_ids = eras.choose(&[&stored]);
     let sql = format!(
-        "SELECT hero_id, enemy_hero_id, SUM(wins) AS wins, SUM(matches) AS matches \
+        "SELECT hero_id, enemy_hero_id, era_id, SUM(wins) AS wins, SUM(matches) AS matches \
          FROM baseline_hero_matchups \
          WHERE snapshot_id = ? AND era_id IN ({}) AND badge_min >= ? AND badge_max <= ? AND same_lane = ? \
-         GROUP BY hero_id, enemy_hero_id",
+         GROUP BY era_id, hero_id, enemy_hero_id",
         placeholders(era_ids.len())
     );
     let mut params = vec![snapshot_id];
     params.extend(era_ids);
-    params.extend([badge_min, badge_max, i64::from(scope.in_lane)]);
+    params.extend([badges.0, badges.1, i64::from(scope.in_lane)]);
     let params: Vec<_> = params.into_iter().map(Into::into).collect();
     let rows = query_all(conn, &sql, &params, |row| {
-        Ok(((row.get(0)?, row.get(1)?), WinCount { wins: row.get(2)?, matches: row.get(3)? }))
+        Ok((read_cell(row)?, WinCount { wins: row.get(3)?, matches: row.get(4)? }))
     })?;
     Ok(rows.into_iter().collect())
 }

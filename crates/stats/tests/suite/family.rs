@@ -1,33 +1,39 @@
 //! The correction for many comparisons at once.
 
-use stats::family::{FAMILY_ERROR, corrected_z, expected_by_chance, mean_survives, rate_survives, t_quantile};
+use stats::family::{Family, expected_by_chance, t_quantile};
 use stats::{RateComparison, RateGap, mean_t, rate_gap};
 
 use crate::{close, within};
 
 #[test]
 fn one_comparison_needs_no_correction_and_more_need_a_stricter_one() {
-    assert!(within(corrected_z(0.05, 1), 1.960, 1e-3));
+    assert!(within(Family::new(1).z(), 1.960, 1e-3));
     // 0.05 / 10 = 0.005, and 0.05 / 100 = 0.0005, two-sided.
-    assert!(within(corrected_z(0.05, 10), 2.807, 1e-3));
-    assert!(within(corrected_z(0.05, 100), 3.481, 1e-3));
-    assert_eq!(corrected_z(0.05, 0), corrected_z(0.05, 1));
+    assert!(within(Family::new(10).z(), 2.807, 1e-3));
+    assert!(within(Family::new(100).z(), 3.481, 1e-3));
+    assert_eq!(Family::new(0), Family::new(1));
+}
+
+/// Two kinds share 5%, so each of 10 comparisons gets 0.05 / 2 / 10, as one of 20 would.
+#[test]
+fn kinds_on_one_page_split_the_error() {
+    assert!(close(Family::one_of(2, 10).z(), Family::new(20).z()));
 }
 
 #[test]
 fn a_rate_that_is_clear_alone_can_fail_among_many() {
     // 62 of 100 against 50%: z = 2.4.
-    let survives = |wins, tests| rate_survives(&RateComparison::plain(wins, 100, 0.5), FAMILY_ERROR, tests);
+    let survives = |wins, tests| Family::new(tests).confirms_rate(&RateComparison::plain(wins, 100, 0.5));
     assert!(survives(62, 1) && !survives(62, 100));
     assert!(survives(75, 100) && survives(25, 100));
 }
 
 #[test]
 fn a_mean_needs_its_games_as_well_as_its_distance() {
-    assert!(mean_survives(2.1, 60, FAMILY_ERROR, 1));
-    assert!(!mean_survives(2.1, 60, FAMILY_ERROR, 100));
-    assert!(mean_survives(-4.0, 60, FAMILY_ERROR, 100));
-    assert!(!mean_survives(50.0, 29, FAMILY_ERROR, 1));
+    let (alone, among_many) = (Family::new(1), Family::new(100));
+    assert!(alone.confirms_mean(2.1, 60) && !among_many.confirms_mean(2.1, 60));
+    assert!(among_many.confirms_mean(-4.0, 60));
+    assert!(!alone.confirms_mean(50.0, 29));
 }
 
 #[test]

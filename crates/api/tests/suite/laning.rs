@@ -9,7 +9,7 @@ use stats::Verdict;
 use stats::laning::LANE_END_S;
 
 use crate::habits::{WHEN, add_hero, own_account};
-use crate::world::World;
+use crate::world::{World, one_of_many};
 
 const ME: i64 = 1;
 const POP: i64 = 2;
@@ -67,7 +67,7 @@ fn seeded() -> World {
                 add_player(&world, id, 1, ME, WRAITH, 0, None);
                 add_snapshot(&world, id, 1, OWNER_NW[i], OWNER_LH[i]);
             }
-            add_player(&world, id, 2, POP, WRAITH, 1, None);
+            add_player(&world, id, 2, one_of_many(POP, id), WRAITH, 1, None);
             add_snapshot(&world, id, 2, POP_NW[i], POP_LH[i]);
         }
     }

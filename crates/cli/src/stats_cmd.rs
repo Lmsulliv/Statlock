@@ -316,7 +316,20 @@ fn render_matchups(rows: &[MatchupRow], header: String) -> String {
             verdict_label(stats.verdict),
         )
     }));
+    let short: Vec<String> = rows
+        .iter()
+        .filter(|row| row.left_out_games > 0)
+        .map(|row| format!("{} {}", row.enemy_hero_name, row.left_out_games))
+        .collect();
+    if !short.is_empty() {
+        lines.extend([String::new(), format!("Games left out, on heroes without a baseline: {}", short.join(", "))]);
+    }
     lines.join("\n")
+}
+
+/// ", 3 without a baseline left out", for games on heroes without a baseline.
+fn left_out_label(games: i64) -> String {
+    if games > 0 { format!(", {games} without a baseline left out") } else { String::new() }
 }
 
 /// Performance and Laning: a table per hero, all heroes together first.
@@ -332,7 +345,8 @@ fn render_metrics(rows: &[MetricsRow], scope: &Scope, screen: &str, noun: &str) 
             RowScope::Hero => row.hero.hero_name.as_deref().unwrap_or_default(),
         };
         lines.push(String::new());
-        lines.push(format!("== {title} ({} games) ==", row.games));
+        let left_out = row.metrics.iter().map(|metric| metric.fields.left_out_games).max().unwrap_or(0);
+        lines.push(format!("== {title} ({} games{}) ==", row.games, left_out_label(left_out)));
         lines.push(format!(
             "{:<22}{:>4}{:>12}{:>22}{:>12}{:>10}  Verdict",
             "Metric", "n", "Mean", "95% CI", "Baseline", "Delta"
@@ -375,7 +389,7 @@ fn trend_lines(metric: &TrendMetric) -> Vec<String> {
     let show = if metric.key == "win_rate" { percent } else { number };
     let baseline = if metric.baseline.is_some() { show(metric.baseline) } else { "no baseline".to_string() };
     let mut lines = vec![
-        format!("== {} (baseline {baseline}) ==", metric.label),
+        format!("== {} (baseline {baseline}{}) ==", metric.label, left_out_label(metric.left_out_games)),
         format!("{:<14}{:>4}{:>10}", "Bucket", "n", "Value"),
     ];
     lines.extend(metric.points.iter().map(|point| {
@@ -409,7 +423,8 @@ fn render_deaths(result: &DeathPatterns, scope: &Scope) -> String {
     }));
 
     lines.push(String::new());
-    lines.push("Death timing vs the field (deaths per game by game-minute):".to_string());
+    let left_out = left_out_label(result.timeline_left_out_games);
+    lines.push(format!("Death timing vs the field (deaths per game by game-minute{left_out}):"));
     lines.push(format!(
         "{:<10}{:>7}{:>9}{:>18}{:>10}{:>9}  Verdict",
         "Bin", "Deaths", "Mean", "95% CI", "Baseline", "Delta"

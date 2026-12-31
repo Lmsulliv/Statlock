@@ -1,6 +1,7 @@
 //! The backend functions: run the queries, apply the statistics, build the responses.
 
 pub mod accounts;
+pub mod baseline_coverage;
 pub mod common;
 pub mod deaths;
 pub mod heroes;

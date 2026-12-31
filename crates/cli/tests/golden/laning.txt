@@ -1,11 +1,11 @@
 Laning - Normal, all eras, all ranks
 
-== Overall (15 games) ==
+== Overall (15 games, 3 without a baseline left out) ==
 Metric                   n        Mean                95% CI    Baseline     Delta  Verdict
-Net worth @ lane end    15     4034.00       4021.30-4046.70     4038.97     -4.97  -
-Last hits @ lane end    15       30.00                     -       30.00     +0.00  -
-Denies @ lane end       15        1.40             0.78-2.02        1.46     -0.06  -
-Lane deaths @ lane en   15        1.00                     -        1.00     +0.00  -
+Net worth @ lane end    12     4035.00       4018.86-4051.14     4038.97     -3.97  -
+Last hits @ lane end    12       30.00                     -       30.00     +0.00  -
+Denies @ lane end       12        1.50             0.76-2.24        1.46     +0.04  -
+Lane deaths @ lane en   12        1.00                     -        1.00     +0.00  -
 
 == Solo (3 games) ==
 Metric                   n        Mean                95% CI    Baseline     Delta  Verdict
