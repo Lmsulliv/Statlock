@@ -41,13 +41,26 @@ pub fn baseline_version(conn: &Connection) -> Rows<String> {
     Ok(format!("{snapshot:?} {refreshed:?} {retried:?}"))
 }
 
-/// Moves whenever a match is ingested. One match is one transaction (hard rule 4), so all
-/// its rows appear together with the one this reads. Known gap: `reprocess-archive`
-/// rewrites derived rows without moving it, so live baselines can lag until the cache's
-/// time floor passes and the next match arrives.
+/// Moves whenever the rows behind the live baselines could have changed. Four signals:
+/// - the number of matches, for an ingest. Not the newest match id: the queue is drained
+///   newest first, so an import mostly adds matches below it;
+/// - the newest kill event, for each match that `reprocess-archive` rewrites. Its ids are
+///   never used again (AUTOINCREMENT);
+/// - the end of a `reprocess-archive`, for matches without a kill;
+/// - the newest era, because confirming one moves matches between eras.
 pub fn ingest_version(conn: &Connection) -> Rows<String> {
-    let newest: Option<i64> = conn.query_row("SELECT MAX(match_id) FROM matches", [], |row| row.get(0))?;
-    Ok(format!("{newest:?}"))
+    conn.query_row(
+        "SELECT (SELECT COUNT(*) FROM matches), (SELECT MAX(event_id) FROM kill_events),
+                (SELECT value FROM worker_meta WHERE key = 'last_reprocess_at'),
+                (SELECT MAX(era_id) FROM patch_eras)",
+        [],
+        |row| {
+            let matches: i64 = row.get(0)?;
+            let (kill, reprocessed, era): (Option<i64>, Option<String>, Option<i64>) =
+                (row.get(1)?, row.get(2)?, row.get(3)?);
+            Ok(format!("{matches} {kill:?} {reprocessed:?} {era:?}"))
+        },
+    )
 }
 
 /// How many player-games the live baselines draw on at this scope, and the newest one.

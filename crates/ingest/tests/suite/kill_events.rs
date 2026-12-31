@@ -88,6 +88,8 @@ fn reprocess_is_idempotent() {
         assert_eq!(reprocess_archive(&db, Utc::now()).unwrap().kill_events_rebuilt, 4);
         assert_eq!(db.count("SELECT COUNT(*) FROM kill_events"), 4);
     }
+    // For the API's live baseline cache, which must notice every run.
+    assert_eq!(db.count("SELECT COUNT(*) FROM worker_meta WHERE key = 'last_reprocess_at'"), 1);
     assert_eq!(db.count("SELECT COUNT(*) FROM matches"), 1);
 }
 

@@ -2,6 +2,7 @@
 
 mod client;
 mod config;
+mod db;
 mod item_details;
 mod markup;
 mod migration;

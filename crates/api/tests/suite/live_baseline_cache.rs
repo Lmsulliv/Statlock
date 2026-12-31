@@ -123,6 +123,28 @@ fn a_new_match_invalidates() {
     assert_eq!(hits_and_misses(&world), (1, 2));
 }
 
+/// The queue is drained newest first, so an import mostly adds matches older than the
+/// newest one. The other signals are for changes that add no match.
+#[test]
+fn every_change_to_the_population_invalidates() {
+    let changes = [
+        "INSERT INTO matches SELECT match_id - 1, start_time, duration_s, game_mode, winning_team, era_id,
+                                    average_badge_team0, average_badge_team1, raw_json, ingested_at FROM matches",
+        // reprocess-archive replaces a match's kills, here by the same ones
+        "DELETE FROM kill_events; INSERT INTO kill_events(match_id, game_time_s, victim_slot) VALUES (1, 60, 1)",
+        "INSERT INTO worker_meta(key, value) VALUES ('last_reprocess_at', '2026-06-21T00:00:00+00:00')",
+        "INSERT INTO patch_eras(label, started_at) VALUES ('new', '2027-01-01T00:00:00+00:00')",
+    ];
+    for change in changes {
+        let world = world_with_a_match();
+        world.exec("INSERT INTO kill_events(match_id, game_time_s, victim_slot) VALUES (1, 60, 1)", []);
+        read_paths(&world, &account(1), HERO);
+        world.db.execute_batch(change).unwrap();
+        read_paths(&world, &account(1), HERO);
+        assert_eq!(hits_and_misses(&world), (0, 2), "{change}");
+    }
+}
+
 #[test]
 fn the_cached_result_matches_the_direct_query() {
     let world = World::empty();

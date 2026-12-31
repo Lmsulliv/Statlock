@@ -17,6 +17,7 @@ use tracker::modes::{UNREPORTED_STATS, unreported_stats};
 use tracker::rawstore;
 use tracker::time::to_iso;
 
+use crate::maintenance::set_worker_meta;
 use crate::parse::{Derived, KnownIds, derive, finals_from_stats, insert_match, int, mode_text, parse_body};
 use crate::parse::{replace_derived, roster};
 use crate::{Error, Result};
@@ -84,6 +85,8 @@ pub fn reprocess_archive(conn: &Connection, now: DateTime<Utc>) -> Result<Reproc
     }
 
     done.summary_unreported_nulled = null_unreported_summaries(conn)?;
+    // The API's live baseline cache watches this stamp.
+    set_worker_meta(conn, "last_reprocess_at", &to_iso(now))?;
     tracing::info!("reprocess-archive: {done:?}");
     Ok(done)
 }
