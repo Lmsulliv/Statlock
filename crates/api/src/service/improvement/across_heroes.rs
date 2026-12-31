@@ -1,5 +1,6 @@
 //! For a player with few games on every hero: a few numbers pooled over all of them.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -40,10 +41,11 @@ pub struct AcrossHeroes {
     pub early_deaths: Option<EarlyDeathShare>,
 }
 
-pub fn cached_baseline_early_deaths(ctx: &Ctx<'_>, scope: &Scope, my_hero_ids: &[i64]) -> Result<Arc<EarlyDeaths>> {
-    ctx.caches.live.get_or_load(ctx.conn, live_baseline_key("early_deaths", scope, my_hero_ids), || {
-        Ok(baseline_early_deaths(ctx.conn, scope, my_hero_ids)?)
-    })
+/// Per hero.
+pub fn cached_baseline_early_deaths(ctx: &Ctx<'_>, scope: &Scope) -> Result<Arc<HashMap<i64, EarlyDeaths>>> {
+    ctx.caches
+        .live
+        .get_or_load(ctx.conn, live_baseline_key("early_deaths", scope), || Ok(baseline_early_deaths(ctx.conn, scope)?))
 }
 
 /// None when no game can be judged: an unknown share is not a share of zero.
@@ -52,7 +54,8 @@ fn early_deaths(ctx: &Ctx<'_>, scope: &Scope, hero_ids: &[i64]) -> Result<Option
     if mine.games == 0 {
         return Ok(None);
     }
-    let field = cached_baseline_early_deaths(ctx, scope, hero_ids)?;
+    let by_hero = cached_baseline_early_deaths(ctx, scope)?;
+    let field: EarlyDeaths = hero_ids.iter().filter_map(|id| by_hero.get(id)).copied().sum();
     let stat = stat_fields(mine.games_with, mine.games, field.games_with, field.games, Baseline::population(scope));
     Ok(Some(EarlyDeathShare {
         games: mine.games,
@@ -80,8 +83,7 @@ pub(super) fn across_heroes(ctx: &Ctx<'_>, scope: &Scope) -> Result<Option<Acros
         return Ok(None);
     }
 
-    let mut hero_ids: Vec<i64> = heroes.iter().filter_map(|row| row.hero.hero_id).collect();
-    hero_ids.sort_unstable();
+    let hero_ids: Vec<i64> = heroes.iter().filter_map(|row| row.hero.hero_id).collect();
     let pick = |key: &&str| overall.metrics.iter().find(|metric| metric.key == *key).cloned();
     Ok(Some(AcrossHeroes {
         games: overall.games,

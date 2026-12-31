@@ -118,7 +118,7 @@ pub fn trends(
     let mut played: Vec<i64> = series.iter().map(|row| row.hero_id).collect();
     played.sort_unstable();
     played.dedup();
-    let baseline = cached_baseline_performance(ctx, &scope, &played)?;
+    let baseline = cached_baseline_performance(ctx, &scope)?;
 
     let games = series.len() as i64;
     let wins = series.iter().filter(|row| row.won).count();
@@ -133,14 +133,14 @@ pub fn trends(
         points: buckets.iter().map(winrate_point).collect(),
     });
     for (i, metric) in PERF_METRICS.iter().enumerate() {
-        let mean = baseline.overall.as_ref().and_then(|overall| overall.means[i].map(|mean| (mean, overall.games)));
+        let field = baseline.pooled(&played, i);
         out.metrics.push(TrendMetric {
             key: metric.key,
             label: metric.label,
             higher_is_better: metric.higher_is_better,
             tracked: reports(Some(&scope.game_mode), metric.key),
-            baseline: mean.map(|(mean, _)| round_to(mean, METRIC_DP)),
-            baseline_games: mean.map_or(0, |(_, games)| games),
+            baseline: field.mean().map(|mean| round_to(mean, METRIC_DP)),
+            baseline_games: field.games,
             points: buckets.iter().map(|bucket| metric_point(bucket, i)).collect(),
         });
     }

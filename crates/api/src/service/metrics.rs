@@ -9,7 +9,7 @@ use stats::{Confidence, Verdict, VerdictReason};
 
 use super::common::{METRIC_DP, empty_reason, games_needed, round_rate, thin_reason};
 use super::scoping::resolved;
-use crate::queries::metrics::{LANING_METRICS, MetricBaseline, MetricDef, MetricMeans, MetricRow, PERF_METRICS};
+use crate::queries::metrics::{LANING_METRICS, MetricBaseline, MetricDef, MetricRow, MetricSum, PERF_METRICS};
 use crate::scope::Scope;
 use crate::{Ctx, Result, queries};
 
@@ -132,17 +132,16 @@ impl Sample {
         metrics: &[MetricDef],
         scope: RowScope,
         hero: HeroRef,
-        baseline: Option<&MetricMeans>,
+        baseline: impl Fn(usize) -> MetricSum,
         empty_reason: Option<VerdictReason>,
     ) -> MetricsRow {
         let entries = metrics.iter().zip(&self.values).enumerate().map(|(i, (metric, values))| {
-            let mean = baseline.and_then(|b| b.means[i]);
-            let games = baseline.map_or(0, |b| b.games);
+            let field = baseline(i);
             MetricEntry {
                 key: metric.key,
                 label: metric.label,
                 higher_is_better: metric.higher_is_better,
-                fields: metric_fields(values, mean, games, metric.higher_is_better, empty_reason),
+                fields: metric_fields(values, field.mean(), field.games, metric.higher_is_better, empty_reason),
             }
         });
         MetricsRow { scope, hero, games: self.games, metrics: entries.collect() }
@@ -156,7 +155,7 @@ fn continuous_rows(
     scope: &Scope,
     metrics: &[MetricDef],
     personal: &[MetricRow],
-    load_baseline: impl FnOnce(&[i64]) -> Result<Arc<MetricBaseline>>,
+    baseline: &MetricBaseline,
 ) -> Result<Vec<MetricsRow>> {
     let mut overall = Sample::new(metrics.len());
     let mut by_hero: BTreeMap<i64, Sample> = BTreeMap::new();
@@ -165,12 +164,12 @@ fn continuous_rows(
         by_hero.entry(row.hero_id).or_insert_with(|| Sample::new(metrics.len())).add(row);
     }
     let played: Vec<i64> = by_hero.keys().copied().collect();
-    let baseline = load_baseline(&played)?;
     let empty = empty_reason(scope);
 
     let mut rows = Vec::new();
     if overall.games > 0 {
-        rows.push(overall.into_row(metrics, RowScope::Overall, HeroRef::default(), baseline.overall.as_ref(), empty));
+        let field = |metric| baseline.pooled(&played, metric);
+        rows.push(overall.into_row(metrics, RowScope::Overall, HeroRef::default(), field, empty));
     }
     let names = queries::hero_names(ctx.conn)?;
     let images = queries::hero_images(ctx.conn)?;
@@ -179,7 +178,8 @@ fn continuous_rows(
     heroes.sort_by_cached_key(|(name, ..)| name.to_lowercase());
     for (name, id, sample) in heroes {
         let hero = HeroRef { hero_id: Some(id), hero_name: Some(name), hero_image_url: image_of(&images, id) };
-        rows.push(sample.into_row(metrics, RowScope::Hero, hero, baseline.by_hero.get(&id), empty));
+        let field = |metric| baseline.pooled(&[id], metric);
+        rows.push(sample.into_row(metrics, RowScope::Hero, hero, field, empty));
     }
     Ok(rows)
 }
@@ -191,10 +191,11 @@ pub fn image_of(images: &HashMap<i64, Option<String>>, id: i64) -> Option<String
 // ── Cached population baselines ──────────────────────────────────────────────
 
 /// The key of a live baseline: every scope field its query filters on. The account is
-/// one of them, because the baseline excludes it.
-pub fn live_baseline_key(kind: &str, scope: &Scope, my_hero_ids: &[i64]) -> String {
+/// one of them, because the baseline excludes it. The heroes are not: each baseline holds
+/// them all, one by one.
+pub fn live_baseline_key(kind: &str, scope: &Scope) -> String {
     format!(
-        "{kind} {:?} {:?} {:?} {:?} {my_hero_ids:?}",
+        "{kind} {:?} {:?} {:?} {:?}",
         scope.account_id,
         scope.game_mode,
         scope.baseline_era_ids(),
@@ -202,15 +203,15 @@ pub fn live_baseline_key(kind: &str, scope: &Scope, my_hero_ids: &[i64]) -> Stri
     )
 }
 
-pub fn cached_baseline_performance(ctx: &Ctx<'_>, scope: &Scope, my_hero_ids: &[i64]) -> Result<Arc<MetricBaseline>> {
-    ctx.caches.live.get_or_load(ctx.conn, live_baseline_key("perf", scope, my_hero_ids), || {
-        Ok(queries::metrics::baseline_performance(ctx.conn, scope, my_hero_ids)?)
+pub fn cached_baseline_performance(ctx: &Ctx<'_>, scope: &Scope) -> Result<Arc<MetricBaseline>> {
+    ctx.caches.live.get_or_load(ctx.conn, live_baseline_key("perf", scope), || {
+        Ok(queries::metrics::baseline_performance(ctx.conn, scope)?)
     })
 }
 
-pub fn cached_baseline_laning(ctx: &Ctx<'_>, scope: &Scope, my_hero_ids: &[i64]) -> Result<Arc<MetricBaseline>> {
-    ctx.caches.live.get_or_load(ctx.conn, live_baseline_key("laning", scope, my_hero_ids), || {
-        Ok(queries::metrics::baseline_laning(ctx.conn, scope, my_hero_ids)?)
+pub fn cached_baseline_laning(ctx: &Ctx<'_>, scope: &Scope) -> Result<Arc<MetricBaseline>> {
+    ctx.caches.live.get_or_load(ctx.conn, live_baseline_key("laning", scope), || {
+        Ok(queries::metrics::baseline_laning(ctx.conn, scope)?)
     })
 }
 
@@ -227,9 +228,8 @@ pub struct Performance {
 pub fn performance(ctx: &Ctx<'_>, scope: &Scope) -> Result<Performance> {
     let Some(scope) = resolved(ctx, scope)? else { return Ok(Performance::default()) };
     let personal = queries::metrics::personal_performance(ctx.conn, &scope)?;
-    let rows = continuous_rows(ctx, &scope, &PERF_METRICS, &personal, |played| {
-        cached_baseline_performance(ctx, &scope, played)
-    })?;
+    let baseline = cached_baseline_performance(ctx, &scope)?;
+    let rows = continuous_rows(ctx, &scope, &PERF_METRICS, &personal, &baseline)?;
     Ok(Performance { provisional: personal.iter().any(|row| row.provisional), rows })
 }
 
@@ -237,5 +237,6 @@ pub fn performance(ctx: &Ctx<'_>, scope: &Scope) -> Result<Performance> {
 pub fn laning(ctx: &Ctx<'_>, scope: &Scope) -> Result<Vec<MetricsRow>> {
     let Some(scope) = resolved(ctx, scope)? else { return Ok(Vec::new()) };
     let personal = queries::metrics::personal_laning(ctx.conn, &scope)?;
-    continuous_rows(ctx, &scope, &*LANING_METRICS, &personal, |played| cached_baseline_laning(ctx, &scope, played))
+    let baseline = cached_baseline_laning(ctx, &scope)?;
+    continuous_rows(ctx, &scope, &*LANING_METRICS, &personal, &baseline)
 }

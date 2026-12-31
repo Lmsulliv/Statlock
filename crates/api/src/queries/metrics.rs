@@ -6,11 +6,12 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::iter::Sum;
 use std::sync::LazyLock;
 
 use chrono::{DateTime, Utc};
 use rusqlite::types::Value;
-use rusqlite::{Connection, Row, params_from_iter};
+use rusqlite::{Connection, Row};
 use stats::laning::LANE_END_S;
 use stats::sessions::Timed;
 use tracker::db::{get_instant, query_all};
@@ -75,9 +76,9 @@ pub static LANING_METRICS: LazyLock<[MetricDef; 4]> = LazyLock::new(|| {
     ]
 });
 
-/// Each metric's expression inside `wrap` ("" or "AVG"), as a select list.
-fn select_list(metrics: &[MetricDef], wrap: &str) -> String {
-    metrics.iter().map(|m| format!("{wrap}({})", m.expr)).collect::<Vec<_>>().join(", ")
+/// Each metric's expression, as a select list.
+fn select_list(metrics: &[MetricDef]) -> String {
+    metrics.iter().map(|m| m.expr.as_ref()).collect::<Vec<_>>().join(", ")
 }
 
 /// The metric columns, which come after `skip` others.
@@ -102,7 +103,7 @@ pub fn personal_performance(conn: &Connection, scope: &Scope) -> Rows<Vec<Metric
         format!(
             "SELECT mp.hero_id, mp.source = 'summary', {} FROM v_account_matches mp \
              WHERE mp.account_id = ? AND mp.game_mode = ? AND (mp.duration_s IS NULL OR mp.duration_s > 0)",
-            select_list(&PERF_METRICS, "")
+            select_list(&PERF_METRICS)
         ),
         [scope.account_id.into(), scope.game_mode.clone().into()],
     );
@@ -136,7 +137,7 @@ pub fn performance_series(conn: &Connection, scope: &Scope, my_hero_id: Option<i
             "SELECT mp.hero_id, mp.won, mp.source = 'summary', {}, mp.start_time FROM v_account_matches mp \
              WHERE mp.account_id = ? AND mp.game_mode = ? AND (mp.duration_s IS NULL OR mp.duration_s > 0) \
              AND mp.won IS NOT NULL",
-            select_list(&PERF_METRICS, "")
+            select_list(&PERF_METRICS)
         ),
         [scope.account_id.into(), scope.game_mode.clone().into()],
     );
@@ -155,55 +156,72 @@ pub fn performance_series(conn: &Connection, scope: &Scope, my_hero_id: Option<i
     })
 }
 
-/// Population means over `games` player-games.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MetricMeans {
+/// One metric's sum over the player-games where its value is known.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MetricSum {
+    pub total: f64,
     pub games: i64,
-    /// In the order of the metric table; None when nobody has the metric.
-    pub means: Vec<Option<f64>>,
 }
 
-/// The population means a player's metrics are compared with.
+impl MetricSum {
+    /// None when nobody has the metric.
+    pub fn mean(self) -> Option<f64> {
+        (self.games > 0).then(|| self.total / self.games as f64)
+    }
+}
+
+/// Everyone else's sums per hero, for every hero they played. Which heroes to compare
+/// with is the reader's choice, so one loaded baseline serves every selection.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MetricBaseline {
-    pub by_hero: HashMap<i64, MetricMeans>,
-    /// Pooled over exactly the heroes the player played; None when there are none.
-    pub overall: Option<MetricMeans>,
+    /// In the order of the metric table.
+    pub by_hero: HashMap<i64, Vec<MetricSum>>,
 }
 
-/// Average the metrics over `population` (a FROM and WHERE), per hero and pooled.
-fn baseline_means(
-    conn: &Connection,
-    metrics: &[MetricDef],
-    population: Sql,
-    my_hero_ids: &[i64],
-) -> Rows<MetricBaseline> {
-    let averages = select_list(metrics, "AVG");
-    let means = |row: &Row<'_>| Ok(MetricMeans { games: row.get(1)?, means: metric_values(row, 2, metrics)? });
-
-    let per_hero = format!("SELECT mp.hero_id, COUNT(*), {averages}{} GROUP BY mp.hero_id", population.text);
-    let by_hero = query_all(conn, &per_hero, &population.params, |row| Ok((row.get(0)?, means(row)?)))?;
-    let mut baseline = MetricBaseline { by_hero: by_hero.into_iter().collect(), overall: None };
-
-    if !my_hero_ids.is_empty() {
-        let mut pooled = Sql::new(format!("SELECT NULL, COUNT(*), {averages}"), []);
-        pooled.push(population).push(id_in(Some(my_hero_ids), "mp.hero_id"));
-        baseline.overall = Some(conn.query_row(&pooled.text, params_from_iter(&pooled.params), means)?);
+impl MetricBaseline {
+    /// A metric, by its place in the table, pooled over `hero_ids`. Each hero weighs as
+    /// much as the population played it.
+    pub fn pooled(&self, hero_ids: &[i64], metric: usize) -> MetricSum {
+        hero_ids.iter().filter_map(|id| self.by_hero.get(id)).fold(MetricSum::default(), |sum, metrics| MetricSum {
+            total: sum.total + metrics[metric].total,
+            games: sum.games + metrics[metric].games,
+        })
     }
-    Ok(baseline)
 }
 
-/// Everyone else's means for the performance metrics. Full metadata only: a baseline
+/// Sum the metrics over `population` (a FROM and WHERE), per hero.
+fn baseline_sums(conn: &Connection, metrics: &[MetricDef], population: &Sql) -> Rows<MetricBaseline> {
+    let values: Vec<String> = metrics.iter().enumerate().map(|(i, m)| format!("{} AS v{i}", m.expr)).collect();
+    let sums: Vec<String> = (0..metrics.len()).map(|i| format!("SUM(v{i}), COUNT(v{i})")).collect();
+    // MATERIALIZED: otherwise SQLite works out each value again for the SUM and the
+    // COUNT, and lane deaths are a subquery.
+    let sql = format!(
+        "WITH games AS MATERIALIZED (SELECT mp.hero_id AS hero_id, {}{}) SELECT hero_id, {} FROM games GROUP BY hero_id",
+        values.join(", "),
+        population.text,
+        sums.join(", ")
+    );
+    let by_hero = query_all(conn, &sql, &population.params, |row| {
+        let sums = (0..metrics.len()).map(|i| {
+            let total: Option<f64> = row.get(1 + 2 * i)?;
+            Ok(MetricSum { total: total.unwrap_or(0.0), games: row.get(2 + 2 * i)? })
+        });
+        Ok((row.get(0)?, sums.collect::<Rows<_>>()?))
+    })?;
+    Ok(MetricBaseline { by_hero: by_hero.into_iter().collect() })
+}
+
+/// Everyone else's sums for the performance metrics. Full metadata only: a baseline
 /// must not rest on another account's summaries. Each row is placed by its OWN team's
 /// badge, as on the personal side.
-pub fn baseline_performance(conn: &Connection, scope: &Scope, my_hero_ids: &[i64]) -> Rows<MetricBaseline> {
+pub fn baseline_performance(conn: &Connection, scope: &Scope) -> Rows<MetricBaseline> {
     let mut population = Sql::new(
         " FROM v_account_matches mp \
          WHERE mp.source = 'full' AND mp.account_id != ? AND mp.game_mode = ? AND mp.duration_s > 0",
         [scope.account_id.into(), scope.game_mode.clone().into()],
     );
     population.push(baseline_time_clause(scope, "mp")).push(baseline_badge_clause(scope, "mp.team", "mp"));
-    baseline_means(conn, &PERF_METRICS, population, my_hero_ids)
+    baseline_sums(conn, &PERF_METRICS, &population)
 }
 
 // ── Laning ───────────────────────────────────────────────────────────────────
@@ -228,7 +246,7 @@ pub fn personal_laning_outcomes(conn: &Connection, scope: &Scope) -> Rows<Vec<La
         format!(
             "SELECT mp.hero_id, mp.won, {}{LANING_FROM} \
              WHERE mp.account_id = ? AND m.game_mode = ? AND m.duration_s > 0",
-            select_list(&*LANING_METRICS, "")
+            select_list(&*LANING_METRICS)
         ),
         [scope.account_id.into(), scope.game_mode.clone().into()],
     );
@@ -248,23 +266,32 @@ pub fn personal_laning(conn: &Connection, scope: &Scope) -> Rows<Vec<MetricRow>>
         .collect())
 }
 
-/// Everyone else's means at the lane-end mark.
-pub fn baseline_laning(conn: &Connection, scope: &Scope, my_hero_ids: &[i64]) -> Rows<MetricBaseline> {
+/// Everyone else's sums at the lane-end mark.
+pub fn baseline_laning(conn: &Connection, scope: &Scope) -> Rows<MetricBaseline> {
     let mut population = Sql::new(
         format!("{LANING_FROM} WHERE mp.account_id != ? AND m.game_mode = ? AND m.duration_s > 0"),
         [scope.account_id.into(), scope.game_mode.clone().into()],
     );
     population.push(baseline_time_clause(scope, "m")).push(baseline_badge_clause(scope, "mp.team", "m"));
-    baseline_means(conn, &*LANING_METRICS, population, my_hero_ids)
+    baseline_sums(conn, &*LANING_METRICS, &population)
 }
 
 // ── Early deaths ─────────────────────────────────────────────────────────────
 
 /// How many games can be judged, and how many of them had a death by the lane-end mark.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EarlyDeaths {
     pub games: i64,
     pub games_with: i64,
+}
+
+impl Sum for EarlyDeaths {
+    fn sum<I: Iterator<Item = Self>>(counts: I) -> Self {
+        counts.fold(EarlyDeaths::default(), |sum, count| EarlyDeaths {
+            games: sum.games + count.games,
+            games_with: sum.games_with + count.games_with,
+        })
+    }
 }
 
 /// Whether a player died by the lane-end mark: 1, 0, or NULL when the death records can't
@@ -278,37 +305,37 @@ fn early_death_expr() -> String {
     )
 }
 
-/// Count the players that `filter` selects. COUNT and SUM skip the unknown games, and
-/// matches that ended before the mark are left out. Summaries have no death times, so
-/// this reads match_players only.
-fn count_early_deaths(conn: &Connection, scope: &Scope, filter: Sql) -> Rows<EarlyDeaths> {
-    let died_early = early_death_expr();
+/// Count the players that `filter` selects, per hero. COUNT and SUM skip the unknown
+/// games, and matches that ended before the mark are left out. Summaries have no death
+/// times, so this reads match_players only.
+fn count_early_deaths(conn: &Connection, scope: &Scope, filter: Sql) -> Rows<HashMap<i64, EarlyDeaths>> {
+    // MATERIALIZED for the same reason as in `baseline_sums`.
     let mut sql = Sql::new(
         format!(
-            "SELECT COUNT({died_early}), COALESCE(SUM({died_early}), 0) \
+            "WITH games AS MATERIALIZED (SELECT mp.hero_id AS hero_id, {} AS died_early \
              FROM match_players mp JOIN matches m ON m.match_id = mp.match_id \
-             WHERE m.game_mode = ? AND m.duration_s >= {LANE_END_S}"
+             WHERE m.game_mode = ? AND m.duration_s >= {LANE_END_S}",
+            early_death_expr()
         ),
         [Value::from(scope.game_mode.clone())],
     );
-    sql.push(filter);
-    conn.query_row(&sql.text, params_from_iter(&sql.params), |row| {
-        Ok(EarlyDeaths { games: row.get(0)?, games_with: row.get(1)? })
-    })
+    sql.push(filter)
+        .push_text(") SELECT hero_id, COUNT(died_early), COALESCE(SUM(died_early), 0) FROM games GROUP BY hero_id");
+    let rows = query_all(conn, &sql.text, &sql.params, |row| {
+        Ok((row.get(0)?, EarlyDeaths { games: row.get(1)?, games_with: row.get(2)? }))
+    })?;
+    Ok(rows.into_iter().collect())
 }
 
 pub fn personal_early_deaths(conn: &Connection, scope: &Scope) -> Rows<EarlyDeaths> {
     let mut mine = Sql::new(" AND mp.account_id = ?", [scope.account_id.into()]);
     mine.push(time_clause(scope, "m")).push(badge_clause(scope, "mp.team", "m"));
-    count_early_deaths(conn, scope, mine)
+    Ok(count_early_deaths(conn, scope, mine)?.into_values().sum())
 }
 
-/// Everyone else's games on the heroes the player played.
-pub fn baseline_early_deaths(conn: &Connection, scope: &Scope, my_hero_ids: &[i64]) -> Rows<EarlyDeaths> {
+/// Everyone else's games, per hero they played.
+pub fn baseline_early_deaths(conn: &Connection, scope: &Scope) -> Rows<HashMap<i64, EarlyDeaths>> {
     let mut field = Sql::new(" AND mp.account_id != ?", [scope.account_id.into()]);
-    field
-        .push(id_in(Some(my_hero_ids), "mp.hero_id"))
-        .push(baseline_time_clause(scope, "m"))
-        .push(baseline_badge_clause(scope, "mp.team", "m"));
+    field.push(baseline_time_clause(scope, "m")).push(baseline_badge_clause(scope, "mp.team", "m"));
     count_early_deaths(conn, scope, field)
 }

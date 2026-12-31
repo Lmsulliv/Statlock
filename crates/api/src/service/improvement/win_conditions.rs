@@ -8,7 +8,7 @@ use serde::Serialize;
 use stats::{SplitTier, Z_CLEAR};
 
 use super::digest::ascending;
-use crate::queries::metrics::{LANING_METRICS, LaningOutcome, MetricMeans, personal_laning_outcomes};
+use crate::queries::metrics::{LANING_METRICS, LaningOutcome, MetricBaseline, personal_laning_outcomes};
 use crate::scope::Scope;
 use crate::service::common::round_rate;
 use crate::service::metrics::cached_baseline_laning;
@@ -55,9 +55,9 @@ fn conditions() -> [Condition; 3] {
 }
 
 impl Condition {
-    fn is_met(&self, row: &LaningOutcome, baseline: Option<&MetricMeans>) -> Option<bool> {
+    fn is_met(&self, row: &LaningOutcome, baseline: &MetricBaseline) -> Option<bool> {
         let column = LANING_METRICS.iter().position(|metric| metric.key == self.metric)?;
-        (self.met)(row.values[column]?, baseline.and_then(|b| b.means[column]))
+        (self.met)(row.values[column]?, baseline.pooled(&[row.hero_id], column).mean())
     }
 }
 
@@ -110,15 +110,12 @@ pub fn win_conditions(ctx: &Ctx<'_>, scope: &Scope, hero_id: Option<i64>) -> Res
     if rows.is_empty() {
         return Ok(Vec::new());
     }
-    let mut heroes: Vec<i64> = rows.iter().map(|row| row.hero_id).collect();
-    heroes.sort_unstable();
-    heroes.dedup();
-    let baselines = cached_baseline_laning(ctx, &scope, &heroes)?;
+    let baseline = cached_baseline_laning(ctx, &scope)?;
 
     let mut found = Vec::new();
     for condition in conditions() {
         let record = |side: bool| {
-            let on_side = rows.iter().filter(|r| condition.is_met(r, baselines.by_hero.get(&r.hero_id)) == Some(side));
+            let on_side = rows.iter().filter(|row| condition.is_met(row, &baseline) == Some(side));
             on_side.fold((0, 0), |(wins, n), row| (wins + i64::from(row.won), n + 1))
         };
         let ((wins_met, n_met), (wins_not, n_not)) = (record(true), record(false));

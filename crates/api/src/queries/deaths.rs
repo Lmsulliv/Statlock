@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, params_from_iter};
 use tracker::db::query_all;
 
-use super::{Sql, badge_clause, baseline_badge_clause, baseline_time_clause, population_size, time_clause};
+use super::{Sql, badge_clause, baseline_badge_clause, baseline_time_clause, time_clause};
 use crate::scope::Scope;
 
 type Rows<T> = rusqlite::Result<T>;
@@ -95,26 +95,61 @@ pub fn personal_death_times(conn: &Connection, scope: &Scope) -> Rows<Vec<(i64, 
     query_all(conn, &sql.text, &sql.params, |row| Ok((row.get(0)?, row.get(1)?)))
 }
 
-/// Everyone else's deaths, for comparison.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Everyone else's deaths on one hero, for comparison.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PopulationDeaths {
+    /// Player-games, those without a death included.
     pub games: i64,
     /// Deaths per game minute, without a cap: `stats::deaths` folds the tail.
     pub by_minute: HashMap<i64, i64>,
 }
 
-pub fn population_death_timeline(conn: &Connection, scope: &Scope) -> Rows<PopulationDeaths> {
-    let mut sql = Sql::new(
-        "SELECT ke.game_time_s / 60 AS minute, COUNT(*) FROM kill_events ke \
-         JOIN match_players v ON v.match_id = ke.match_id AND v.player_slot = ke.victim_slot \
-         JOIN matches m ON m.match_id = ke.match_id \
-         WHERE v.account_id != ? AND m.game_mode = ? AND m.duration_s > 0 AND ke.game_time_s IS NOT NULL",
-        [scope.account_id.into(), scope.game_mode.clone().into()],
+impl PopulationDeaths {
+    /// Every hero together.
+    pub fn pooled(by_hero: &HashMap<i64, PopulationDeaths>) -> Self {
+        let mut all = PopulationDeaths::default();
+        for hero in by_hero.values() {
+            all.games += hero.games;
+            for (minute, deaths) in &hero.by_minute {
+                *all.by_minute.entry(*minute).or_default() += deaths;
+            }
+        }
+        all
+    }
+}
+
+/// Everyone else's deaths, per hero they played.
+pub fn population_death_timeline(conn: &Connection, scope: &Scope) -> Rows<HashMap<i64, PopulationDeaths>> {
+    // The games and their deaths take the same filters, so deaths per game is honest.
+    let grouped = |select: &str, deaths: &str, group_by: &str| {
+        let mut sql = Sql::new(
+            format!(
+                "SELECT v.hero_id, {select} FROM match_players v JOIN matches m ON m.match_id = v.match_id {deaths} \
+                 WHERE v.account_id != ? AND m.game_mode = ? AND m.duration_s > 0"
+            ),
+            [scope.account_id.into(), scope.game_mode.clone().into()],
+        );
+        sql.push(baseline_time_clause(scope, "m"))
+            .push(baseline_badge_clause(scope, "v.team", "m"))
+            .push_text(&format!(" GROUP BY {group_by}"));
+        sql
+    };
+    let games = grouped("COUNT(*)", "", "v.hero_id");
+    let mut by_hero: HashMap<i64, PopulationDeaths> = query_all(conn, &games.text, &games.params, |row| {
+        Ok((row.get(0)?, PopulationDeaths { games: row.get(1)?, by_minute: HashMap::new() }))
+    })?
+    .into_iter()
+    .collect();
+    let deaths = grouped(
+        "ke.game_time_s / 60 AS minute, COUNT(*)",
+        "JOIN kill_events ke ON ke.match_id = v.match_id AND ke.victim_slot = v.player_slot \
+         AND ke.game_time_s IS NOT NULL",
+        "v.hero_id, minute",
     );
-    sql.push(baseline_time_clause(scope, "m"))
-        .push(baseline_badge_clause(scope, "v.team", "m"))
-        .push_text(" GROUP BY minute");
-    let by_minute = query_all(conn, &sql.text, &sql.params, |row| Ok((row.get(0)?, row.get(1)?)))?;
-    // The same player-games as the deaths above, so deaths per game is honest.
-    Ok(PopulationDeaths { games: population_size(conn, scope)?.games, by_minute: by_minute.into_iter().collect() })
+    let deaths: Vec<(i64, i64, i64)> =
+        query_all(conn, &deaths.text, &deaths.params, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    for (hero_id, minute, deaths) in deaths {
+        by_hero.entry(hero_id).or_default().by_minute.insert(minute, deaths);
+    }
+    Ok(by_hero)
 }
