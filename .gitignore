@@ -41,3 +41,7 @@ Thumbs.db
 .idea/
 # Rust
 target/
+
+# Build caches
+.vite/
+*.tsbuildinfo

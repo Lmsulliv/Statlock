@@ -30,3 +30,6 @@ spikes/
 scripts/
 docs/
 .claude
+
+# TypeScript build cache from a local build.
+frontend/*.tsbuildinfo
