@@ -172,7 +172,7 @@ describe('App routes', () => {
     const fn = mockFetch({ ...baseRoutes, '/api/matchups': [] })
     renderWithProviders(<App />, { route: '/matchups?hero_id=5&badge_min=30' })
 
-    expect(await screen.findByText('Matchups across all heroes')).toBeInTheDocument()
+    expect(await screen.findByText('Matchups as Haze')).toBeInTheDocument()
     const call = fn.mock.calls.map((c) => String(c[0])).find((u) => u.includes('/api/matchups'))
     expect(call).toContain('hero_id=5')
     expect(call).toContain('badge_min=30')

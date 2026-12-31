@@ -171,7 +171,7 @@ describe('ItemPage', () => {
     mockFetch(routes())
     open()
     const who = await card('Who buys it, and when')
-    await userEvent.click(who.getByRole('columnheader', { name: /Average purchase time/ }))
+    await userEvent.click(who.getByRole('button', { name: /Average purchase time/ }))
     expect(who.getAllByRole('row')[1]).toHaveTextContent('Haze')
   })
 

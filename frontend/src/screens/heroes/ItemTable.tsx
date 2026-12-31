@@ -6,6 +6,7 @@ import { IntervalBar } from '../../components/IntervalBar'
 import { ItemLink } from '../../components/ItemLink'
 import { SampleSize } from '../../components/SampleSize'
 import { VERDICT_ORDER } from '../../components/verdict'
+import { SortableTh, type Sort } from '../../components/SortableTh'
 import { VerdictBadge } from '../../components/VerdictBadge'
 import { fmtTiming } from '../../format'
 
@@ -92,7 +93,7 @@ export function ItemTable({
   rows: ItemRow[]
   baselineName?: string // the comparison group, when it isn't the default
 }) {
-  const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({
+  const [sort, setSort] = useState<Sort<SortKey>>({
     key: 'name',
     dir: 'asc',
   })
@@ -131,50 +132,18 @@ export function ItemTable({
     <table className="data-table wide-table">
       <thead>
         <tr>
-          {COLUMNS.map((c) => {
-            const active = sort.key === c.key
-            const alsoActive = c.also !== undefined && sort.key === c.also.key
-            const caret = sort.dir === 'asc' ? '▲' : '▼'
-            return (
-              <th
-                key={c.key}
-                title={c.title}
-                aria-sort={
-                  active || alsoActive
-                    ? sort.dir === 'asc'
-                      ? 'ascending'
-                      : 'descending'
-                    : 'none'
-                }
-                className={
-                  (c.key === 'name' ? 'col-hero ' : '') +
-                  (c.key === 'winrate' ? 'col-interval ' : '') +
-                  'th-sortable' +
-                  (active || alsoActive ? ' active' : '')
-                }
-                onClick={() => onHeader(c.key)}
-              >
-                {c.key === 'global' ? `${baselineName} baseline` : c.label}
-                <span className="sort-caret">{active ? caret : ''}</span>
-                {/* Second sort key in the same cell, for the value drawn on the
-                    bar. stopPropagation so it doesn't also trigger the th's own
-                    sort, which wraps the rest of the cell. */}
-                {c.also && (
-                  <span
-                    className={alsoActive ? 'th-split active' : 'th-split'}
-                    title={c.also.title}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onHeader(c.also!.key)
-                    }}
-                  >
-                    · {c.also.label}
-                    <span className="sort-caret">{alsoActive ? caret : ''}</span>
-                  </span>
-                )}
-              </th>
-            )
-          })}
+          {COLUMNS.map((c) => (
+            <SortableTh
+              key={c.key}
+              column={c.key === 'global' ? { ...c, label: `${baselineName} baseline` } : c}
+              also={c.also && { ...c.also, label: `· ${c.also.label}` }}
+              sort={sort}
+              onSort={onHeader}
+              className={
+                c.key === 'name' ? 'col-hero' : c.key === 'winrate' ? 'col-interval' : undefined
+              }
+            />
+          ))}
         </tr>
       </thead>
       <tbody>

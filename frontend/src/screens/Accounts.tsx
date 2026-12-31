@@ -6,16 +6,10 @@ import { AccountProgressCard } from '../components/AccountProgressCard'
 import { EmptyState } from '../components/EmptyState'
 import { InlineRename } from '../components/InlineRename'
 import { QueryBoundary } from '../components/QueryBoundary'
-
-const fmtTime = (iso: string | null) => {
-  if (!iso) return 'not yet'
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
-}
+import { fmtDateTime } from '../format'
 
 // Turn a failed mutation into a human sentence. An unparseable id (400), a lost
-// login (401), and hitting the per-user account cap (409) each have one meaning,
-// so they get our own wording. A 403 has two -- a stale session/CSRF token, or a
+// login (401) each have one meaning, so they get our own wording. A 403 has two -- a stale session/CSRF token, or a
 // server with writes not enabled (DEADLOCK_OPEN_WRITES unset) -- so the server's
 // own detail wins there, as it does for anything else it explains. Only with no
 // explanation at all (network failure, plain-text 500) do we guess the backend.
@@ -25,8 +19,6 @@ function errorMessage(error: unknown): string {
       return "That doesn’t look like an account id, SteamID64, or profile URL."
     if (error.status === 401)
       return 'Please log in to manage accounts.'
-    if (error.status === 409)
-      return 'You’ve reached the limit of 5 tracked accounts per user.'
     if (error.status === 403)
       return error.detail ?? 'Your session looks stale. Reload the page and log in again.'
   }
@@ -107,13 +99,12 @@ function AddAccountForm() {
       {add.isSuccess && (
         <>
           <p className="state-ok">
-            Queued account {add.data.account_id}. Analyzing your recent matches
-            now.
+            Queued account {add.data.account_id}. The worker looks up its matches
+            next, and progress shows here once it has.
           </p>
-          {/* Live progress: the card polls /api/accounts/{id}/progress and shows
-              a bar advancing within seconds, then removes itself once analysis
-              catches up. Renders nothing until the first poll returns counts, so
-              the line above covers that brief gap. */}
+          {/* Live progress: the card polls /api/accounts/{id}/progress, and
+              removes itself once analysis catches up. It renders nothing until
+              matches are known, so the line above covers that gap. */}
           <AccountProgressCard accountId={add.data.account_id} />
         </>
       )}
@@ -143,7 +134,7 @@ function SyncPanel() {
               <div className="muted">matches fetched</div>
             </div>
             <div>
-              <div className="sync-num-sm">{fmtTime(s.last_discovery_at)}</div>
+              <div className="sync-num-sm">{fmtDateTime(s.last_discovery_at ?? 'not yet')}</div>
               <div className="muted">last discovery</div>
             </div>
           </div>

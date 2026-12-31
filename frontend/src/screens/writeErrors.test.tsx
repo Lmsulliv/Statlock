@@ -70,6 +70,16 @@ describe('write error messages', () => {
     expect(await screen.findByText(/session looks stale/)).toBeInTheDocument()
   })
 
+  it('Accounts shows the server’s own account limit for a 409', async () => {
+    const limit = 'You can track at most 10 accounts.'
+    stubFetch({ '/api/accounts': [], '/api/sync-status': SYNC_STATUS }, async () =>
+      json({ detail: limit }, 409),
+    )
+    renderWithProviders(<Accounts />)
+    submitAccount()
+    expect(await screen.findByText(limit)).toBeInTheDocument()
+  })
+
   it('Accounts falls back to "is the backend running?" on a network failure', async () => {
     stubFetch({ '/api/accounts': [], '/api/sync-status': SYNC_STATUS }, async () => {
       throw new TypeError('Failed to fetch')

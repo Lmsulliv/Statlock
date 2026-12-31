@@ -1,8 +1,6 @@
-import { useLaning, useSyncStatus } from '../../api/queries'
-import { AnalysisUnlockProgress } from '../../components/AnalysisUnlockProgress'
-import { DemoProfileLink } from '../../components/DemoProfileLink'
-import { EmptyState } from '../../components/EmptyState'
+import { useLaning } from '../../api/queries'
 import { MetricScopeBlock } from '../../components/MetricScopeBlock'
+import { NoDataYet } from '../../components/NoDataYet'
 import { QueryBoundary } from '../../components/QueryBoundary'
 import { useBaselineGroup } from '../../scope/comparison'
 import type { Scope } from '../../scope/useScope'
@@ -57,42 +55,11 @@ export function LaningSection({ scope }: { scope: Scope }) {
   )
 }
 
-// When there are no rows, say why — using the live sync counts rather than a
-// blank table (presentation rule 5).
 function LaningEmpty() {
-  const sync = useSyncStatus()
   return (
-    <EmptyState title="No laning data to show yet.">
-      <p>
-        Your net worth, last hits, denies, and deaths at the 10-minute mark for
-        each hero, next to the field's baseline, will appear here.
-      </p>
-      <AnalysisUnlockProgress feature="Laning analysis" />
-      <QueryBoundary query={sync}>
-        {(s) => (
-          <>
-            <p>
-              {s.fetched.toLocaleString()} matches fetched ·{' '}
-              {s.queue_depth.toLocaleString()} queued ·{' '}
-              {s.unavailable.toLocaleString()} unavailable.
-            </p>
-            {s.fetched === 0 ? (
-              <p>
-                The worker hasn't ingested any matches yet. Add an account with{' '}
-                <code>statlock ingest add-account &lt;id&gt; --self</code>, run{' '}
-                <code>statlock ingest run-daemon</code>, and come back in an hour.
-              </p>
-            ) : (
-              <p>
-                Matches are ingested, but none fall in the current scope. Try
-                widening the rank range, switching the era, or changing the game
-                mode.
-              </p>
-            )}
-          </>
-        )}
-      </QueryBoundary>
-      <DemoProfileLink />
-    </EmptyState>
+    <NoDataYet title="No laning data to show yet." feature="Laning analysis">
+      Your net worth, last hits, denies, and deaths at the 10-minute mark for
+      each hero, next to the field's baseline, will appear here.
+    </NoDataYet>
   )
 }

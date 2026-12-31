@@ -1,9 +1,8 @@
+import { fmtNum, fmtPct } from '../format'
 import { VERDICT_FLOOR } from './verdict'
 
 // Shared table-cell formatters for Matchups and Items, so the two tables render
 // thin samples and missing baselines the same way.
-
-const fmtPct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)}%`)
 
 const fmtDelta = (x: number | null) =>
   x === null ? '—' : `${x > 0 ? '+' : ''}${Math.round(x * 100)} pts`
@@ -46,9 +45,6 @@ export function BaselineCell({ rate, matches }: { rate: number | null; matches: 
 }
 
 // ── Continuous-metric cells (Performance screen) ─────────────────────────────
-
-const fmtNum = (x: number | null) =>
-  x === null ? '—' : x.toLocaleString(undefined, { maximumFractionDigits: 2 })
 
 // A continuous-metric delta in raw units (e.g. +50 souls/min), signed. Muted
 // below the stats floor, like DeltaCell, because a gap off 1–2 games is noise.

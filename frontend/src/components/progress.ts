@@ -11,7 +11,8 @@ import type { AccountProgress } from '../api/types'
 //   history, so "12 of 50" tracks the window rather than every game ever played.
 // - "backfill": the recent window is done but older matches are still loading.
 //   The denominator is `known` (every discovery summary held).
-// - "done": analysis has caught up; nothing left to show.
+// - "done": nothing is pending. Not `analyzed === known`: matches that are unavailable or
+//   were never queued stay unanalyzed, and the coverage line reports those.
 export type ProgressPhase = 'recent' | 'backfill' | 'done'
 
 export interface ProgressCounts {
@@ -28,7 +29,7 @@ export function progressCounts(p: AccountProgress): ProgressCounts {
       phase: 'recent',
     }
   }
-  if (p.backfill_pending > 0 || p.analyzed < p.known) {
+  if (p.backfill_pending > 0) {
     return { done: p.analyzed, total: p.known, phase: 'backfill' }
   }
   return { done: p.analyzed, total: p.known, phase: 'done' }

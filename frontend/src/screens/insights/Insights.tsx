@@ -4,6 +4,7 @@ import { SectionNav, type SectionNavItem } from '../../components/SectionNav'
 import { GAME_MODE_NORMAL, useScope } from '../../scope/useScope'
 import { DeathsSection } from './DeathsSection'
 import { PlayersSection } from './PlayersSection'
+import { scrollWhileLoading } from './scrollWhileLoading'
 import { SessionsSection } from './SessionsSection'
 
 type SectionId = 'deaths' | 'sessions' | 'players'
@@ -31,10 +32,8 @@ export function Insights() {
   }
 
   useEffect(() => {
-    if (section && section in refs) {
-      // Optional call: jsdom (the test runner's DOM) doesn't implement it.
-      refs[section as SectionId].current?.scrollIntoView?.({ block: 'start' })
-    }
+    const target = section && section in refs ? refs[section as SectionId].current : null
+    return target ? scrollWhileLoading(target) : undefined
     // refs is stable per render; only the section drives the scroll.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section])

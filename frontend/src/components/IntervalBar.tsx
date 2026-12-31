@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Verdict } from '../api/types'
+import { fmtPct, fmtPctExact } from '../format'
 import { InfoTip } from './InfoTip'
 import { INTERVAL_TIP, VERDICT_TONE } from './verdict'
 
@@ -29,9 +30,7 @@ interface Props {
 
 const clamp = (x: number) => Math.max(0, Math.min(1, x))
 // The tooltip's win rates carry one more digit than the label on the bar.
-const pctExact = (x: number | null) => (x === null ? '—' : `${(x * 100).toFixed(1)}%`)
 const overGames = (n: number) => `over ${n.toLocaleString()} ${n === 1 ? 'game' : 'games'}`
-const pctLabel = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)}%`)
 
 // Win rate (or a continuous metric) rendered as a 95% confidence interval: a bar
 // with whiskers, never a bare number (presentation rule 1). Tiny samples produce
@@ -55,8 +54,8 @@ export function IntervalBar({
   extraTip,
 }: Props) {
   const tone = VERDICT_TONE[verdict]
-  const fmt = format ?? pctLabel
-  const exact = format ?? pctExact
+  const fmt = format ?? fmtPct
+  const exact = format ?? fmtPctExact
 
   // Map a raw value to its 0..1 position on the bar: identity for win rates,
   // linear within [min, max] for a continuous domain.

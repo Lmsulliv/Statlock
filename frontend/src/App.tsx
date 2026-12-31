@@ -1,11 +1,14 @@
 import { NavLink, Route, Routes, matchPath, useLocation } from 'react-router-dom'
-import { useCanEditEras, useCanManage } from './api/useCanManage'
+import { useCanManage, useIsAdmin } from './api/useCanManage'
 import { AuthControls } from './components/AuthControls'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { Glossary } from './components/Glossary'
 import { HeaderMenu } from './components/HeaderMenu'
+import { NotFound } from './components/NotFound'
 import { RedirectWithScope } from './components/RedirectWithScope'
 import { NeedsAccount } from './components/SignedOutLanding'
 import { SyncIndicator } from './components/SyncIndicator'
+import { parseId } from './format'
 import { PlayerProvider, useBasePath, withBasePath, type PlayerPin } from './player/PlayerContext'
 import { PlayerGate } from './player/PlayerGate'
 import { ScopeBar } from './scope/ScopeBar'
@@ -40,12 +43,12 @@ export function App() {
   // owner-facing app (pin === null).
   const match = matchPath('/player/:accountId/*', pathname)
   const pin: PlayerPin | null = match
-    ? { accountId: Number(match.params.accountId), basePath: `/player/${match.params.accountId}` }
+    ? { accountId: parseId(match.params.accountId), basePath: `/player/${match.params.accountId}` }
     : null
 
   return (
     <PlayerProvider pin={pin}>
-      <AppChrome pinned={pin !== null} />
+      <AppChrome pin={pin} />
     </PlayerProvider>
   )
 }
@@ -59,7 +62,8 @@ export function App() {
 // /player/:id/heroes public mount.
 const isWideScreen = (pathname: string) => /(^|\/)heroes(\/|$)/.test(pathname)
 
-function AppChrome({ pinned }: { pinned: boolean }) {
+function AppChrome({ pin }: { pin: PlayerPin | null }) {
+  const pinned = pin !== null
   // Carry the scope query string across navigation, so switching screens keeps
   // the active scope (and the URL stays bookmarkable on every screen).
   const { search, pathname } = useLocation()
@@ -93,42 +97,45 @@ function AppChrome({ pinned }: { pinned: boolean }) {
         </div>
       </header>
 
-      <ScopeBar />
+      {/* A /player address without a real id has no account to print a scope for. */}
+      {!Number.isNaN(pin?.accountId) && <ScopeBar />}
 
       <main className="app-main">
         {/* Two mounts of the same screen table. The public profile route wraps it
             in PlayerGate (profile header + not-tracked fallback); everything else
             is the normal app. Descendant <Routes> in ScreenRoutes match the splat
             remainder, so one relative table serves both. */}
-        <Routes>
-          {/* The two screens a private or untracked profile doesn't blank: the item list,
-              and what an item does and who buys it, are not about the account. */}
-          <Route
-            path="/player/:accountId/items"
-            element={
-              <PlayerGate publicContent={<Items />}>
-                <Items />
-              </PlayerGate>
-            }
-          />
-          <Route
-            path="/player/:accountId/items/:itemId"
-            element={
-              <PlayerGate publicContent={<ItemPage publicOnly />}>
-                <ItemPage />
-              </PlayerGate>
-            }
-          />
-          <Route
-            path="/player/:accountId/*"
-            element={
-              <PlayerGate>
-                <ScreenRoutes />
-              </PlayerGate>
-            }
-          />
-          <Route path="/*" element={<ScreenRoutes />} />
-        </Routes>
+        <ErrorBoundary resetKey={pathname}>
+          <Routes>
+            {/* The two screens a private or untracked profile doesn't blank: the item list,
+                and what an item does and who buys it, are not about the account. */}
+            <Route
+              path="/player/:accountId/items"
+              element={
+                <PlayerGate publicContent={<Items />}>
+                  <Items />
+                </PlayerGate>
+              }
+            />
+            <Route
+              path="/player/:accountId/items/:itemId"
+              element={
+                <PlayerGate publicContent={<ItemPage publicOnly />}>
+                  <ItemPage />
+                </PlayerGate>
+              }
+            />
+            <Route
+              path="/player/:accountId/*"
+              element={
+                <PlayerGate>
+                  <ScreenRoutes />
+                </PlayerGate>
+              }
+            />
+            <Route path="/*" element={<ScreenRoutes />} />
+          </Routes>
+        </ErrorBoundary>
       </main>
 
       {/* Data-source attribution; deliberately on every screen, public or not. */}
@@ -150,7 +157,7 @@ function AppChrome({ pinned }: { pinned: boolean }) {
 // under either mount.
 function ScreenRoutes() {
   const canManage = useCanManage()
-  const canEditEras = useCanEditEras()
+  const canEditEras = useIsAdmin()
   return (
     <Routes>
       <Route path="matches/:matchId" element={<MatchDetail />} />
@@ -186,6 +193,7 @@ function ScreenRoutes() {
           enforces the gate on every write. */}
       {canManage && <Route path="accounts" element={<Accounts />} />}
       {canEditEras && <Route path="eras" element={<Eras />} />}
+      <Route path="*" element={<NotFound />} />
     </Routes>
   )
 }

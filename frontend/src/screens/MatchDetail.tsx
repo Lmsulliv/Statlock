@@ -1,4 +1,5 @@
 import { Link, useLocation, useParams } from 'react-router-dom'
+import { isNotFound } from '../api/client'
 import { useMatchDetail } from '../api/queries'
 import type {
   AbilityLevelUp,
@@ -13,18 +14,13 @@ import { HeroIcon } from '../components/HeroIcon'
 import { ItemLink } from '../components/ItemLink'
 import { QueryBoundary } from '../components/QueryBoundary'
 import { SectionNav, type SectionNavItem } from '../components/SectionNav'
-import { fmtClock, gameModeLabel } from '../format'
+import { fmtClock, fmtDateTime, gameModeLabel, parseId } from '../format'
 import { useHref } from '../player/PlayerContext'
 import { useScope } from '../scope/useScope'
 
-const fmtDateTime = (iso: string) => {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
-}
-
 export function MatchDetail() {
   const { matchId } = useParams()
-  const id = Number(matchId)
+  const id = parseId(matchId)
   const { scope } = useScope()
   const { search } = useLocation()
   const href = useHref()
@@ -38,7 +34,13 @@ export function MatchDetail() {
         ← Back to Overview
       </Link>
       <h1 className="screen-title">Match detail</h1>
-      <QueryBoundary query={detail}>{(data) => <MatchBody data={data} />}</QueryBoundary>
+      {Number.isNaN(id) || isNotFound(detail.error) ? (
+        <EmptyState title="Match not found">
+          <p>No match with this id is known here.</p>
+        </EmptyState>
+      ) : (
+        <QueryBoundary query={detail}>{(data) => <MatchBody data={data} />}</QueryBoundary>
+      )}
     </section>
   )
 }

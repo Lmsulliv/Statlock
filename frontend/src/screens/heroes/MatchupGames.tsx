@@ -2,7 +2,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { useMatchupGames } from '../../api/queries'
 import type { MatchupGame, MatchupRow } from '../../api/types'
 import { QueryBoundary } from '../../components/QueryBoundary'
-import { fmtClock, fmtDay } from '../../format'
+import { fmtClock, fmtMatchDay } from '../../format'
 import { useHref } from '../../player/PlayerContext'
 import type { Scope } from '../../scope/useScope'
 
@@ -40,7 +40,7 @@ function GameLink({ game }: { game: MatchupGame }) {
           {[game.kills, game.deaths, game.assists].map((n) => n ?? '—').join('/')}
         </span>
         <span className="muted">{fmtClock(game.duration_s)}</span>
-        <span className="muted">{fmtDay(game.start_time)}</span>
+        <span className="muted">{fmtMatchDay(game.start_time)}</span>
       </Link>
     </li>
   )

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { ApiError } from '../api/client'
+import { isNotFound } from '../api/client'
 import { useEffectiveAccountId, useItemPage, useItemUse } from '../api/queries'
 import type {
   BoughtAgainst,
@@ -18,8 +18,9 @@ import { IntervalBar } from '../components/IntervalBar'
 import { ItemLink } from '../components/ItemLink'
 import { QueryBoundary } from '../components/QueryBoundary'
 import { SampleSize } from '../components/SampleSize'
+import { SortableTh, type Sort } from '../components/SortableTh'
 import { VerdictBadge } from '../components/VerdictBadge'
-import { fmtClock, fmtDay, fmtTiming } from '../format'
+import { fmtClock, fmtDay, fmtPctExact, fmtTiming, parseId } from '../format'
 import { useHref } from '../player/PlayerContext'
 import { NO_GROUP } from '../scope/comparison'
 import { GAME_MODE_NORMAL, useScope } from '../scope/useScope'
@@ -31,7 +32,7 @@ import { eraName, rankSpans } from './itemCoverage'
 // from a public endpoint and render for everyone; `publicOnly` leaves out the last where
 // the profile can't be shown.
 export function ItemPage({ publicOnly = false }: { publicOnly?: boolean }) {
-  const itemId = Number(useParams().itemId)
+  const itemId = parseId(useParams().itemId)
   const { scope } = useScope()
   const { search } = useLocation()
   const href = useHref()
@@ -39,8 +40,7 @@ export function ItemPage({ publicOnly = false }: { publicOnly?: boolean }) {
   const page = useItemPage(scope, itemId)
   const showUse = !publicOnly && accountId !== null && scope.gameMode === GAME_MODE_NORMAL
 
-  const unknown =
-    !Number.isInteger(itemId) || (page.error instanceof ApiError && page.error.status === 404)
+  const unknown = Number.isNaN(itemId) || isNotFound(page.error)
   return (
     <section>
       <Link to={{ pathname: href('/items'), search }} className="back-link">
@@ -178,8 +178,6 @@ function WhoBuysIt({ item, population }: { item: ItemReference; population: Item
   )
 }
 
-const pct = (x: number | null) => (x === null ? '—' : `${(x * 100).toFixed(1)}%`)
-
 type BuyerKey = 'hero_name' | 'buy_rate' | 'games' | 'avg_purchase_s'
 
 const BUYER_COLUMNS: { key: BuyerKey; label: string; title?: string }[] = [
@@ -195,20 +193,21 @@ const BUYER_COLUMNS: { key: BuyerKey; label: string; title?: string }[] = [
 
 function BuyersTable({ rows }: { rows: ItemBuyer[] }) {
   // null keeps the server's ranking.
-  const [sort, setSort] = useState<{ key: BuyerKey; dir: 1 | -1 } | null>(null)
+  const [sort, setSort] = useState<Sort<BuyerKey> | null>(null)
   const sorted = useMemo(() => {
     if (sort === null) return rows
     return [...rows].sort((a, b) => {
       const [x, y] = [a[sort.key], b[sort.key]]
       if (x === null || y === null) return Number(x === null) - Number(y === null)
-      return sort.dir * (typeof x === 'string' ? x.localeCompare(String(y)) : x - Number(y))
+      const order = typeof x === 'string' ? x.localeCompare(String(y)) : x - Number(y)
+      return sort.dir === 'asc' ? order : -order
     })
   }, [rows, sort])
   // Names and times read best ascending, so they start that way.
   const onHeader = (key: BuyerKey) =>
     setSort((s) => {
-      if (s?.key === key) return { key, dir: s.dir === 1 ? -1 : 1 }
-      return { key, dir: key === 'hero_name' || key === 'avg_purchase_s' ? 1 : -1 }
+      if (s?.key === key) return { key, dir: s.dir === 'asc' ? 'desc' : 'asc' }
+      return { key, dir: key === 'hero_name' || key === 'avg_purchase_s' ? 'asc' : 'desc' }
     })
 
   return (
@@ -216,21 +215,15 @@ function BuyersTable({ rows }: { rows: ItemBuyer[] }) {
       <table className="data-table">
         <thead>
           <tr>
-            {BUYER_COLUMNS.map((c) => {
-              const active = sort?.key === c.key
-              return (
-                <th
-                  key={c.key}
-                  title={c.title}
-                  aria-sort={active ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}
-                  className={`th-sortable${c.key === 'hero_name' ? ' col-hero' : ''}${active ? ' active' : ''}`}
-                  onClick={() => onHeader(c.key)}
-                >
-                  {c.label}
-                  <span className="sort-caret">{active ? (sort.dir === 1 ? '▲' : '▼') : ''}</span>
-                </th>
-              )
-            })}
+            {BUYER_COLUMNS.map((c) => (
+              <SortableTh
+                key={c.key}
+                column={c}
+                sort={sort}
+                onSort={onHeader}
+                className={c.key === 'hero_name' ? 'col-hero' : undefined}
+              />
+            ))}
           </tr>
         </thead>
         <tbody>
@@ -242,7 +235,7 @@ function BuyersTable({ rows }: { rows: ItemBuyer[] }) {
                   {h.hero_name}
                 </span>
               </td>
-              <td>{pct(h.buy_rate)}</td>
+              <td>{fmtPctExact(h.buy_rate)}</td>
               <td className="muted">
                 {h.buyers?.toLocaleString()} of {h.games.toLocaleString()}
               </td>
@@ -419,7 +412,7 @@ function YourUse({ itemId, name, accountId }: { itemId: number; name: string; ac
 function UseBody({ use, name }: { use: ItemUse; name: string }) {
   if (use.games === 0) return <p className="muted">No analyzed games at this scope yet.</p>
   const total = `${use.games.toLocaleString()} analyzed ${use.games === 1 ? 'game' : 'games'}`
-  const interval = `95% interval: ${pct(use.ci_low)} to ${pct(use.ci_high)}`
+  const interval = `95% interval: ${fmtPctExact(use.ci_low)} to ${fmtPctExact(use.ci_high)}`
   if (use.buyers === 0)
     return (
       <p>
@@ -430,7 +423,7 @@ function UseBody({ use, name }: { use: ItemUse; name: string }) {
   return (
     <>
       <p className="muted improve-hint">
-        You bought it in {use.buyers.toLocaleString()} of your {total} at this scope: {pct(use.buy_rate)} (
+        You bought it in {use.buyers.toLocaleString()} of your {total} at this scope: {fmtPctExact(use.buy_rate)} (
         {interval}). {compared && 'The dashed line on each bar is how often players at the ranks covered above buy it on that hero. '}
         Buying an item more or less often is not good or bad in itself, so the bars have no verdict.
       </p>
