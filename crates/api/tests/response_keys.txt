@@ -65,6 +65,7 @@ matchups: [].global_matches
 matchups: [].global_rate
 matchups: [].kills_by_them_on_you
 matchups: [].kills_by_you_on_them
+matchups: [].left_out_games
 matchups: [].raw_delta
 matchups: [].verdict
 matchups: [].verdict_reason
@@ -79,6 +80,7 @@ performance: rows[].hero_name
 performance: rows[].metrics
 performance: rows[].metrics[].baseline_games
 performance: rows[].metrics[].baseline_mean
+performance: rows[].metrics[].baseline_players
 performance: rows[].metrics[].ci_high
 performance: rows[].metrics[].ci_low
 performance: rows[].metrics[].delta
@@ -87,6 +89,7 @@ performance: rows[].metrics[].games_needed
 performance: rows[].metrics[].higher_is_better
 performance: rows[].metrics[].key
 performance: rows[].metrics[].label
+performance: rows[].metrics[].left_out_games
 performance: rows[].metrics[].mean
 performance: rows[].metrics[].priority
 performance: rows[].metrics[].verdict
@@ -99,6 +102,7 @@ laning: [].hero_name
 laning: [].metrics
 laning: [].metrics[].baseline_games
 laning: [].metrics[].baseline_mean
+laning: [].metrics[].baseline_players
 laning: [].metrics[].ci_high
 laning: [].metrics[].ci_low
 laning: [].metrics[].delta
@@ -107,6 +111,7 @@ laning: [].metrics[].games_needed
 laning: [].metrics[].higher_is_better
 laning: [].metrics[].key
 laning: [].metrics[].label
+laning: [].metrics[].left_out_games
 laning: [].metrics[].mean
 laning: [].metrics[].priority
 laning: [].metrics[].verdict
@@ -116,10 +121,13 @@ trends: granularity
 trends: metrics
 trends: metrics[].baseline
 trends: metrics[].baseline_games
+trends: metrics[].baseline_players
 trends: metrics[].higher_is_better
 trends: metrics[].key
 trends: metrics[].label
+trends: metrics[].left_out_games
 trends: metrics[].points
+trends: metrics[].points[].baseline
 trends: metrics[].points[].ci_high
 trends: metrics[].points[].ci_low
 trends: metrics[].points[].enough_data
@@ -149,6 +157,7 @@ death-patterns: games
 death-patterns: timeline
 death-patterns: timeline[].baseline_games
 death-patterns: timeline[].baseline_mean
+death-patterns: timeline[].baseline_players
 death-patterns: timeline[].ci_high
 death-patterns: timeline[].ci_low
 death-patterns: timeline[].deaths
@@ -156,18 +165,22 @@ death-patterns: timeline[].delta
 death-patterns: timeline[].games
 death-patterns: timeline[].games_needed
 death-patterns: timeline[].label
+death-patterns: timeline[].left_out_games
 death-patterns: timeline[].mean
 death-patterns: timeline[].minute
 death-patterns: timeline[].priority
 death-patterns: timeline[].verdict
 death-patterns: timeline[].verdict_reason
+death-patterns: timeline_left_out_games
 death-patterns: total_deaths
 improvement: across_heroes
+improvement: comparisons
+improvement: comparisons.total
+improvement: comparisons.watch_by_chance
 improvement: confirmed_strengths
 improvement: confirmed_strengths[] (empty in the test data)
 improvement: confirmed_weaknesses
 improvement: confirmed_weaknesses[].adjusted_rate
-improvement: confirmed_weaknesses[].avg_purchase_s
 improvement: confirmed_weaknesses[].ci_high
 improvement: confirmed_weaknesses[].ci_low
 improvement: confirmed_weaknesses[].delta
@@ -175,17 +188,12 @@ improvement: confirmed_weaknesses[].enemy_hero_id
 improvement: confirmed_weaknesses[].enemy_hero_image_url
 improvement: confirmed_weaknesses[].enemy_hero_name
 improvement: confirmed_weaknesses[].games
-improvement: confirmed_weaknesses[].global_avg_purchase_s
 improvement: confirmed_weaknesses[].global_matches
 improvement: confirmed_weaknesses[].global_rate
-improvement: confirmed_weaknesses[].hero_id
-improvement: confirmed_weaknesses[].item_id
-improvement: confirmed_weaknesses[].item_image_url
-improvement: confirmed_weaknesses[].item_name
 improvement: confirmed_weaknesses[].kills_by_them_on_you
 improvement: confirmed_weaknesses[].kills_by_you_on_them
 improvement: confirmed_weaknesses[].kind
-improvement: confirmed_weaknesses[].purchase_timing_delta_s
+improvement: confirmed_weaknesses[].left_out_games
 improvement: confirmed_weaknesses[].raw_delta
 improvement: confirmed_weaknesses[].subject
 improvement: confirmed_weaknesses[].verdict
@@ -198,26 +206,7 @@ improvement: summary
 improvement: summary.strengths
 improvement: summary.strengths.confirmed
 improvement: summary.strengths.entries
-improvement: summary.strengths.entries[].adjusted_rate
-improvement: summary.strengths.entries[].association
-improvement: summary.strengths.entries[].ci_high
-improvement: summary.strengths.entries[].ci_low
-improvement: summary.strengths.entries[].delta
-improvement: summary.strengths.entries[].enemy_hero_id
-improvement: summary.strengths.entries[].enemy_hero_image_url
-improvement: summary.strengths.entries[].enemy_hero_name
-improvement: summary.strengths.entries[].games
-improvement: summary.strengths.entries[].global_matches
-improvement: summary.strengths.entries[].global_rate
-improvement: summary.strengths.entries[].kills_by_them_on_you
-improvement: summary.strengths.entries[].kills_by_you_on_them
-improvement: summary.strengths.entries[].kind
-improvement: summary.strengths.entries[].raw_delta
-improvement: summary.strengths.entries[].subject
-improvement: summary.strengths.entries[].verdict
-improvement: summary.strengths.entries[].verdict_reason
-improvement: summary.strengths.entries[].winrate
-improvement: summary.strengths.entries[].wins
+improvement: summary.strengths.entries[] (empty in the test data)
 improvement: summary.strengths.leaning
 improvement: summary.work_on
 improvement: summary.work_on.confirmed
@@ -231,18 +220,23 @@ improvement: summary.work_on.entries[].delta
 improvement: summary.work_on.entries[].enemy_hero_id
 improvement: summary.work_on.entries[].enemy_hero_image_url
 improvement: summary.work_on.entries[].enemy_hero_name
+improvement: summary.work_on.entries[].field_winrate
+improvement: summary.work_on.entries[].field_winrate_without
 improvement: summary.work_on.entries[].games
 improvement: summary.work_on.entries[].global_avg_purchase_s
 improvement: summary.work_on.entries[].global_matches
 improvement: summary.work_on.entries[].global_rate
+improvement: summary.work_on.entries[].hero_games
 improvement: summary.work_on.entries[].hero_id
 improvement: summary.work_on.entries[].hero_name
+improvement: summary.work_on.entries[].hero_winrate
 improvement: summary.work_on.entries[].item_id
 improvement: summary.work_on.entries[].item_image_url
 improvement: summary.work_on.entries[].item_name
 improvement: summary.work_on.entries[].kills_by_them_on_you
 improvement: summary.work_on.entries[].kills_by_you_on_them
 improvement: summary.work_on.entries[].kind
+improvement: summary.work_on.entries[].left_out_games
 improvement: summary.work_on.entries[].purchase_timing_delta_s
 improvement: summary.work_on.entries[].raw_delta
 improvement: summary.work_on.entries[].subject
@@ -260,17 +254,22 @@ improvement: watch_list[].delta
 improvement: watch_list[].enemy_hero_id
 improvement: watch_list[].enemy_hero_image_url
 improvement: watch_list[].enemy_hero_name
+improvement: watch_list[].field_winrate
+improvement: watch_list[].field_winrate_without
 improvement: watch_list[].games
 improvement: watch_list[].global_avg_purchase_s
 improvement: watch_list[].global_matches
 improvement: watch_list[].global_rate
+improvement: watch_list[].hero_games
 improvement: watch_list[].hero_id
+improvement: watch_list[].hero_winrate
 improvement: watch_list[].item_id
 improvement: watch_list[].item_image_url
 improvement: watch_list[].item_name
 improvement: watch_list[].kills_by_them_on_you
 improvement: watch_list[].kills_by_you_on_them
 improvement: watch_list[].kind
+improvement: watch_list[].left_out_games
 improvement: watch_list[].purchase_timing_delta_s
 improvement: watch_list[].raw_delta
 improvement: watch_list[].subject
@@ -448,10 +447,14 @@ items: [].avg_purchase_s
 items: [].ci_high
 items: [].ci_low
 items: [].delta
+items: [].field_winrate
+items: [].field_winrate_without
 items: [].games
 items: [].global_avg_purchase_s
 items: [].global_matches
 items: [].global_rate
+items: [].hero_games
+items: [].hero_winrate
 items: [].item_id
 items: [].item_image_url
 items: [].item_name
@@ -513,13 +516,24 @@ item page: population.coverage.eras[].missing[].reason
 item page: population.coverage.eras[].missing[].renamed_at
 item page: population.coverage.eras[].started_at
 item page: population.coverage.eras[].used
-item page: population.coverage.eras[].used[] (empty in the test data)
+item page: population.coverage.eras[].used[].badge_max
+item page: population.coverage.eras[].used[].badge_min
+item page: population.coverage.eras[].used[].earlier_name
+item page: population.coverage.eras[].used[].name
+item page: population.coverage.eras[].used[].renamed_at
 item page: population.coverage.games_in_scope
 item page: population.coverage.games_used
 item page: population.coverage.share
 item page: population.floor
 item page: population.heroes
-item page: population.heroes[] (empty in the test data)
+item page: population.heroes[].avg_purchase_s
+item page: population.heroes[].buy_rate
+item page: population.heroes[].buyers
+item page: population.heroes[].games
+item page: population.heroes[].hero_id
+item page: population.heroes[].hero_image_url
+item page: population.heroes[].hero_name
+item page: population.heroes[].rank_status
 item page: population.not_applied
 item page: population.not_applied[] (empty in the test data)
 item page: population.reason
@@ -543,10 +557,14 @@ item use: heroes[].item.avg_purchase_s
 item use: heroes[].item.ci_high
 item use: heroes[].item.ci_low
 item use: heroes[].item.delta
+item use: heroes[].item.field_winrate
+item use: heroes[].item.field_winrate_without
 item use: heroes[].item.games
 item use: heroes[].item.global_avg_purchase_s
 item use: heroes[].item.global_matches
 item use: heroes[].item.global_rate
+item use: heroes[].item.hero_games
+item use: heroes[].item.hero_winrate
 item use: heroes[].item.item_id
 item use: heroes[].item.item_image_url
 item use: heroes[].item.item_name
@@ -575,7 +593,11 @@ popular items: coverage.eras[].missing[].reason
 popular items: coverage.eras[].missing[].renamed_at
 popular items: coverage.eras[].started_at
 popular items: coverage.eras[].used
-popular items: coverage.eras[].used[] (empty in the test data)
+popular items: coverage.eras[].used[].badge_max
+popular items: coverage.eras[].used[].badge_min
+popular items: coverage.eras[].used[].earlier_name
+popular items: coverage.eras[].used[].name
+popular items: coverage.eras[].used[].renamed_at
 popular items: coverage.games_in_scope
 popular items: coverage.games_used
 popular items: coverage.share
@@ -583,7 +605,16 @@ popular items: games
 popular items: games_minimum
 popular items: games_needed
 popular items: items
-popular items: items[] (empty in the test data)
+popular items: items[].buy_rate
+popular items: items[].buyers
+popular items: items[].ci_high
+popular items: items[].ci_low
+popular items: items[].games
+popular items: items[].image_url
+popular items: items[].item_id
+popular items: items[].name
+popular items: items[].population_buy_rate
+popular items: items[].population_games
 popular items: popular_count
 popular items: popular_share
 popular items: population_games
