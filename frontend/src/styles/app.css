@@ -1797,6 +1797,11 @@ a.btn {
   margin-bottom: 18px;
 }
 
+/* No list title above this hint to tuck it under, only the heading itself. */
+.improve-wins .improve-heading + .improve-hint {
+  margin-top: 4px;
+}
+
 /* The win-condition rows carry two lines (label + readout), so align the badge
    to the top rather than centering it on a wrapped block. */
 .improve-win {

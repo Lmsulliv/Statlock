@@ -82,7 +82,9 @@ const HERO_SECTIONS: HeroSection[] = [
     hint: (c) => (
       <>
         Win rate with each item on {c.heroName}, plus how your purchase timing
-        compares to everyone else — the timing column is independent of win rate.
+        compares to everyone else — the timing column is independent of win rate. “Expected”
+        allows for how good you are on this hero, and the interval is about the gap to it,
+        so it is narrower than one for the win rate alone.
       </>
     ),
     body: (c) => <ItemsBody {...c} />,
