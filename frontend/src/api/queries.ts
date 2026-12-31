@@ -4,6 +4,7 @@ import type { Scope } from '../scope/useScope'
 import { deleteJson, fetchJson, postJson, putJson, scopeParams } from './client'
 import { useBoundedPoll } from './polling'
 import type {
+  BaselineCoverage,
   AccountCoverage,
   AccountName,
   AccountProgress,
@@ -59,6 +60,7 @@ export const SCOPED_QUERIES = [
   'recurring-players',
   'match',
   'scope-window',
+  'baseline-coverage',
   'scope-comparison',
 ]
 
@@ -351,6 +353,13 @@ export function useScopeWindow(scope: Scope) {
     enabled: scope.dateWindow !== null,
     refetchInterval: 5 * 60 * 1000,
   })
+}
+
+// What the stored matchup and item baselines are made of. The tables are bare lists that
+// can't carry it.
+export function useBaselineCoverage(scope: Scope) {
+  const params = ownParams(scope, 'in_lane', 'compare_to')
+  return useQuery(scopedQuery<BaselineCoverage>('baseline-coverage', '/api/baseline-coverage', params))
 }
 
 // Who the baselines describe when comparing with the bracket above, for the

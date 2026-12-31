@@ -42,6 +42,20 @@ describe('verdict wording for a thin baseline', () => {
     expect(verdictLabel('not_enough_data', 2, 'no_comparison')).toBe('No comparison')
   })
 
+  it.each([
+    ['few_players', 'Too few other players'],
+    ['always_bought', 'Too few games without it'],
+    ['no_hero_baseline', 'No comparison yet'],
+  ] as const)('words %s as "%s", whatever my sample', (reason, label) => {
+    expect(verdictLabel('not_enough_data', 200, reason, null)).toBe(label)
+  })
+
+  // A digest entry's own interval can miss the baseline and still not be confirmed.
+  it('does not claim that a digest hint touches the baseline', () => {
+    expect(verdictTip('leaning_weakness', 40)).toContain('the range still touches it')
+    expect(verdictTip('leaning_weakness', 40, 0, undefined, true)).not.toContain('touches')
+  })
+
 })
 
 // Slice 2.4 (presentation-spec scenario 63).

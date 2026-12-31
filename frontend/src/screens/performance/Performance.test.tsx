@@ -61,6 +61,31 @@ describe('Performance', () => {
     expect(screen.getAllByText('Not tracked in Street Brawl')).toHaveLength(1)
   })
 
+  it('Over time draws the baseline of each point, not one flat line', async () => {
+    const point = (label: string, value: number, baseline: number) => ({
+      label, n: 20, value, ci_low: null, ci_high: null, baseline, enough_data: true,
+    })
+    mockFetch({
+      ...baseRoutes,
+      '/api/trends': {
+        ...emptyTrends,
+        metrics: [{
+          key: 'kills', label: 'Kills', higher_is_better: true, tracked: true, baseline: 6,
+          baseline_games: 40, left_out_games: 4, verdict: 'not_enough_data', verdict_reason: null,
+          points: [point('Jun 1', 5, 4), point('Jun 2', 5, 6)],
+        }],
+      },
+    })
+    const { container } = renderWithProviders(<Performance segment="trends" />, {
+      route: '/performance/trends',
+    })
+    expect(await screen.findByText(/4 games are left out/)).toBeInTheDocument()
+    const heights = container.querySelector('.sparkline-baseline')!.getAttribute('points')!
+      .split(' ').map((xy) => Number(xy.split(',')[1]))
+    expect(heights).toHaveLength(2)
+    expect(heights[0]).toBeGreaterThan(heights[1]) // SVG's y grows downward
+  })
+
   it('Over time takes its verdict from the server, never from the gap', async () => {
     // Every value is above its baseline; only the verdicts differ.
     const metric = (key: string, verdict: string, verdict_reason: string | null = null) => ({

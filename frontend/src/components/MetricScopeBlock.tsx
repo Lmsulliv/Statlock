@@ -4,6 +4,7 @@ import { MetricBaselineCell, NumberDeltaCell } from './cells'
 import { DirectionMarker } from './DirectionMarker'
 import { HeroIcon } from './HeroIcon'
 import { IntervalBar } from './IntervalBar'
+import { LeftOutNote, mostLeftOut } from './LeftOutNote'
 import { SampleSize } from './SampleSize'
 import { VerdictBadge } from './VerdictBadge'
 
@@ -102,6 +103,7 @@ export function MetricScopeBlock({
         </tbody>
       </table>
       </div>
+      <LeftOutNote games={mostLeftOut(row.metrics)} />
     </div>
   )
 }

@@ -18,7 +18,8 @@ export const GLOSSARY = {
     meaning:
       'What your number is compared with. In most tables that is how other players did; on ' +
       'your hero list, hero records, sessions and recurring players it is your own overall ' +
-      'win rate. In tables, ↑ means your number is above it and ↓ below it.',
+      'win rate. Other players’ numbers are weighted to the heroes and eras you played, and ' +
+      'their game count is what that mix is worth. In tables, ↑ means your number is above it and ↓ below it.',
   },
   scope: {
     term: 'Scope',

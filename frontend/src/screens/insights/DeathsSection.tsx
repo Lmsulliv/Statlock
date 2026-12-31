@@ -3,9 +3,10 @@ import type { DeathPatternsResponse, DeathTimelineBin } from '../../api/types'
 import { KillCountCell } from '../../components/cells'
 import { EmptyState } from '../../components/EmptyState'
 import { HeroIcon } from '../../components/HeroIcon'
+import { LeftOutNote } from '../../components/LeftOutNote'
 import { NoDataYet } from '../../components/NoDataYet'
 import { QueryBoundary } from '../../components/QueryBoundary'
-import { NO_COMPARISON_TIP, thinBaselineNote, VERDICT_TONE } from '../../components/verdict'
+import { NO_COMPARISON_TIP, REASON_TIP, thinBaselineNote, VERDICT_TONE } from '../../components/verdict'
 import { fmtNum } from '../../format'
 import { useBaselineGroup } from '../../scope/comparison'
 import { useScope, type Scope } from '../../scope/useScope'
@@ -22,7 +23,7 @@ export function DeathsSection({ scope }: { scope: Scope }) {
         counts, with the games you faced them for context, and no verdict, because
         there's no baseline for "how often a hero should kill you". And when in the
         game you die: deaths per game in each minute, next to the live average of
-        everyone else at this scope. Fewer deaths than the field is good, so a bin
+        everyone else on the heroes you played at this scope. Fewer deaths than the field is good, so a bin
         below the baseline reads as a strength; a minute with no one else's data to
         compare against stays neutral.
       </p>
@@ -120,6 +121,7 @@ function DeathsBody({ data }: { data: DeathPatternsResponse }) {
       <TimingChart bins={data.timeline} />
       <TimelineBaselineNote bins={data.timeline} />
       <ThinBaselineNote bins={data.timeline} />
+      <LeftOutNote games={data.timeline_left_out_games} />
     </>
   )
 }
@@ -145,6 +147,8 @@ function TimelineBaselineNote({ bins }: { bins: DeathTimelineBin[] }) {
 // said once under the chart rather than per bar (the server sets the flag).
 function ThinBaselineNote({ bins }: { bins: DeathTimelineBin[] }) {
   const { scope } = useScope()
+  if (bins.some((b) => b.verdict_reason === 'few_players'))
+    return <p className="muted deaths-note">{REASON_TIP.few_players}</p>
   const thin = bins.find((b) => b.verdict_reason === 'thin_baseline')
   if (!thin) return null
   return <p className="muted deaths-note">{thinBaselineNote(thin.baseline_games, scope)}</p>

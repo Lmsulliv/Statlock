@@ -53,7 +53,7 @@ const winCondition = {
   key: 'won_lane', label: 'Won the lane', description: 'Net worth above the field baseline',
   met: { n: 10, wins: 8, rate: 0.8, ci_low: 0.5, ci_high: 0.9 },
   not_met: { n: 10, wins: 2, rate: 0.2, ci_low: 0.1, ci_high: 0.5 },
-  gap: 0.6, tier: 'clear',
+  gap: 0.6, gap_low: 0.05, gap_high: 0.9,
 }
 const digestEntry = { ...matchupRow, kind: 'matchup', subject: 'Lash' }
 const digest = {

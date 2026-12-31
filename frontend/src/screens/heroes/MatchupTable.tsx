@@ -65,7 +65,7 @@ const COLUMNS: Column[] = [
   {
     key: 'global',
     label: 'Global baseline',
-    title: 'The baseline win rate across all tracked games at this scope.',
+    title: 'How other players do in the same matchups at this scope, weighted to the heroes and eras you played. The game count is what that mix is worth.',
   },
   {
     key: 'verdict',
@@ -154,7 +154,9 @@ export function MatchupTable({
     return out
   }, [rows, sort])
 
+  const leftOut = sorted.filter((r) => (r.left_out_games ?? 0) > 0)
   return (
+    <>
     <div className="table-scroll">
     <table className="data-table wide-table">
       <thead>
@@ -252,5 +254,12 @@ export function MatchupTable({
       </tbody>
     </table>
     </div>
+    {leftOut.length > 0 && (
+      <p className="muted digest-note">
+        Games on heroes with no baseline against an enemy are left out:{' '}
+        {leftOut.map((r) => `${r.enemy_hero_name} ${r.left_out_games}`).join(', ')}.
+      </p>
+    )}
+    </>
   )
 }
