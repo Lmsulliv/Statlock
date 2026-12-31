@@ -201,7 +201,7 @@ CREATE TABLE account_rank_history ( -- Tracked accounts only; per-player ranks f
     PRIMARY KEY (account_id, match_id)
 );
 
-CREATE INDEX idx_mp_account ON match_players(account_id);
+CREATE INDEX idx_mp_account_match ON match_players(account_id, match_id);  -- replaced idx_mp_account in v28
 CREATE INDEX idx_mp_hero    ON match_players(hero_id);
 
 CREATE TABLE match_item_purchases (
@@ -241,31 +241,35 @@ Notes:
 ## Global baselines (from the Analytics API)
 
 ```sql
+-- Schema v28. The keys start with what every read names, the snapshot and its eras.
+-- WITHOUT ROWID stores the rows in key order (see "Baseline keys" below).
 CREATE TABLE baseline_hero_matchups (
     snapshot_id     INTEGER NOT NULL,
+    era_id          INTEGER NOT NULL DEFAULT 0,   -- 0 = all-time baseline
+    same_lane       INTEGER NOT NULL DEFAULT 0,   -- 0 = overall, 1 = same-lane
+    badge_min       INTEGER NOT NULL DEFAULT 0,   -- one decade bracket of badges
+    badge_max       INTEGER NOT NULL DEFAULT 116,
     hero_id         INTEGER NOT NULL,
     enemy_hero_id   INTEGER NOT NULL,
-    era_id          INTEGER,            -- NULL = all-time baseline
-    badge_min INTEGER,               -- finest bracket the API offers
-    badge_max INTEGER,
     wins            INTEGER NOT NULL,
     matches         INTEGER NOT NULL,   -- sample size: keep it, never store only the %
     fetched_at      TEXT NOT NULL,
-    PRIMARY KEY (snapshot_id, hero_id, enemy_hero_id, era_id, rank_bracket)
-);
+    PRIMARY KEY (snapshot_id, era_id, same_lane, badge_min, badge_max, hero_id, enemy_hero_id)
+) WITHOUT ROWID;
 
 CREATE TABLE baseline_hero_item_stats (
     snapshot_id     INTEGER NOT NULL,
+    era_id          INTEGER NOT NULL DEFAULT 0,
     hero_id         INTEGER NOT NULL,
     item_id         INTEGER NOT NULL,
-    era_id          INTEGER,
-    rank_bracket    TEXT,
+    badge_min       INTEGER NOT NULL DEFAULT 0,
+    badge_max       INTEGER NOT NULL DEFAULT 116,
     wins            INTEGER NOT NULL,
     matches         INTEGER NOT NULL,
     avg_purchase_s  REAL,               -- purchase timing baseline
     fetched_at      TEXT NOT NULL,
-    PRIMARY KEY (snapshot_id, hero_id, item_id, era_id, rank_bracket)
-);
+    PRIMARY KEY (snapshot_id, era_id, hero_id, item_id, badge_min, badge_max)
+) WITHOUT ROWID;
 
 -- v26: how many games each hero played. The denominator of an item's buy rate.
 CREATE TABLE baseline_hero_totals (
@@ -303,6 +307,18 @@ CREATE TABLE baseline_fetch_failures (
 Two rules here. First: **store wins and matches, never just a win rate.** You need the raw counts to compute confidence intervals and to do Bayesian shrinkage of your personal stats toward the global prior. A percentage alone throws that information away.
 
 Second, and it's the same idea wearing different clothes: **fetch baselines at the finest rank bracket the API offers, and build coarser scopes by summing counts.** An "all ranks" baseline is `SUM(wins) / SUM(matches)` across brackets; an "Archon through Oracle" baseline is the same sum over a subset. This only works because rule one preserved the counts, and it means the baseline tables support the exact same flexible scoping (single bracket, custom range, everything) as your personal data without any extra fetching.
+
+### Baseline keys (schema v28)
+
+Both keys used to begin `(snapshot, hero, ...)`, so reading one era of the matchups walked all of them. An index can only skip to the rows that match its *leading* columns, and every query names a snapshot and its eras, so those now lead. Matchups are read for all heroes at one lane setting, items for one hero, which decides the third column.
+
+A normal SQLite table stores its rows by a hidden `rowid`, and its key as a second tree pointing at them. `WITHOUT ROWID` makes the key itself the storage order: the key is stored once, and a range of it is one run of pages. On a copy of the real data it was as fast as a normal table with the same key and 50 MB smaller.
+
+Rows of older snapshots were kept. Nothing reads them (every query takes the newest snapshot), and with the snapshot first in the key they no longer slow a read.
+
+The same migration dropped four indexes: `idx_ls_match_slot`, `idx_dts_match_victim` and `idx_mp_account` each repeated the start of a longer index on the same table, and no query looked anything up by `idx_ae_account_hero`.
+
+The worker's nightly maintenance runs `PRAGMA optimize`, which keeps the counts SQLite's query planner uses to choose between indexes (ingestion-spec, Loop 3).
 
 ### Buy rate: the denominator (schema v26)
 

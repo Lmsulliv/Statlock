@@ -234,6 +234,10 @@ once per day (e.g. 4 a.m.):
 
     refresh heroes / items from assets API
 
+    -- let SQLite recount what its query planner relies on, only for tables that
+    -- grew a lot since last time (sampled, so well under a second)
+    PRAGMA optimize
+
     log a one-line summary:
         "discovered X, fetched Y, failed Z, backfill B, unavailable W, queue depth Q"
 ```
