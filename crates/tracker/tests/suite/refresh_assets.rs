@@ -34,7 +34,7 @@ fn a_failed_request_is_archived_and_stops_the_refresh() {
     client.add("/assets/heroes", [status(503, "down")]);
     let error = refresh_assets(&db, &client, now()).unwrap_err();
     assert_eq!(error.to_string(), "heroes request failed: HTTP 503");
-    assert_eq!(db.count("SELECT COUNT(*) FROM raw_api_responses WHERE body = 'down'"), 1);
+    assert_eq!(db.archived_bodies(), ["down"]);
     assert_eq!(client.calls().len(), 1);
 }
 
@@ -53,5 +53,5 @@ fn a_body_that_is_not_json_is_archived_first() {
     let (db, client) = (TestDb::new(), FakeClient::new());
     client.add("/assets/heroes", [ok("<html>")]);
     assert!(matches!(refresh_assets(&db, &client, now()), Err(Error::Json { what: "heroes", .. })));
-    assert_eq!(db.count("SELECT COUNT(*) FROM raw_api_responses WHERE body = '<html>'"), 1);
+    assert_eq!(db.archived_bodies(), ["<html>"]);
 }

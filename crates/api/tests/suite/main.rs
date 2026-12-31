@@ -27,6 +27,7 @@ mod live_baseline_cache;
 mod manual_refresh;
 mod match_detail;
 mod matchup_view;
+mod metric_baseline;
 mod owner_gating;
 mod performance;
 mod presentation;

@@ -1,8 +1,10 @@
 //! The one-time archive clean-ups. Pruning deletes only bodies that `matches` also
-//! holds, both do nothing on a second run, and both work in batches.
+//! holds, compressing changes no body, and each does nothing on a second run.
 
-use ingest::maintenance::archive::{BATCH_SIZE, compress_legacy_raw_json, prune_metadata_archive};
-use tracker::http::BASE_URL;
+use ingest::maintenance::archive::{
+    BATCH_SIZE, compress_legacy_raw_json, compress_response_archive, prune_metadata_archive,
+};
+use tracker::http::{BASE_URL, archive_response};
 use tracker::rawstore;
 use tracker::testing::TestDb;
 
@@ -99,18 +101,57 @@ fn compress_converts_legacy_rows_without_changing_the_text() {
     store_match(&db, 100, body);
     assert_eq!(stored_body(&db, 100), ("text".into(), Some(body.into())));
 
-    assert_eq!(compress_legacy_raw_json(&db, BATCH_SIZE).unwrap(), 1);
+    assert_eq!(compress_legacy_raw_json(&db).unwrap(), 1);
 
     assert_eq!(stored_body(&db, 100), ("blob".into(), Some(body.into())));
 }
 
 #[test]
-fn compress_is_idempotent_and_continues_across_batches() {
+fn compress_is_idempotent() {
     let db = TestDb::new();
     for match_id in [100, 101, 102] {
         store_match(&db, match_id, r#"{"a": 1}"#);
     }
 
-    assert_eq!(compress_legacy_raw_json(&db, 2).unwrap(), 3);
-    assert_eq!(compress_legacy_raw_json(&db, 2).unwrap(), 0);
+    assert_eq!(compress_legacy_raw_json(&db).unwrap(), 3);
+    assert_eq!(compress_legacy_raw_json(&db).unwrap(), 0);
+}
+
+const TEXT_BODIES: &str = "SELECT COUNT(*) FROM raw_api_responses WHERE typeof(body) = 'text'";
+
+/// Rows from before the archive was compressed are TEXT, next to new BLOB ones.
+#[test]
+fn compress_archive_converts_the_old_responses_and_changes_no_body() {
+    let db = TestDb::new();
+    let url = format!("{BASE_URL}/v1/assets/heroes");
+    for _ in 0..2 {
+        archive(&db, &url, 200);
+    }
+    archive_response(&db, &url, 503, "down", JUNE).unwrap();
+    let before = (archived(&db), db.archived_bodies());
+    assert_eq!(db.count(TEXT_BODIES), 2);
+
+    assert_eq!(compress_response_archive(&db).unwrap(), 2);
+    assert_eq!(db.count(TEXT_BODIES), 0);
+    assert_eq!((archived(&db), db.archived_bodies()), before);
+    assert_eq!(compress_response_archive(&db).unwrap(), 0);
+}
+
+/// Stopped half way, it keeps the finished rows, and the next run does the rest.
+#[test]
+fn compress_archive_carries_on_after_an_interruption() {
+    let db = TestDb::new();
+    for status in [200, 201, 202] {
+        archive(&db, "http://x", status);
+    }
+    db.execute_batch(
+        "CREATE TRIGGER stop BEFORE UPDATE ON raw_api_responses WHEN old.status_code = 201
+         BEGIN SELECT RAISE(ABORT, 'interrupted'); END",
+    )
+    .unwrap();
+    assert!(compress_response_archive(&db).is_err());
+    assert_eq!(db.count(TEXT_BODIES), 2);
+
+    db.execute_batch("DROP TRIGGER stop").unwrap();
+    assert_eq!(compress_response_archive(&db).unwrap(), 2);
 }

@@ -156,11 +156,11 @@ CREATE TABLE matches (
 
 > **`raw_json` storage.** This column IS the raw archive for a successful metadata
 > response (hard rule 2, as amended — the body is no longer duplicated into
-> `raw_api_responses`). It is stored **zlib-compressed** (a metadata body is
+> `raw_api_responses`, whose bodies are compressed the same way). It is stored **zlib-compressed** (a metadata body is
 > 1.2–1.6 MB): the value is written as a BLOB even though the column type is
 > `TEXT`, which SQLite's dynamic typing allows with no migration. Legacy rows
 > predating compression remain plain TEXT; the `compress-raw-json` maintenance
-> task converts them in batches. Always read this column through
+> task converts them one by one. Always read this column through
 > `tracker::rawstore::load`, which transparently handles both forms —
 > **SQL-level `json_each(raw_json)` / `json_extract` no longer work on compressed
 > rows.** Migration 005 (which walks `raw_json` in SQL) is unaffected: it only
@@ -201,7 +201,7 @@ CREATE TABLE account_rank_history ( -- Tracked accounts only; per-player ranks f
     PRIMARY KEY (account_id, match_id)
 );
 
-CREATE INDEX idx_mp_account ON match_players(account_id);
+CREATE INDEX idx_mp_account_match ON match_players(account_id, match_id);  -- replaced idx_mp_account in v28
 CREATE INDEX idx_mp_hero    ON match_players(hero_id);
 
 CREATE TABLE match_item_purchases (
@@ -241,31 +241,35 @@ Notes:
 ## Global baselines (from the Analytics API)
 
 ```sql
+-- Schema v28. The keys start with what every read names, the snapshot and its eras.
+-- WITHOUT ROWID stores the rows in key order (see "Baseline keys" below).
 CREATE TABLE baseline_hero_matchups (
     snapshot_id     INTEGER NOT NULL,
+    era_id          INTEGER NOT NULL DEFAULT 0,   -- 0 = all-time baseline
+    same_lane       INTEGER NOT NULL DEFAULT 0,   -- 0 = overall, 1 = same-lane
+    badge_min       INTEGER NOT NULL DEFAULT 0,   -- one decade bracket of badges
+    badge_max       INTEGER NOT NULL DEFAULT 116,
     hero_id         INTEGER NOT NULL,
     enemy_hero_id   INTEGER NOT NULL,
-    era_id          INTEGER,            -- NULL = all-time baseline
-    badge_min INTEGER,               -- finest bracket the API offers
-    badge_max INTEGER,
     wins            INTEGER NOT NULL,
     matches         INTEGER NOT NULL,   -- sample size: keep it, never store only the %
     fetched_at      TEXT NOT NULL,
-    PRIMARY KEY (snapshot_id, hero_id, enemy_hero_id, era_id, rank_bracket)
-);
+    PRIMARY KEY (snapshot_id, era_id, same_lane, badge_min, badge_max, hero_id, enemy_hero_id)
+) WITHOUT ROWID;
 
 CREATE TABLE baseline_hero_item_stats (
     snapshot_id     INTEGER NOT NULL,
+    era_id          INTEGER NOT NULL DEFAULT 0,
     hero_id         INTEGER NOT NULL,
     item_id         INTEGER NOT NULL,
-    era_id          INTEGER,
-    rank_bracket    TEXT,
+    badge_min       INTEGER NOT NULL DEFAULT 0,
+    badge_max       INTEGER NOT NULL DEFAULT 116,
     wins            INTEGER NOT NULL,
     matches         INTEGER NOT NULL,
     avg_purchase_s  REAL,               -- purchase timing baseline
     fetched_at      TEXT NOT NULL,
-    PRIMARY KEY (snapshot_id, hero_id, item_id, era_id, rank_bracket)
-);
+    PRIMARY KEY (snapshot_id, era_id, hero_id, item_id, badge_min, badge_max)
+) WITHOUT ROWID;
 
 -- v26: how many games each hero played. The denominator of an item's buy rate.
 CREATE TABLE baseline_hero_totals (
@@ -303,6 +307,18 @@ CREATE TABLE baseline_fetch_failures (
 Two rules here. First: **store wins and matches, never just a win rate.** You need the raw counts to compute confidence intervals and to do Bayesian shrinkage of your personal stats toward the global prior. A percentage alone throws that information away.
 
 Second, and it's the same idea wearing different clothes: **fetch baselines at the finest rank bracket the API offers, and build coarser scopes by summing counts.** An "all ranks" baseline is `SUM(wins) / SUM(matches)` across brackets; an "Archon through Oracle" baseline is the same sum over a subset. This only works because rule one preserved the counts, and it means the baseline tables support the exact same flexible scoping (single bracket, custom range, everything) as your personal data without any extra fetching.
+
+### Baseline keys (schema v28)
+
+Both keys used to begin `(snapshot, hero, ...)`, so reading one era of the matchups walked all of them. An index can only skip to the rows that match its *leading* columns, and every query names a snapshot and its eras, so those now lead. Matchups are read for all heroes at one lane setting, items for one hero, which decides the third column.
+
+A normal SQLite table stores its rows by a hidden `rowid`, and its key as a second tree pointing at them. `WITHOUT ROWID` makes the key itself the storage order: the key is stored once, and a range of it is one run of pages. On a copy of the real data it was as fast as a normal table with the same key and 50 MB smaller.
+
+Rows of older snapshots were kept. Nothing reads them (every query takes the newest snapshot), and with the snapshot first in the key they no longer slow a read.
+
+The same migration dropped four indexes: `idx_ls_match_slot`, `idx_dts_match_victim` and `idx_mp_account` each repeated the start of a longer index on the same table, and no query looked anything up by `idx_ae_account_hero`.
+
+The worker's nightly maintenance runs `PRAGMA optimize`, which keeps the counts SQLite's query planner uses to choose between indexes (ingestion-spec, Loop 3).
 
 ### Buy rate: the denominator (schema v26)
 
@@ -818,7 +834,11 @@ Two keeps nearly every game. Longer paths would describe only the long matches. 
 
 ### Caching the live baselines
 
-Because the Performance and Laning baselines `AVG` over *every* `match_players` / `laning_stats` row, they slow down linearly as matches accumulate, so `crates/api/src/cache.rs` memoizes them (`cached_baseline_performance` / `cached_baseline_laning`) in a version-gated LRU separate from the snapshot-baseline cache. Its invalidation token is **`queries::reference::ingest_version` = `MAX(match_id)`** (O(1) on the integer primary key, moves on every ingest), paired with a **5-minute TTL floor** so a burst of ingestion doesn't churn the cache — a population mean over thousands of matches doesn't meaningfully move with one more game. Unlike the snapshot cache, the key includes `account_id` (the live baseline *excludes* the scoped account — "you vs the field"). Both caches key on the eras the baseline actually covers, not the raw era selection, so a date window never reuses another scope's baseline, while two windows over the same eras share one entry. Caveat: a `reprocess-archive` backfill rewrites `kill_events` (the `lane_deaths` metric) without moving `MAX(match_id)`, so a stale `lane_deaths` mean survives until the floor lapses or a real match ingests.
+Because the Performance and Laning baselines `AVG` over *every* `match_players` / `laning_stats` row, they slow down linearly as matches accumulate, so `crates/api/src/cache.rs` memoizes them (`cached_baseline_performance` / `cached_baseline_laning`) in a version-gated LRU separate from the snapshot-baseline cache. Its invalidation token is **`queries::reference::ingest_version`**, four cheap values read together: the number of matches (moves on every ingest; `MAX(match_id)` would not, because the queue is drained newest first and an import mostly adds older matches), `MAX(event_id)` of `kill_events` (`reprocess-archive` replaces each match's kills, and AUTOINCREMENT never reuses an id), the `last_reprocess_at` stamp that `reprocess-archive` leaves in `worker_meta` when it ends (covers matches without a kill), and `MAX(era_id)` (confirming an era moves matches between eras). It is paired with a **5-minute TTL floor** so a burst of ingestion doesn't churn the cache — a population mean over thousands of matches doesn't meaningfully move with one more game. Unlike the snapshot cache, the key includes `account_id` (the live baseline *excludes* the scoped account — "you vs the field"). Both caches key on the eras the baseline actually covers, not the raw era selection, so a date window never reuses another scope's baseline, while two windows over the same eras share one entry.
+
+**What an entry holds.** The Performance, Laning, early-death and death-timeline baselines are stored as sums *per hero* over every hero the population played (`MetricBaseline.by_hero`: a total and a count per metric), and the reader pools the heroes it needs. So the heroes are not in the key, and picking one hero on Improvement loads nothing new. The count is the number of games where that metric is *known*, and it is the metric's `baseline_games`: a mean over the 1,166 games that report denies is a sample of 1,166, even when 2,046 games are in scope.
+
+**One load per key.** Requests that miss the same key at the same moment share one load: the first runs it and the others wait for the result (often called *single flight*). Without this, four pages opened on a cold cache each ran the same scan.
 
 "Bought against" (`cached_bought_against`) shares this cache, one entry per item. Its key has no `account_id`, because it excludes nobody.
 

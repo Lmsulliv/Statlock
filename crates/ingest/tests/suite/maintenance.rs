@@ -473,6 +473,7 @@ fn maintenance_sweeps_expired_sessions() {
     seed_dead_and_live_session(&db);
 
     let summary = run_fast_maintenance(&db, &full_client(), &test_config(&db), &ManualClock::at(noon())).unwrap();
+    assert!(db.count("SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = 'items'") > 0, "the planner has statistics");
 
     assert_eq!(summary.expired_sessions, 1);
     assert_eq!(only_session(&db), "live");

@@ -12,7 +12,8 @@ use api::cache::{BaselineCache, LIVE_TTL};
 use api::queries::abilities::ability_path_population;
 use api::queries::ingest_version;
 use api::scope::Scope;
-use api::service::improvement::cached_baseline_early_deaths;
+use api::service::deaths::cached_population_deaths;
+use api::service::improvement::{cached_baseline_early_deaths, improvement};
 use api::service::item_page::cached_bought_against;
 use api::service::metrics::{cached_baseline_laning, cached_baseline_performance};
 use api::service::skill_order::cached_ability_paths;
@@ -33,6 +34,22 @@ fn ingest_match(world: &World, match_id: i64) {
 fn world_with_a_match() -> World {
     let world = World::empty();
     ingest_match(&world, 1);
+    world
+}
+
+/// One match of mine with a lane-end snapshot, which is what loads the baselines.
+fn world_with_my_match() -> World {
+    let world = world_with_a_match();
+    world.exec("INSERT INTO heroes(hero_id, name, fetched_at) VALUES (?, 'Wraith', 't')", [HERO]);
+    world.exec(
+        "INSERT INTO match_players(match_id, player_slot, account_id, hero_id, team, won) VALUES (1, 1, 1, ?, 0, 1)",
+        [HERO],
+    );
+    world.exec(
+        "INSERT INTO laning_stats(match_id, player_slot, net_worth, last_hits, denies, sampled_at_s)
+         VALUES (1, 1, 5000, 40, 5, 540)",
+        [],
+    );
     world
 }
 
@@ -68,11 +85,12 @@ fn different_kinds_never_share_a_key() {
     for _ in 0..2 {
         read_paths(&world, &account(1), 7);
         cached_bought_against(&world.ctx(), &account(1), 7).unwrap();
-        cached_baseline_performance(&world.ctx(), &account(1), &[7]).unwrap();
-        cached_baseline_laning(&world.ctx(), &account(1), &[7]).unwrap();
-        cached_baseline_early_deaths(&world.ctx(), &account(1), &[7]).unwrap();
+        cached_baseline_performance(&world.ctx(), &account(1)).unwrap();
+        cached_baseline_laning(&world.ctx(), &account(1)).unwrap();
+        cached_baseline_early_deaths(&world.ctx(), &account(1)).unwrap();
+        cached_population_deaths(&world.ctx(), &account(1)).unwrap();
     }
-    assert_eq!(hits_and_misses(&world), (5, 5));
+    assert_eq!(hits_and_misses(&world), (6, 6));
 }
 
 /// The population leaves out the scoped account, so two accounts can't share an entry.
@@ -94,14 +112,15 @@ fn every_field_the_population_filters_on_is_in_the_key() {
     assert_eq!(hits_and_misses(&world), (0, 1 + others.len() as u64));
 }
 
-/// The baseline of my overall row pools the heroes I played.
+/// A baseline holds every hero, so looking at one of them loads nothing new.
 #[test]
-fn the_heroes_i_played_are_in_the_performance_key() {
-    let world = world_with_a_match();
-    for heroes in [&[7][..], &[7, 8]] {
-        cached_baseline_performance(&world.ctx(), &account(1), heroes).unwrap();
-    }
-    assert_eq!(hits_and_misses(&world), (0, 2));
+fn choosing_a_hero_reuses_the_same_entries() {
+    let world = world_with_my_match();
+    let digest = |hero| improvement(&world.ctx(), &account(1), hero).unwrap();
+    digest(None);
+    let (_, misses) = hits_and_misses(&world);
+    digest(Some(HERO));
+    assert_eq!(hits_and_misses(&world).1, misses);
 }
 
 #[test]
@@ -121,6 +140,28 @@ fn a_new_match_invalidates() {
     ingest_match(&world, 2);
     read_paths(&world, &account(1), HERO);
     assert_eq!(hits_and_misses(&world), (1, 2));
+}
+
+/// The queue is drained newest first, so an import mostly adds matches older than the
+/// newest one. The other signals are for changes that add no match.
+#[test]
+fn every_change_to_the_population_invalidates() {
+    let changes = [
+        "INSERT INTO matches SELECT match_id - 1, start_time, duration_s, game_mode, winning_team, era_id,
+                                    average_badge_team0, average_badge_team1, raw_json, ingested_at FROM matches",
+        // reprocess-archive replaces a match's kills, here by the same ones
+        "DELETE FROM kill_events; INSERT INTO kill_events(match_id, game_time_s, victim_slot) VALUES (1, 60, 1)",
+        "INSERT INTO worker_meta(key, value) VALUES ('last_reprocess_at', '2026-06-21T00:00:00+00:00')",
+        "INSERT INTO patch_eras(label, started_at) VALUES ('new', '2027-01-01T00:00:00+00:00')",
+    ];
+    for change in changes {
+        let world = world_with_a_match();
+        world.exec("INSERT INTO kill_events(match_id, game_time_s, victim_slot) VALUES (1, 60, 1)", []);
+        read_paths(&world, &account(1), HERO);
+        world.db.execute_batch(change).unwrap();
+        read_paths(&world, &account(1), HERO);
+        assert_eq!(hits_and_misses(&world), (0, 2), "{change}");
+    }
 }
 
 #[test]

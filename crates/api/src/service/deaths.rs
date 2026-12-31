@@ -1,14 +1,17 @@
 //! Who kills you, and when in the game.
 
 use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::Serialize;
 use stats::deaths::{DEATH_TIMELINE_CAP_MIN, build_timeline};
 use stats::num::round_to;
 
 use super::common::empty_reason;
-use super::metrics::{MetricFields, image_of, metric_fields};
+use super::metrics::{MetricFields, image_of, live_baseline_key, metric_fields};
 use super::scoping::resolved;
+use crate::queries::deaths::PopulationDeaths;
 use crate::scope::Scope;
 use crate::{Ctx, Result, queries};
 
@@ -115,9 +118,16 @@ fn damage_sources(ctx: &Ctx<'_>, scope: &Scope) -> Result<Vec<DamageSource>> {
     Ok(rows)
 }
 
+/// Per hero.
+pub fn cached_population_deaths(ctx: &Ctx<'_>, scope: &Scope) -> Result<Arc<HashMap<i64, PopulationDeaths>>> {
+    ctx.caches.live.get_or_load(ctx.conn, live_baseline_key("death_timeline", scope), || {
+        Ok(queries::deaths::population_death_timeline(ctx.conn, scope)?)
+    })
+}
+
 fn timeline(ctx: &Ctx<'_>, scope: &Scope, games: i64) -> Result<Vec<DeathBin>> {
     let deaths = queries::deaths::personal_death_times(ctx.conn, scope)?;
-    let population = queries::deaths::population_death_timeline(ctx.conn, scope)?;
+    let population = PopulationDeaths::pooled(&*cached_population_deaths(ctx, scope)?);
     let empty = empty_reason(scope);
     let bins = build_timeline(games, &deaths, &population.by_minute, population.games, DEATH_TIMELINE_CAP_MIN);
     Ok(bins

@@ -12,6 +12,12 @@ use crate::time::parse_instant;
 /// How long a second writer waits for the first.
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The most memory one connection keeps database pages in, in KiB. A population scan
+/// revisits the same pages, and with SQLite's default of 2 MB it reads them again and
+/// again. More than 16 MB measured no faster. Pages are allocated as they are used, so a
+/// small query still costs little.
+const PAGE_CACHE_KIB: i64 = 16 * 1024;
+
 /// Open a SQLite connection with sane defaults.
 ///
 /// Foreign keys are OFF by default in SQLite and must be enabled per connection.
@@ -23,6 +29,8 @@ pub fn connect(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
     conn.busy_timeout(BUSY_TIMEOUT)?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", true)?;
+    // A negative size means KiB instead of pages.
+    conn.pragma_update(None, "cache_size", -PAGE_CACHE_KIB)?;
     // Queries are assembled from scope clauses, so there are more distinct
     // statements than the default cache of 16 holds.
     conn.set_prepared_statement_cache_capacity(64);

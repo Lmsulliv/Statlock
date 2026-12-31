@@ -138,6 +138,8 @@ fn archive_commands_report_their_work_and_mention_vacuum_only_when_useful() {
 
     assert!(run("compress-raw-json").ends_with(&format!("Compressed 1 legacy raw_json row(s).\n{hint}")));
     assert!(run("compress-raw-json").ends_with("Compressed 0 legacy raw_json row(s).\n"));
+    assert!(run("compress-archive").ends_with(&format!("Compressed 1 archived response(s).\n{hint}")));
+    assert!(run("compress-archive").ends_with("Compressed 0 archived response(s).\n"));
     let pruned = "duplicate metadata body(ies) from raw_api_responses.\n";
     assert!(run("prune-archive").ends_with(&format!("Pruned 1 {pruned}{hint}")));
     assert!(run("prune-archive").ends_with(&format!("Pruned 0 {pruned}")));
@@ -206,6 +208,29 @@ fn migrate_is_idempotent() {
     assert_eq!(first.lines().count(), STEPS.len());
     let second = cli.stdout(&["migrate", "new/folder/test.db"]);
     assert_eq!(second, format!("Already at schema version {}, nothing to do.\n", STEPS.len()));
+}
+
+/// A wrong database must stop the server at the start, not on the first page that needs a
+/// missing table.
+#[test]
+fn serve_refuses_a_database_of_another_version() {
+    let cli = Cli::new();
+    let refusal = |db: &str| {
+        let output = cli.command(&["serve", "--port", "0"]).env("DEADLOCK_DB", cli.path(db)).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{db}");
+        stderr(&output)
+    };
+    assert!(refusal("missing.db").contains("no database at"));
+    assert!(!cli.path("missing.db").exists());
+
+    let version = |db: &str, version: usize| {
+        let conn = tracker::db::connect(cli.path(db)).unwrap();
+        conn.pragma_update(None, "user_version", version as i64).unwrap();
+    };
+    version("old.db", STEPS.len() - 1);
+    assert!(refusal("old.db").contains("run `statlock migrate"));
+    version("new.db", STEPS.len() + 1);
+    assert!(refusal("new.db").contains("update the program"));
 }
 
 #[test]

@@ -11,6 +11,7 @@ use rusqlite::Connection;
 use crate::config::{Config, InvalidRate};
 use crate::paths::deadlock_stamp_path;
 use crate::ratelimit::TokenBucket;
+use crate::rawstore;
 
 pub const BASE_URL: &str = "https://api.deadlock-api.com";
 pub const USER_AGENT: &str = "deadlock-stat-tracker/0.2 (personal project)";
@@ -137,7 +138,8 @@ pub fn rate_limit_wait_s(response: &HttpResponse, default: f64) -> f64 {
     from_header().or_else(from_body).filter(|wait| wait.is_finite()).unwrap_or(default)
 }
 
-/// Hard rule 2: archive the raw response before any parsing, in its own commit.
+/// Hard rule 2: archive the raw response before any parsing, in its own commit. The body
+/// is compressed, so read it back through `rawstore::load`.
 pub fn archive_response(
     conn: &Connection,
     url: &str,
@@ -147,7 +149,7 @@ pub fn archive_response(
 ) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO raw_api_responses(url, status_code, body, fetched_at) VALUES (?, ?, ?, ?)",
-        (url, status, body, fetched_at),
+        (url, status, rawstore::dump(body), fetched_at),
     )?;
     Ok(())
 }

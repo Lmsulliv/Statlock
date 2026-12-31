@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use ingest::accounts::{NewAccount, add_account, to_account_id};
-use ingest::maintenance::archive::{BATCH_SIZE, COMPRESS_BATCH_SIZE, compress_legacy_raw_json, prune_metadata_archive};
+use ingest::maintenance::archive::{
+    BATCH_SIZE, compress_legacy_raw_json, compress_response_archive, prune_metadata_archive,
+};
 use ingest::maintenance::{queue_counts, queue_depth};
 use ingest::reprocess::reprocess_archive;
 use ingest::runner::{run_daemon, run_once};
@@ -52,6 +54,8 @@ pub enum IngestCommand {
     PruneArchive,
     /// Compress legacy uncompressed matches.raw_json rows
     CompressRawJson,
+    /// Compress legacy uncompressed raw_api_responses bodies
+    CompressArchive,
 }
 
 const VACUUM_HINT: &str = "Disk is reclaimed only by an offline VACUUM -- see docs/deploy.md.";
@@ -67,7 +71,8 @@ pub fn run(out: &mut dyn Write, args: IngestArgs, config: &Config, clock: &dyn C
         }
         IngestCommand::ReprocessArchive => reprocess(out, &conn, clock),
         IngestCommand::PruneArchive => prune(out, &conn),
-        IngestCommand::CompressRawJson => compress(out, &conn),
+        IngestCommand::CompressRawJson => compress(out, compress_legacy_raw_json(&conn)?, "legacy raw_json row(s)"),
+        IngestCommand::CompressArchive => compress(out, compress_response_archive(&conn)?, "archived response(s)"),
     }
 }
 
@@ -189,9 +194,8 @@ fn prune(out: &mut dyn Write, conn: &Connection) -> CliResult {
     Ok(())
 }
 
-fn compress(out: &mut dyn Write, conn: &Connection) -> CliResult {
-    let compressed = compress_legacy_raw_json(conn, COMPRESS_BATCH_SIZE)?;
-    writeln!(out, "Compressed {compressed} legacy raw_json row(s).")?;
+fn compress(out: &mut dyn Write, compressed: usize, what: &str) -> CliResult {
+    writeln!(out, "Compressed {compressed} {what}.")?;
     if compressed > 0 {
         writeln!(out, "{VACUUM_HINT}")?;
     }

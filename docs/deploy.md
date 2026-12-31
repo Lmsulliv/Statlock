@@ -88,24 +88,29 @@ boot before starting its process. Migration is idempotent, so:
 - the **worker** also migrates on startup (a harmless no-op re-run).
 
 On first boot you'll see `Migrated to schema version N ...` in the logs; on later
-boots, `Already at schema version N, nothing to do.` The DB lives on the
+boots, `Already at schema version N, nothing to do.` `statlock serve` itself never
+migrates: it refuses to start on a database of another version. The DB lives on the
 `deadlock-data` volume, so it survives `docker compose down` / `up`.
 
 ### Reclaiming disk after archive housekeeping (one-time)
 
 Match-metadata bodies (1.2–1.6 MB each) used to be stored twice — in
-`matches.raw_json` and in `raw_api_responses`. Two one-shot worker commands
-converge an existing database onto the deduplicated + compressed layout:
+`matches.raw_json` and in `raw_api_responses`, and every archived response used
+to be stored as plain text. Three one-shot worker commands converge an existing
+database onto the deduplicated + compressed layout:
 
 ```sh
-# 1. Compress any legacy uncompressed raw_json rows (batched, resumable).
+# 1. Compress any legacy uncompressed raw_json rows (resumable).
 docker compose run --rm worker statlock ingest --db /data/tracker.db compress-raw-json
 # 2. Delete the now-redundant duplicate metadata bodies from raw_api_responses.
 docker compose run --rm worker statlock ingest --db /data/tracker.db prune-archive
+# 3. Compress the archived responses that are left (resumable, deletes nothing).
+docker compose run --rm worker statlock ingest --db /data/tracker.db compress-archive
 ```
 
-Both are idempotent and safe to run on a live stack (they batch their writes so
-the API's writer lock never starves). **But deleting rows does not shrink the
+All three are idempotent and safe to run on a live stack: they write in small
+commits (one row each when compressing, and the compression itself happens
+before the write lock is taken), so the website's writes never wait long. **But deleting rows does not shrink the
 SQLite file** — freed pages are only reused internally. To actually return the
 disk to the OS you must run an **offline `VACUUM`**, which rewrites the whole
 file and therefore needs *exclusive* access (stop every writer first) and up to

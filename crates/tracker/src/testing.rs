@@ -54,6 +54,13 @@ impl TestDb {
     pub fn count(&self, sql: &str) -> i64 {
         self.conn.query_row(sql, [], |row| row.get(0)).unwrap_or_else(|e| panic!("{sql}: {e}"))
     }
+
+    /// The text of every archived response, oldest first.
+    pub fn archived_bodies(&self) -> Vec<String> {
+        let mut statement = self.conn.prepare("SELECT body FROM raw_api_responses ORDER BY id").expect("a valid query");
+        let bodies = statement.query_map([], |row| Ok(crate::rawstore::load(row.get_ref(0)?))).expect("a valid query");
+        bodies.map(|body| body.expect("a row").expect("a readable body").expect("NOT NULL")).collect()
+    }
 }
 
 impl Default for TestDb {

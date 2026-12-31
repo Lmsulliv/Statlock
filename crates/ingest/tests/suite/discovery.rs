@@ -97,15 +97,11 @@ fn discovery_twice_queues_no_duplicates() {
 fn the_raw_body_is_archived() {
     let db = tracked_db();
     // Archived even though it cannot be parsed.
-    for (n, body) in [(1, my_history()), (2, "not json".to_string())] {
+    for body in [my_history(), "not json".to_string()] {
         discover(&db, &history_client(&body));
-        let archived: String = db
-            .query_row("SELECT body FROM raw_api_responses WHERE url LIKE '%match-history' AND id = ?", [n], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(archived, body);
+        assert!(db.archived_bodies().contains(&body));
     }
+    assert_eq!(db.count("SELECT COUNT(*) FROM raw_api_responses WHERE url LIKE '%match-history'"), 2);
 }
 
 #[test]
@@ -151,7 +147,7 @@ fn a_failed_history_call_is_archived_and_is_not_a_sync() {
         let client = FakeClient::new();
         client.add("match-history", [status(code, "slow down")]);
         assert_eq!(discover(&db, &client), 0);
-        assert_eq!(db.count("SELECT COUNT(*) FROM raw_api_responses WHERE body = 'slow down'"), 1);
+        assert_eq!(db.archived_bodies(), ["slow down"]);
         assert_eq!(
             db.count("SELECT COUNT(*) FROM sync_state WHERE last_synced_at IS NULL AND last_match_id IS NULL"),
             1

@@ -1,7 +1,7 @@
-//! Compressed storage for matches.raw_json.
+//! Compressed storage for API responses: matches.raw_json and raw_api_responses.body.
 //!
-//! Metadata bodies run 1.2-1.6 MB each, so they are zlib-compressed. No migration is
-//! needed: SQLite is dynamically typed, so a compressed body is a BLOB in the same
+//! They make up most of the database (a metadata body is 1.2-1.6 MB) and zlib shrinks
+//! them to about a fifth, without losing a byte. No migration is needed: SQLite is dynamically typed, so a compressed body is a BLOB in the same
 //! column where an old row holds TEXT, and the stored type says which one it is.
 //! Every read goes through `load` and every write through `dump`.
 
@@ -17,11 +17,11 @@ const ZLIB_MAGIC: u8 = 0x78;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RawStoreError {
-    #[error("raw_json is corrupt: {0}")]
+    #[error("the stored body is corrupt: {0}")]
     Corrupt(#[from] std::io::Error),
-    #[error("raw_json is not UTF-8: {0}")]
+    #[error("the stored body is not UTF-8: {0}")]
     NotUtf8(#[from] std::string::FromUtf8Error),
-    #[error("raw_json has an unexpected column type: {0}")]
+    #[error("the stored body has an unexpected column type: {0}")]
     WrongType(rusqlite::types::Type),
 }
 

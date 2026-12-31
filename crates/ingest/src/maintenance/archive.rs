@@ -1,11 +1,11 @@
 //! One-time clean-ups that bring an old database to the deduplicated, compressed
 //! archive layout. Run from the command line, never on a schedule.
 //!
-//! Both work in batches, one transaction each, so SQLite's single write lock is never
-//! held for long, and both do nothing on a second run.
+//! Each works in small commits, so SQLite's single write lock is never held for long.
+//! They can be stopped at any time: the next run does what is left, or nothing.
 
-use rusqlite::Connection;
 use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension};
 use tracker::db::{placeholders, query_all};
 use tracker::http::BASE_URL;
 use tracker::rawstore;
@@ -14,9 +14,6 @@ use crate::Result;
 use crate::drain::STORED_ONLY;
 
 pub const BATCH_SIZE: usize = 500;
-/// Smaller, because each body is over 1 MB and is compressed inside the transaction. One
-/// that outlasts the 5 s busy timeout makes writes on the website fail.
-pub const COMPRESS_BATCH_SIZE: usize = 50;
 
 /// Delete archived match-metadata bodies that `matches.raw_json` also holds. A body
 /// whose match was never stored, or was stored without one, is kept: it is the only
@@ -55,32 +52,43 @@ fn duplicate_metadata_ids(conn: &Connection, limit: usize) -> rusqlite::Result<V
     )
 }
 
-/// Compress every `matches.raw_json` still stored as TEXT. A compressed body is a BLOB,
-/// so converted rows drop out of the next batch. Returns the rows compressed.
-pub fn compress_legacy_raw_json(conn: &Connection, batch_size: usize) -> Result<usize> {
-    let mut total = 0;
-    loop {
-        // Ids only: a body is over 1 MB, so a whole batch of them would not fit in memory.
-        let ids: Vec<i64> = query_all(
-            conn,
-            "SELECT match_id FROM matches WHERE typeof(raw_json) = 'text' LIMIT ?",
-            &[Value::from(batch_size as i64)],
-            |row| row.get(0),
-        )?;
-        if ids.is_empty() {
-            break;
-        }
-        let tx = conn.unchecked_transaction()?;
-        for id in &ids {
-            let body: String =
-                tx.query_row("SELECT raw_json FROM matches WHERE match_id = ?", [id], |row| row.get(0))?;
-            tx.execute("UPDATE matches SET raw_json = ? WHERE match_id = ?", (rawstore::dump(&body), id))?;
-        }
-        tx.commit()?;
-        total += ids.len();
-    }
+/// Compress every `matches.raw_json` still stored as TEXT. Returns the rows compressed.
+pub fn compress_legacy_raw_json(conn: &Connection) -> Result<usize> {
+    let total = compress_text_column(conn, "matches", "match_id", "raw_json")?;
     if total > 0 {
         tracing::info!("compress-raw-json: compressed {total} legacy raw_json row(s)");
+    }
+    Ok(total)
+}
+
+/// Compress every archived response still stored as TEXT. Returns the rows compressed.
+pub fn compress_response_archive(conn: &Connection) -> Result<usize> {
+    let total = compress_text_column(conn, "raw_api_responses", "id", "body")?;
+    if total > 0 {
+        tracing::info!("compress-archive: compressed {total} archived response(s)");
+    }
+    Ok(total)
+}
+
+/// Compress the bodies of one table. A compressed body is a BLOB, so a finished row is not
+/// found again.
+///
+/// Compressing takes far longer than writing, so it happens outside any transaction, and
+/// each row is its own commit. The website's writes only ever wait for one row.
+fn compress_text_column(conn: &Connection, table: &str, key: &str, column: &str) -> Result<usize> {
+    // Ids only: the bodies would not fit in memory together.
+    let ids: Vec<i64> =
+        query_all(conn, &format!("SELECT {key} FROM {table} WHERE typeof({column}) = 'text'"), &[], |row| row.get(0))?;
+    let mut read = conn.prepare(&format!("SELECT {column} FROM {table} WHERE {key} = ?"))?;
+    // The type is checked again because another run may have got here first.
+    let mut write =
+        conn.prepare(&format!("UPDATE {table} SET {column} = ?1 WHERE {key} = ?2 AND typeof({column}) = 'text'"))?;
+    let mut total = 0;
+    for id in ids {
+        let body = read.query_row([id], |row| Ok(rawstore::load(row.get_ref(0)?))).optional()?.transpose()?;
+        if let Some(body) = body.flatten() {
+            total += write.execute((rawstore::dump(&body), id))?;
+        }
     }
     Ok(total)
 }

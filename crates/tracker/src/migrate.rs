@@ -44,6 +44,7 @@ pub const STEPS: &[(&str, &str)] = &[
     ("025_baseline_fetch_failures.sql", include_str!("../../../db/migrations/025_baseline_fetch_failures.sql")),
     ("026_item_reference.sql", include_str!("../../../db/migrations/026_item_reference.sql")),
     ("027_overall_matchup_refetch.sql", include_str!("../../../db/migrations/027_overall_matchup_refetch.sql")),
+    ("028_era_first_baselines.sql", include_str!("../../../db/migrations/028_era_first_baselines.sql")),
 ];
 
 pub fn schema_version(conn: &Connection) -> rusqlite::Result<usize> {

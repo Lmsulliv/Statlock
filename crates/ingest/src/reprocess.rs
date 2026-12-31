@@ -17,6 +17,7 @@ use tracker::modes::{UNREPORTED_STATS, unreported_stats};
 use tracker::rawstore;
 use tracker::time::to_iso;
 
+use crate::maintenance::set_worker_meta;
 use crate::parse::{Derived, KnownIds, derive, finals_from_stats, insert_match, int, mode_text, parse_body};
 use crate::parse::{replace_derived, roster};
 use crate::{Error, Result};
@@ -84,6 +85,8 @@ pub fn reprocess_archive(conn: &Connection, now: DateTime<Utc>) -> Result<Reproc
     }
 
     done.summary_unreported_nulled = null_unreported_summaries(conn)?;
+    // The API's live baseline cache watches this stamp.
+    set_worker_meta(conn, "last_reprocess_at", &to_iso(now))?;
     tracing::info!("reprocess-archive: {done:?}");
     Ok(done)
 }
@@ -171,10 +174,16 @@ fn unstored_bodies(conn: &Connection, stored: &HashSet<i64>) -> Result<BTreeMap<
     let mut rows = statement.query([])?;
     let mut newest = BTreeMap::new();
     while let Some(row) = rows.next()? {
-        let body = row.get_ref(1)?.as_bytes().unwrap_or_default();
-        let match_id = serde_json::from_slice::<ArchivedBody>(body).ok().and_then(|b| b.match_info?.match_id);
+        let archive_id: i64 = row.get(0)?;
+        let body = rawstore::load(row.get_ref(1)?).unwrap_or_else(|e| {
+            tracing::warn!("reprocess-archive: archived response {archive_id} skipped ({e})");
+            None
+        });
+        let match_id = body
+            .and_then(|body| serde_json::from_str::<ArchivedBody>(&body).ok())
+            .and_then(|body| body.match_info?.match_id);
         if let Some(match_id) = match_id.filter(|id| !stored.contains(id)) {
-            newest.insert(match_id, row.get(0)?);
+            newest.insert(match_id, archive_id);
         }
     }
     Ok(newest)
@@ -182,8 +191,11 @@ fn unstored_bodies(conn: &Connection, stored: &HashSet<i64>) -> Result<BTreeMap<
 
 /// Store a match from its archived body and mark its queue row, if any, as fetched.
 fn recover_match(conn: &Connection, match_id: i64, archive_id: i64, now: DateTime<Utc>) -> Result<Derived> {
-    let body: String =
-        conn.query_row("SELECT body FROM raw_api_responses WHERE id = ?", [archive_id], |row| row.get(0))?;
+    let body = conn
+        .query_row("SELECT body FROM raw_api_responses WHERE id = ?", [archive_id], |row| {
+            Ok(rawstore::load(row.get_ref(0)?))
+        })??
+        .unwrap_or_default();
     let ingested_at = to_iso(now);
     let parsed = parse_body(conn, &body, &ingested_at)?;
     let tx = conn.unchecked_transaction()?;

@@ -9,7 +9,7 @@ use tracker::db::connect;
 use tracker::migrate::{MigrateError, STEPS, migrate, migrate_to, schema_version};
 use tracker::testing::{TestDb, repo_root};
 
-const HEAD: usize = 27;
+const HEAD: usize = 28;
 
 fn rows<T>(conn: &Connection, sql: &str, map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>) -> Vec<T> {
     conn.prepare(sql).unwrap().query_map([], map).unwrap().map(Result::unwrap).collect()
@@ -98,16 +98,13 @@ fn all_tables_views_and_indexes_are_created() {
         (
             "index",
             &[
-                "idx_mp_account",
                 "idx_mp_hero",
                 "idx_ke_match_victim",
                 "idx_ke_match_killer",
-                "idx_ls_match_slot",
                 "idx_fetch_queue_drain",
                 "idx_ams_account_start",
                 "idx_fetch_queue_account",
                 "idx_ae_match_slot",
-                "idx_ae_account_hero",
                 "idx_mp_account_match",
             ],
         ),
@@ -287,10 +284,30 @@ fn the_queue_indexes_cover_the_drain_queries() {
     assert_eq!(index_columns(&db, "idx_fetch_queue_account"), ["status", "discovered_for_account", "match_id"]);
 }
 
+/// Every baseline query names a snapshot and its eras, so a read must go straight to
+/// those rows. The table holds dozens of eras.
 #[test]
-fn ability_events_are_indexed_by_player_and_by_hero() {
-    let indexes = rows(&TestDb::new(), "PRAGMA index_list(ability_events)", |r| r.get("name"));
-    assert!(set(["idx_ae_match_slot", "idx_ae_account_hero"]).is_subset(&BTreeSet::from_iter(indexes)));
+fn the_baseline_keys_find_an_era_without_reading_the_others() {
+    let db = TestDb::new();
+    for table in ["baseline_hero_matchups", "baseline_hero_item_stats", "baseline_hero_totals"] {
+        let plan = format!("EXPLAIN QUERY PLAN SELECT SUM(matches) FROM {table} WHERE snapshot_id = 1 AND era_id = 2");
+        let steps: Vec<String> = rows(&db, &plan, |r| r.get("detail"));
+        assert!(steps[0].contains("(snapshot_id=? AND era_id=?)"), "{table}: {steps:?}");
+    }
+}
+
+/// An index that starts another index of the same table only costs space and writes.
+#[test]
+fn no_index_repeats_the_start_of_another() {
+    let db = TestDb::new();
+    for table in names_of_type(&db, "table") {
+        let names: Vec<String> = rows(&db, &format!("PRAGMA index_list({table})"), |r| r.get("name"));
+        let indexes: Vec<_> = names.iter().map(|name| (name, index_columns(&db, name))).collect();
+        for (name, columns) in &indexes {
+            let repeated = indexes.iter().any(|(other, longer)| other != name && longer.starts_with(columns));
+            assert!(!repeated, "{table}: {name}");
+        }
+    }
 }
 
 /// A brand-new hero must never block a summary row.
@@ -500,4 +517,41 @@ fn v24_leaves_existing_profiles_public() {
     let db = upgraded_from(23, "INSERT INTO users(steam_account_id, created_at) VALUES (5, 't');");
     let sql = "SELECT steam_account_id, profile_private FROM users ORDER BY user_id";
     assert_eq!(rows::<(Option<i64>, i64)>(&db, sql, |r| r.try_into()), [(None, 0), (Some(5), 0)]);
+}
+
+/// v28 gives both baseline tables a new key. Every row survives, those of older
+/// snapshots included.
+#[test]
+fn v28_keeps_every_baseline_row() {
+    let db = upgraded_from(
+        27,
+        "INSERT INTO baseline_snapshots(snapshot_id, fetched_at) VALUES (1, 't'), (2, 't');
+         INSERT INTO baseline_hero_matchups(snapshot_id, hero_id, enemy_hero_id, era_id, badge_min, badge_max,
+                                            same_lane, wins, matches, fetched_at)
+         VALUES (1, 7, 8, 0, 0, 116, 0, 1, 2, 'old'), (2, 7, 8, 3, 50, 59, 0, 5, 10, 'new'),
+                (2, 7, 8, 3, 50, 59, 1, 6, 11, 'new'), (2, 6, 8, 3, 50, 59, 0, 7, 12, 'new');
+         INSERT INTO baseline_hero_item_stats(snapshot_id, hero_id, item_id, era_id, badge_min, badge_max,
+                                              wins, matches, avg_purchase_s, fetched_at)
+         VALUES (1, 7, 100, 0, 0, 116, 1, 2, NULL, 'old'), (2, 7, 100, 3, 50, 59, 5, 10, 61.5, 'new');",
+    );
+    type Matchup = (i64, i64, i64, i64, i64, i64, i64, i64, i64, String);
+    let matchups = "SELECT snapshot_id, hero_id, enemy_hero_id, era_id, badge_min, badge_max, same_lane, wins, matches,
+                           fetched_at FROM baseline_hero_matchups ORDER BY snapshot_id, wins";
+    let text = |s: &str| s.to_string();
+    assert_eq!(
+        rows::<Matchup>(&db, matchups, |r| r.try_into()),
+        [
+            (1, 7, 8, 0, 0, 116, 0, 1, 2, text("old")),
+            (2, 7, 8, 3, 50, 59, 0, 5, 10, text("new")),
+            (2, 7, 8, 3, 50, 59, 1, 6, 11, text("new")),
+            (2, 6, 8, 3, 50, 59, 0, 7, 12, text("new")),
+        ]
+    );
+    type Item = (i64, i64, i64, i64, i64, i64, i64, i64, Option<f64>, String);
+    let items = "SELECT snapshot_id, hero_id, item_id, era_id, badge_min, badge_max, wins, matches, avg_purchase_s,
+                        fetched_at FROM baseline_hero_item_stats ORDER BY snapshot_id";
+    assert_eq!(
+        rows::<Item>(&db, items, |r| r.try_into()),
+        [(1, 7, 100, 0, 0, 116, 1, 2, None, text("old")), (2, 7, 100, 3, 50, 59, 5, 10, Some(61.5), text("new"))]
+    );
 }

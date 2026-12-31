@@ -74,6 +74,14 @@ pub fn delete_expired_sessions(conn: &Connection, now: DateTime<Utc>) -> rusqlit
     conn.execute("DELETE FROM sessions WHERE expires_at <= ?", [to_iso(now)])
 }
 
+/// Let SQLite count the rows behind its indexes again where tables have grown a lot, so
+/// that its query planner picks the right one. 0x2 runs the counting, 0x10 samples large
+/// tables instead of reading them whole (a third of a second on the real database), and
+/// 0x10000 looks at every table and not only those this connection has used.
+pub fn refresh_planner_statistics(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("PRAGMA optimize = 0x10012")
+}
+
 /// A value the worker keeps between runs.
 pub(crate) fn worker_meta(conn: &Connection, key: &str) -> rusqlite::Result<Option<String>> {
     conn.query_row("SELECT value FROM worker_meta WHERE key = ?", [key], |row| row.get(0)).optional()
@@ -207,6 +215,7 @@ pub fn run_fast_maintenance(
     or_tomorrow("assets", refresh_assets(conn, client, clock.now()));
     let personas = or_tomorrow("personas", refresh_personas_if_configured(conn, config, clock.now()));
     let era_candidates = or_tomorrow("era candidates", detect_era_candidates(conn, client, clock.now()));
+    or_tomorrow("planner statistics", refresh_planner_statistics(conn).map_err(Error::from));
     let queue = queue_counts(conn)?;
     set_worker_meta(conn, "last_maintenance_at", &to_iso(clock.now()))?;
 

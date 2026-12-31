@@ -235,13 +235,11 @@ pub fn add_era(conn: &Connection, label: &str, started_at: &str) -> Rows<Option<
     conn.query_row("SELECT era_id FROM patch_eras WHERE started_at = ?", [started_at], |row| row.get(0)).optional()
 }
 
-/// Assign every match to the era its start time falls in. Returns how many there are.
+/// Assign every match to the era its start time falls in. Returns how many moved. Only
+/// those are written: a match row holds its whole raw body, so rewriting one is slow.
 pub fn rebin_matches(conn: &Connection) -> Rows<usize> {
-    conn.execute(
-        "UPDATE matches SET era_id = (
-           SELECT e.era_id FROM patch_eras e
+    const ERA_OF_MATCH: &str = "(SELECT e.era_id FROM patch_eras e
             WHERE e.started_at <= matches.start_time
-            ORDER BY e.started_at DESC LIMIT 1)",
-        [],
-    )
+            ORDER BY e.started_at DESC LIMIT 1)";
+    conn.execute(&format!("UPDATE matches SET era_id = {ERA_OF_MATCH} WHERE era_id IS NOT {ERA_OF_MATCH}"), [])
 }

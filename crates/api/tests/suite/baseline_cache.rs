@@ -1,6 +1,8 @@
 //! The snapshot baseline cache: the same numbers as the query, one entry for every scope
 //! the query can't tell apart, and never a stale baseline after a refresh.
 
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::world::{E_BRACKET, E_WEAK, HERO_ME, SNAPSHOT, World};
@@ -169,6 +171,51 @@ fn a_failed_load_is_not_cached() {
     let failed = cache.get_or_load::<i64>(&world.db, "k".into(), || Err(api::Error::Internal("broken".into())));
     assert!(failed.is_err());
     assert_eq!(*cache.get_or_load(&world.db, "k".into(), || Ok(1)).unwrap(), 1);
+}
+
+/// A cold population scan takes seconds. Four pages asking for it at once must not each
+/// run it.
+#[test]
+fn concurrent_requests_for_one_key_share_one_load() {
+    let world = World::seeded();
+    let cache = BaselineCache::new(4, baseline_version, Duration::ZERO);
+    let loads = AtomicUsize::new(0);
+    std::thread::scope(|threads| {
+        for _ in 0..4 {
+            threads.spawn(|| {
+                let conn = tracker::db::connect(&world.db.path).unwrap();
+                let slow = || {
+                    loads.fetch_add(1, Ordering::Relaxed);
+                    std::thread::sleep(Duration::from_millis(300));
+                    Ok(7)
+                };
+                assert_eq!(*cache.get_or_load(&conn, "k".into(), slow).unwrap(), 7);
+            });
+        }
+    });
+    assert_eq!(loads.into_inner(), 1);
+    assert_eq!((cache.stats().hits, cache.stats().misses), (3, 1));
+}
+
+/// The one that waited must not take the failure for an answer.
+#[test]
+fn a_waiting_request_loads_for_itself_after_a_failure() {
+    let world = World::seeded();
+    let cache = BaselineCache::new(4, baseline_version, Duration::ZERO);
+    let started = Barrier::new(2);
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            let conn = tracker::db::connect(&world.db.path).unwrap();
+            let failed = cache.get_or_load::<i64>(&conn, "k".into(), || {
+                started.wait();
+                std::thread::sleep(Duration::from_millis(200));
+                Err(api::Error::Internal("broken".into()))
+            });
+            assert!(failed.is_err());
+        });
+        started.wait();
+        assert_eq!(*cache.get_or_load(&world.db, "k".into(), || Ok(1)).unwrap(), 1);
+    });
 }
 
 #[test]
