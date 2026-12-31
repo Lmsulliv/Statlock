@@ -26,9 +26,8 @@ fn unix_now() -> f64 {
 fn a_request_waits_for_the_shared_rate_limit_and_records_itself() {
     let state_dir = std::env::temp_dir().join(format!("statlock-spike-test-{}", std::process::id()));
     std::fs::create_dir_all(&state_dir).unwrap();
-    let mut config = Config::default();
-    config.state_dir = state_dir.clone();
-    config.raw_requests_per_second = Some("0.5".into());
+    let config =
+        Config { state_dir: state_dir.clone(), raw_requests_per_second: Some("0.5".into()), ..Config::default() };
     let before = unix_now();
     std::fs::write(deadlock_stamp_path(&config), before.to_string()).unwrap();
 
