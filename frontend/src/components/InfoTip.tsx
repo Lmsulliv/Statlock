@@ -147,7 +147,9 @@ export function InfoTip({
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
+          // As for a click: a row around the trigger must not open.
           e.preventDefault()
+          e.stopPropagation()
           setPinned((p) => !p)
         }
       }}

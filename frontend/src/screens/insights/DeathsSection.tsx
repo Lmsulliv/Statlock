@@ -6,11 +6,9 @@ import { HeroIcon } from '../../components/HeroIcon'
 import { NoDataYet } from '../../components/NoDataYet'
 import { QueryBoundary } from '../../components/QueryBoundary'
 import { NO_COMPARISON_TIP, thinBaselineNote, VERDICT_TONE } from '../../components/verdict'
+import { fmtNum } from '../../format'
 import { useBaselineGroup } from '../../scope/comparison'
 import { useScope, type Scope } from '../../scope/useScope'
-
-const fmtNum = (x: number | null) =>
-  x === null ? '—' : x.toLocaleString(undefined, { maximumFractionDigits: 2 })
 
 // The old Deaths screen's body: who kills you, who damages you, and when you
 // die. The two ranking tables sit side by side (they're both raw, no-verdict

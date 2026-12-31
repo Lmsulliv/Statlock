@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 import { Link, type To } from 'react-router-dom'
 import type { DigestSummary as Summary, SummaryEntry, SummarySide, WinCondition } from '../api/types'
-import { iconUrl, lead, num, pct, versus } from './digest'
+import { fmtNum, fmtPct } from '../format'
+import { iconUrl, lead, versus } from './digest'
 import { HeroIcon } from './HeroIcon'
 import { ProvisionalBadge } from './ProvisionalBadge'
 import { VerdictBadge } from './VerdictBadge'
@@ -98,13 +99,13 @@ function EntryCard({
       <span className="focus-card-body">
         {e.kind === 'habit' ? (
           <>
-            You average {num(e.mean)} {versus(e, baselineName)} over {e.games} games [CI{' '}
-            {num(e.ci_low)}–{num(e.ci_high)}].
+            You average {fmtNum(e.mean)} {versus(e, baselineName)} over {e.games} games [CI{' '}
+            {fmtNum(e.ci_low)}–{fmtNum(e.ci_high)}].
           </>
         ) : (
           <>
-            You win {pct(e.winrate)} {versus(e, baselineName)} over {e.games} games [CI{' '}
-            {pct(e.ci_low)}–{pct(e.ci_high)}].
+            You win {fmtPct(e.winrate)} {versus(e, baselineName)} over {e.games} games [CI{' '}
+            {fmtPct(e.ci_low)}–{fmtPct(e.ci_high)}].
           </>
         )}
         {isLeaning(e) && ' Unconfirmed.'}
@@ -125,7 +126,7 @@ function EntryCard({
 // own games, never what changing the habit would do.
 function citation(c: WinCondition, heroName: string | null, comparing: boolean): string {
   const side = (s: WinCondition['met']) =>
-    `${pct(s.rate)} [CI ${pct(s.ci_low)}–${pct(s.ci_high)}, ${s.n} games]`
+    `${fmtPct(s.rate)} [CI ${fmtPct(s.ci_low)}–${fmtPct(s.ci_high)}, ${s.n} games]`
   return (
     `An association in your games${heroName ? ` on ${heroName}` : ', all heroes together'}: ` +
     `you won ${side(c.met)} with “${c.label}” and ${side(c.not_met)} without` +

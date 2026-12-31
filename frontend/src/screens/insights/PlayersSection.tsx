@@ -7,9 +7,8 @@ import { NoDataYet } from '../../components/NoDataYet'
 import { QueryBoundary } from '../../components/QueryBoundary'
 import { SampleSize } from '../../components/SampleSize'
 import { VerdictBadge } from '../../components/VerdictBadge'
+import { fmtPct } from '../../format'
 import type { Scope } from '../../scope/useScope'
-
-const pct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)}%`)
 
 // display_name is resolved server-side (manual label > Steam persona > id), so
 // it is normally a string; the ?? keeps a defensive fallback to the bare id.
@@ -48,7 +47,7 @@ function RecurringBody({ data }: { data: RecurringPlayersResponse }) {
     <div className="recurring">
       <p className="muted recurring-summary">
         {data.overall.games.toLocaleString()} games · baseline is {baseline},{' '}
-        {pct(data.overall.winrate)} · a player is listed once you've shared at
+        {fmtPct(data.overall.winrate)} · a player is listed once you've shared at
         least {data.min_co_occurrence} games; thinner than that and they're left
         off, and under the verdict floor they read “not enough games yet.”
       </p>

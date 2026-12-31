@@ -1,10 +1,5 @@
 import { useSyncStatus } from '../api/queries'
-
-const fmtDateTime = (iso: string | null) => {
-  if (iso === null) return 'never'
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
-}
+import { fmtDateTime } from '../format'
 
 // Once a minute is enough here, and an hour without any change means the worker is off.
 const POLL_MS = 60_000
@@ -21,8 +16,8 @@ export function SyncIndicator() {
   const busy = s.queue_depth > 0
   const title = [
     `${s.fetched.toLocaleString()} fetched · ${s.queue_depth.toLocaleString()} queued · ${s.unavailable.toLocaleString()} unavailable`,
-    `Last discovery: ${fmtDateTime(s.last_discovery_at)}`,
-    `Last maintenance: ${fmtDateTime(s.last_maintenance_at)}`,
+    `Last discovery: ${fmtDateTime(s.last_discovery_at ?? 'never')}`,
+    `Last maintenance: ${fmtDateTime(s.last_maintenance_at ?? 'never')}`,
     ...(s.message ? [s.message] : []),
   ].join('\n')
   return (

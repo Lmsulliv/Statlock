@@ -7,7 +7,7 @@ import type {
   WinCondition,
 } from '../api/types'
 import { AcrossHeroes } from '../components/AcrossHeroes'
-import { iconUrl, lead, num, pct, versus } from '../components/digest'
+import { iconUrl, lead, versus } from '../components/digest'
 import { DigestSummary } from '../components/DigestSummary'
 import { EmptyState } from '../components/EmptyState'
 import { HeroIcon } from '../components/HeroIcon'
@@ -16,6 +16,7 @@ import { ProvisionalBadge } from '../components/ProvisionalBadge'
 import { NoDataYet } from '../components/NoDataYet'
 import { QueryBoundary } from '../components/QueryBoundary'
 import { VerdictBadge } from '../components/VerdictBadge'
+import { fmtNum, fmtPct } from '../format'
 import { useBaselineGroup, type BaselineGroup } from '../scope/comparison'
 import { GAME_MODE_NORMAL, useScope, type Scope } from '../scope/useScope'
 
@@ -202,9 +203,9 @@ function WinConditions({
               <span>
                 <strong>{c.label}</strong> <span className="muted">— {c.description}.</span>
                 <br />
-                You win <strong>{pct(c.met.rate)}</strong> ({pct(c.met.ci_low)}–
-                {pct(c.met.ci_high)}) when it holds vs <strong>{pct(c.not_met.rate)}</strong>{' '}
-                ({pct(c.not_met.ci_low)}–{pct(c.not_met.ci_high)}) when it doesn’t —{' '}
+                You win <strong>{fmtPct(c.met.rate)}</strong> ({fmtPct(c.met.ci_low)}–
+                {fmtPct(c.met.ci_high)}) when it holds vs <strong>{fmtPct(c.not_met.rate)}</strong>{' '}
+                ({fmtPct(c.not_met.ci_low)}–{fmtPct(c.not_met.ci_high)}) when it doesn’t —{' '}
                 <strong>{signedPct(c.gap)}</strong> swing.
               </span>{' '}
               <span className={`badge tone-${tierTone(c)}`}>
@@ -258,8 +259,8 @@ function ImprovementSection({
             <li key={`${e.kind}-${e.subject}-${e.hero_id ?? ''}`} className="improve-item">
               <HeroIcon name={e.subject} url={iconUrl(e)} />
               <span>
-                <strong>{lead(e)}</strong> ({e.games} games) you win {pct(e.winrate)}{' '}
-                {versus(e, baselineName)} [CI {pct(e.ci_low)}–{pct(e.ci_high)}].
+                <strong>{lead(e)}</strong> ({e.games} games) you win {fmtPct(e.winrate)}{' '}
+                {versus(e, baselineName)} [CI {fmtPct(e.ci_low)}–{fmtPct(e.ci_high)}].
                 {watch && <span className="muted"> Need more games to confirm.</span>}
               </span>{' '}
               <VerdictBadge verdict={e.verdict} games={e.games} />
@@ -366,8 +367,8 @@ function HabitList({
       {entries.map((e) => (
         <li key={`${e.report}-${e.key}`} className="improve-item">
           <span>
-            <strong>{lead(e)}</strong> ({e.games} games): you average {num(e.mean)}{' '}
-            {versus(e, baselineName)} [CI {num(e.ci_low)}–{num(e.ci_high)}].
+            <strong>{lead(e)}</strong> ({e.games} games): you average {fmtNum(e.mean)}{' '}
+            {versus(e, baselineName)} [CI {fmtNum(e.ci_low)}–{fmtNum(e.ci_high)}].
             {watch && <span className="muted"> Need more games to confirm.</span>}
           </span>{' '}
           <VerdictBadge verdict={e.verdict} games={e.games} />

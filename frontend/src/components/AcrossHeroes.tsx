@@ -2,11 +2,11 @@ import type { ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useImprovement } from '../api/queries'
 import type { EarlyDeaths, MetricField } from '../api/types'
+import { fmtNum } from '../format'
 import { useHref } from '../player/PlayerContext'
 import { useBaselineGroup } from '../scope/comparison'
 import { searchWithout } from '../scope/search'
 import { useScope } from '../scope/useScope'
-import { num } from './digest'
 import { IntervalBar } from './IntervalBar'
 import { domainFor } from './MetricScopeBlock'
 import { ProvisionalBadge } from './ProvisionalBadge'
@@ -64,7 +64,7 @@ function MetricCard({ metric: m, baselineName }: { metric: MetricField; baseline
         baselineGames={m.baseline_games}
         verdict={m.verdict}
         domain={domainFor(m)}
-        format={num}
+        format={fmtNum}
       />
       <Baseline games={m.baseline_games} name={baselineName} />
       <Verdict row={m} />

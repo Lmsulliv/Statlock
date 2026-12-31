@@ -8,12 +8,18 @@ import { MatchupTable } from './MatchupTable'
 // The aggregate matchup grid — the old Matchups screen's body, verbatim. Still
 // honors scope.heroId as the "my hero" filter, so a legacy /matchups?hero_id=N
 // deep link (redirected here) behaves exactly as it used to.
-export function AllHeroesGrid({ scope }: { scope: Scope }) {
+export function AllHeroesGrid({
+  scope,
+  heroName,
+}: {
+  scope: Scope
+  heroName: string | null // the hero it is narrowed to, if any
+}) {
   const matchups = useMatchups(scope)
   const { name } = useBaselineGroup(scope)
   return (
     <div>
-      <h2 className="card-title">Matchups across all heroes</h2>
+      <h2 className="card-title">{heroName ? `Matchups as ${heroName}` : 'Matchups across all heroes'}</h2>
       <p className="screen-sub">
         One row per enemy hero, sorted A→Z by default; click any header to
         re-sort. Win rate always shows as a 95% confidence interval (a bar with

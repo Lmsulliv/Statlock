@@ -13,6 +13,14 @@ import { comparisonLabel } from './comparison'
 import { rankSpanName } from './rankName'
 import { DATE_WINDOWS, FULL_BADGE_MAX, FULL_BADGE_MIN, type DateWindow, type Scope } from './useScope'
 
+// What the open screen does with the scope, where screens differ.
+export interface ScreenScope {
+  // The hero it shows when none is selected (the Heroes tab opens on one).
+  shownHero?: string
+  // Whether Min games filters anything here.
+  usesMinGames?: boolean
+}
+
 // The active scope, written out in words. Presentation rule 4: scope is always
 // printed next to the numbers it produced, because a stat without its scope is
 // how misreadings happen.
@@ -24,6 +32,7 @@ export function scopeLabel(
   accounts: TrackedAccount[],
   window?: ScopeWindow, // undefined until the server has resolved the dates
   comparison?: ScopeComparison, // likewise, until it has resolved the bracket
+  screen: ScreenScope = {},
 ): string {
   const parts: string[] = []
 
@@ -40,7 +49,7 @@ export function scopeLabel(
   }
 
   if (scope.heroId === null) {
-    parts.push('all my heroes')
+    parts.push(screen.shownHero ? `as ${screen.shownHero} (most played)` : 'all my heroes')
   } else {
     const hero = heroes.find((h) => h.hero_id === scope.heroId)
     parts.push(`as ${hero?.name ?? `Hero ${scope.heroId}`}`)
@@ -74,7 +83,7 @@ export function scopeLabel(
   parts.push(comparisonLabel(scope, comparison))
 
   parts.push(scope.inLane ? 'in-lane (same-lane baseline)' : 'overall')
-  parts.push(`min ${scope.minGames} games`)
+  if (screen.usesMinGames) parts.push(`min ${scope.minGames} games`)
   parts.push(scope.gameMode === '4' ? 'Street Brawl' : 'Normal')
 
   return parts.join(' · ')

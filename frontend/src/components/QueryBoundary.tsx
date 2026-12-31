@@ -10,13 +10,21 @@ interface Props<T> {
 
 // A tiny wrapper that turns a TanStack query into one of three honest states: loading,
 // what went wrong, or the data. A refresh that failed keeps the data it had; the next
-// poll or visit tries again. A private profile's 404 is its own state and wins over any
+// poll or visit tries again. Data from the previous
+// scope is dimmed until the new answer replaces it. A private profile's 404 is its own state and wins over any
 // data: the scope points at an account its owner has hidden, so say that plainly.
 export function QueryBoundary<T>({ query, children }: Props<T>) {
   if (query.isError && isProfileUnavailable(query.error)) {
     return <div className="state-msg">This profile isn’t available.</div>
   }
-  if (query.data !== undefined) return <>{children(query.data)}</>
+  if (query.data !== undefined) {
+    return (
+      // Always the same element, so a table inside keeps its sorting while it updates.
+      <div className="query-data" aria-busy={query.isPlaceholderData}>
+        {children(query.data)}
+      </div>
+    )
+  }
   if (query.isError) return <QueryError error={query.error} retry={() => void query.refetch()} />
   return <div className="state-msg">Loading…</div>
 }

@@ -7,6 +7,7 @@ import { GAME_MODE_NORMAL, useScope, type Scope } from '../../scope/useScope'
 import { AllHeroesGrid } from './AllHeroesGrid'
 import { HeroDetail } from './HeroDetail'
 import { HeroList } from './HeroList'
+import { mostPlayed } from './mostPlayed'
 
 // The Heroes tab: a played-heroes list beside a per-hero detail (matchups,
 // items, laning, performance), merging the old Matchups and Items tabs.
@@ -59,19 +60,18 @@ function HeroesLayout({
   heroes: HeroRecord[]
   allHeroes: boolean
 }) {
-  // No hero picked -> open on the most played one, so a user with data never
-  // sees an empty picker. Resolved in memory (a max over server-computed game
-  // counts — presentation, not statistics); the URL only changes when the user
-  // actually picks a hero.
-  const mostPlayed = heroes.reduce((a, b) => (b.games > a.games ? b : a))
-  const effectiveHeroId = scope.heroId ?? mostPlayed.hero_id
+  // No hero picked -> the most played one. The URL only changes when the user
+  // actually picks a hero; the scope bar prints which one is shown.
+  const effectiveHeroId = scope.heroId ?? mostPlayed(heroes)!.hero_id
   const record = heroes.find((h) => h.hero_id === effectiveHeroId)
+
+  const heroName = record?.hero_name ?? `Hero ${effectiveHeroId}`
 
   return (
     <div className="heroes-layout">
       <HeroList heroes={heroes} activeHeroId={effectiveHeroId} allActive={allHeroes} />
       {allHeroes ? (
-        <AllHeroesGrid scope={scope} />
+        <AllHeroesGrid scope={scope} heroName={scope.heroId === null ? null : heroName} />
       ) : (
         <HeroDetail scope={scope} heroId={effectiveHeroId} record={record} />
       )}

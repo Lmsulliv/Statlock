@@ -55,8 +55,8 @@ export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404 && !isProfileUnavailable(error)
 }
 
-// Translate the frontend Scope into the API's query params. Badge range, min
-// games and game mode are sent explicitly so each request is self-describing;
+// Translate the frontend Scope into the API's query params; queries.ts picks the ones
+// each endpoint uses. Badge range, min games and game mode are always explicit;
 // era_ids is omitted when empty, which the server defines as all-time
 // (presentation-spec rule 6: "all time" is an explicit choice, not a blank).
 export function scopeParams(scope: Scope): Record<string, string> {

@@ -67,55 +67,75 @@ export function invalidate(qc: QueryClient, names: string[]) {
   names.forEach((name) => qc.invalidateQueries({ queryKey: [name] }))
 }
 
-// Each hook's query key embeds the scope params, so changing the scope produces
-// a new key and TanStack Query refetches automatically. (More screens get their
-// hooks here once their screens are built.)
+type Params = Record<string, string>
 
-export function useMatchups(scope: Scope) {
-  const params = scopeParams(scope)
-  return useQuery({
-    queryKey: ['matchups', params],
-    queryFn: () => fetchJson<MatchupRow[]>('/api/matchups', params),
-  })
+// The settings that narrow the player's own matches. Every scoped endpoint uses these;
+// a hook names what else its endpoint uses. Settings an endpoint ignores stay out of the
+// request and the key, so changing them neither refetches nor blanks the screen.
+const OWN_MATCHES = ['account_id', 'era_ids', 'date_window', 'badge_min', 'badge_max', 'game_mode']
+
+const pick = (all: Params, names: string[]): Params =>
+  Object.fromEntries(names.filter((name) => name in all).map((name) => [name, all[name]]))
+
+const ownParams = (scope: Scope, ...also: string[]) =>
+  pick(scopeParams(scope), [...OWN_MATCHES, ...also])
+
+// A read of one account's data. The key holds the params, so a scope change refetches by
+// itself. Until the new answer is in, the last one stays up (QueryBoundary marks it as
+// old), unless it was about another account, game mode or subject (`ids`).
+function scopedQuery<T>(name: string, path: string, params: Params, ids: number[] = []) {
+  return {
+    queryKey: [name, ...ids, params],
+    queryFn: () => fetchJson<T>(path, params),
+    placeholderData: (last: T | undefined, query?: { queryKey: readonly unknown[] }) =>
+      query && subject(query.queryKey) === subject([name, ...ids, params]) ? last : undefined,
+  }
 }
 
-// The games behind one matchup row. Same scope params as the row, so the same games.
+// Whose data a key is about: all of it but the settings that may change under the reader.
+function subject(key: readonly unknown[]): string {
+  const { account_id, game_mode } = key[key.length - 1] as Params
+  return JSON.stringify([...key.slice(0, -1), account_id, game_mode])
+}
+
+export function useMatchups(scope: Scope) {
+  const params = ownParams(scope, 'hero_id', 'in_lane', 'compare_to')
+  return useQuery(scopedQuery<MatchupRow[]>('matchups', '/api/matchups', params))
+}
+
+// The games behind one matchup row, narrowed exactly as the row is.
 export function useMatchupGames(scope: Scope, enemyHeroId: number) {
-  const params = scopeParams(scope)
+  const params = ownParams(scope, 'hero_id', 'in_lane')
+  const path = `/api/matchups/${enemyHeroId}/games`
   return useQuery({
-    queryKey: ['matchup-games', enemyHeroId, params],
-    queryFn: () => fetchJson<MatchupGame[]>(`/api/matchups/${enemyHeroId}/games`, params),
+    ...scopedQuery<MatchupGame[]>('matchup-games', path, params, [enemyHeroId]),
     enabled: scope.heroId !== null,
   })
 }
 
 // Items for one chosen hero. hero_id is required by the endpoint, so the query
 // is gated with `enabled`: TanStack Query won't run the fetch until a hero is
-// picked, which keeps us from sending an invalid request (and lets the screen
-// show a "pick a hero" prompt instead of an error).
+// picked, which keeps us from sending an invalid request.
 export function useItems(scope: Scope) {
-  const params = scopeParams(scope)
+  const params = ownParams(scope, 'hero_id', 'compare_to')
   return useQuery({
-    queryKey: ['items', params],
-    queryFn: () => fetchJson<ItemRow[]>('/api/items', params),
+    ...scopedQuery<ItemRow[]>('items', '/api/items', params),
     enabled: scope.heroId !== null,
   })
 }
 
 // Popular items on one hero that the player buys clearly less often.
 export function usePopularItems(scope: Scope) {
-  const params = scopeParams(scope)
+  const params = ownParams(scope, 'hero_id', 'compare_to')
   return useQuery({
-    queryKey: ['popular-items', params],
-    queryFn: () => fetchJson<PopularItems>('/api/popular-items', params),
+    ...scopedQuery<PopularItems>('popular-items', '/api/popular-items', params),
     enabled: scope.heroId !== null,
   })
 }
 
-// The scope params that move the item page's population numbers. The personal-only ones
-// are left out, so changing them doesn't refetch.
-function populationParams(scope: Scope): Record<string, string> {
-  const { account_id, hero_id, min_games, in_lane, ...params } = scopeParams(scope)
+// The scope params that move the item page's population numbers: all but the account.
+function populationParams(scope: Scope): Params {
+  const { account_id, ...params } = ownParams(scope, 'compare_to')
   return params
 }
 
@@ -136,8 +156,7 @@ export function useItemPage(scope: Scope, itemId: number) {
   const needsAccount = scope.dateWindow === 'since-return' || scope.compareTo !== null
   const { params, ready } = usePublicParams(scope, populationParams(scope), needsAccount)
   return useQuery({
-    queryKey: ['item-page', itemId, params],
-    queryFn: () => fetchJson<ItemPageResponse>(`/api/items/${itemId}`, params),
+    ...scopedQuery<ItemPageResponse>('item-page', `/api/items/${itemId}`, params, [itemId]),
     enabled: Number.isInteger(itemId) && ready,
   })
 }
@@ -157,42 +176,32 @@ function usePublicParams(scope: Scope, params: Record<string, string>, needsAcco
 // without one there is nothing personal to ask for, so there is no request at all.
 export function useItemUse(scope: Scope, itemId: number, accountId: number) {
   const params = { ...populationParams(scope), account_id: String(accountId) }
-  return useQuery({
-    queryKey: ['item-use', itemId, params],
-    queryFn: () => fetchJson<ItemUse>(`/api/items/${itemId}/use`, params),
-  })
+  return useQuery(scopedQuery<ItemUse>('item-use', `/api/items/${itemId}/use`, params, [itemId]))
 }
 
 // The scoped account's own skill order on one chosen hero: most common opening
 // sequence + first-maxed ability, with a wins/losses split when each side clears
 // the floor. hero_id is required, so gate the fetch on it like useItems.
 export function useHeroSkillOrder(scope: Scope) {
-  const params = scopeParams(scope)
+  const params = ownParams(scope, 'hero_id', 'compare_to')
   return useQuery({
-    queryKey: ['hero-skill-order', params],
-    queryFn: () => fetchJson<HeroSkillOrder>('/api/hero-skill-order', params),
+    ...scopedQuery<HeroSkillOrder>('hero-skill-order', '/api/hero-skill-order', params),
     enabled: scope.heroId !== null,
   })
 }
 
 // Continuous-metric performance per hero and overall, each vs a live population
-// baseline. Account-wide (no hero_id gate); scope drives the refetch like matchups.
+// baseline. Always every hero: a screen about one keeps only that hero's row.
 export function usePerformance(scope: Scope) {
-  const params = scopeParams(scope)
-  return useQuery({
-    queryKey: ['performance', params],
-    queryFn: () => fetchJson<PerformanceResponse>('/api/performance', params),
-  })
+  const params = ownParams(scope, 'compare_to')
+  return useQuery(scopedQuery<PerformanceResponse>('performance', '/api/performance', params))
 }
 
 // Early-game (laning) report: net worth / last hits / denies at the lane-end mark
 // per hero and overall, each vs the live population. Same shape as performance.
 export function useLaning(scope: Scope) {
-  const params = scopeParams(scope)
-  return useQuery({
-    queryKey: ['laning', params],
-    queryFn: () => fetchJson<LaningRow[]>('/api/laning', params),
-  })
+  const params = ownParams(scope, 'compare_to')
+  return useQuery(scopedQuery<LaningRow[]>('laning', '/api/laning', params))
 }
 
 // Performance over time: win rate + continuous metrics as a chronological
@@ -207,37 +216,30 @@ export interface TrendsParams {
 
 export function useTrends(scope: Scope, opts: TrendsParams) {
   const params = {
-    ...scopeParams(scope),
+    ...ownParams(scope, 'hero_id', 'compare_to'),
     mode: opts.mode,
     granularity: opts.granularity,
     window_games: String(opts.windowGames),
   }
-  return useQuery({
-    queryKey: ['trends', params],
-    queryFn: () => fetchJson<TrendsResponse>('/api/trends', params),
-  })
+  return useQuery(scopedQuery<TrendsResponse>('trends', '/api/trends', params))
 }
 
 // Death patterns: which enemy heroes kill you most (raw counts + games faced)
 // and how your deaths distribute over the game timeline vs a live population
-// baseline. Account-wide; scope drives the refetch like performance.
+// baseline. Account-wide, like performance.
 export function useDeathPatterns(scope: Scope) {
-  const params = scopeParams(scope)
-  return useQuery({
-    queryKey: ['death-patterns', params],
-    queryFn: () => fetchJson<DeathPatternsResponse>('/api/death-patterns', params),
-  })
+  const params = ownParams(scope, 'compare_to')
+  return useQuery(scopedQuery<DeathPatternsResponse>('death-patterns', '/api/death-patterns', params))
 }
 
 // Under a /player pin the request carries nudge=false, so the server skips its
-// discovery-request write: an anonymous visitor's read never writes.
+// discovery-request write: an anonymous visitor's read never writes. The endpoint shows
+// the latest matches and the whole rank history, whatever the rest of the scope.
 export function useOverview(scope: Scope) {
   const pin = usePlayerPin()
-  const params = pin ? { ...scopeParams(scope), nudge: 'false' } : scopeParams(scope)
-  return useQuery({
-    queryKey: ['overview', params],
-    queryFn: () => fetchJson<Overview>('/api/overview', params),
-  })
+  const params = pick(scopeParams(scope), ['account_id'])
+  if (pin) params.nudge = 'false'
+  return useQuery(scopedQuery<Overview>('overview', '/api/overview', params))
 }
 
 // One match's detail, reached by clicking a recent-match row. accountId is the
@@ -256,31 +258,21 @@ export function useMatchDetail(matchId: number, accountId: number | null) {
 }
 
 export function useImprovement(scope: Scope) {
-  const params = scopeParams(scope)
-  return useQuery({
-    queryKey: ['improvement', params],
-    queryFn: () => fetchJson<Improvement>('/api/improvement', params),
-  })
+  const params = ownParams(scope, 'hero_id', 'compare_to', 'min_games')
+  return useQuery(scopedQuery<Improvement>('improvement', '/api/improvement', params))
 }
 
 // Session-index and loss-streak performance for the scoped account.
 export function useTilt(scope: Scope) {
-  const params = scopeParams(scope)
-  return useQuery({
-    queryKey: ['tilt', params],
-    queryFn: () => fetchJson<TiltResponse>('/api/tilt', params),
-  })
+  const params = ownParams(scope)
+  return useQuery(scopedQuery<TiltResponse>('tilt', '/api/tilt', params))
 }
 
 // Recurring teammates (win rate with) and opponents (win rate against) for the
-// scoped account. scopeParams already carries hero_id, so the per-hero baseline
-// follows the global "my hero" filter automatically.
+// scoped account. The per-hero baseline follows the global "my hero" filter.
 export function useRecurringPlayers(scope: Scope) {
-  const params = scopeParams(scope)
-  return useQuery({
-    queryKey: ['recurring-players', params],
-    queryFn: () => fetchJson<RecurringPlayersResponse>('/api/recurring-players', params),
-  })
+  const params = ownParams(scope, 'hero_id', 'in_lane')
+  return useQuery(scopedQuery<RecurringPlayersResponse>('recurring-players', '/api/recurring-players', params))
 }
 
 // The worker's heartbeat. `pollMs` makes a screen follow it: the Accounts screen closely,
@@ -351,14 +343,9 @@ export function useRequestRefresh(accountId: number) {
 // never unmounts, so without the interval a tab left open would keep printing
 // yesterday's dates while newly opened screens fetch today's numbers.
 export function useScopeWindow(scope: Scope) {
-  const params = scopeParams(scope)
-  const key = {
-    account_id: params.account_id,
-    era_ids: params.era_ids,
-    date_window: params.date_window,
-  }
+  const params = pick(scopeParams(scope), ['account_id', 'era_ids', 'date_window'])
   return useQuery({
-    queryKey: ['scope-window', key],
+    queryKey: ['scope-window', params],
     queryFn: () => fetchJson<ScopeWindow>('/api/scope-window', params),
     enabled: scope.dateWindow !== null,
     refetchInterval: 5 * 60 * 1000,
@@ -368,7 +355,7 @@ export function useScopeWindow(scope: Scope) {
 // Who the baselines describe when comparing with the bracket above, for the
 // printed scope and the baseline headings. Not requested at the default setting.
 export function useScopeComparison(scope: Scope) {
-  const params = scopeParams(scope)
+  const params = ownParams(scope, 'compare_to')
   return useQuery({
     queryKey: ['scope-comparison', params],
     queryFn: () => fetchJson<ScopeComparison>('/api/scope-comparison', params),
@@ -536,21 +523,17 @@ export function useSetProfilePrivacy() {
 // own overall rate). Feeds the Heroes list and the Overview hero cards; the
 // most-played default on /heroes is derived from these rows client-side (a
 // sort, not a statistic).
-export function useHeroRecords(scope: Scope) {
-  const params = scopeParams(scope)
+export function useHeroRecords(scope: Scope, enabled = true) {
+  const params = ownParams(scope)
   return useQuery({
-    queryKey: ['hero-records', params],
-    queryFn: () => fetchJson<HeroRecordsResponse>('/api/hero-records', params),
+    ...scopedQuery<HeroRecordsResponse>('hero-records', '/api/hero-records', params),
+    enabled,
   })
 }
 
 // The heroes the account plays, for the "my hero" perspective picker. Depends
-// only on account + game mode, so the key uses just those (not the full scope).
+// only on account + game mode.
 export function usePlayedHeroes(scope: Scope) {
-  const params = scopeParams(scope)
-  const key = { account_id: params.account_id, game_mode: params.game_mode }
-  return useQuery({
-    queryKey: ['heroes', key],
-    queryFn: () => fetchJson<PlayedHero[]>('/api/heroes', params),
-  })
+  const params = pick(scopeParams(scope), ['account_id', 'game_mode'])
+  return useQuery(scopedQuery<PlayedHero[]>('heroes', '/api/heroes', params))
 }

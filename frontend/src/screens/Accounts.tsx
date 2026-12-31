@@ -6,12 +6,7 @@ import { AccountProgressCard } from '../components/AccountProgressCard'
 import { EmptyState } from '../components/EmptyState'
 import { InlineRename } from '../components/InlineRename'
 import { QueryBoundary } from '../components/QueryBoundary'
-
-const fmtTime = (iso: string | null) => {
-  if (!iso) return 'not yet'
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
-}
+import { fmtDateTime } from '../format'
 
 // Turn a failed mutation into a human sentence. An unparseable id (400), a lost
 // login (401) each have one meaning, so they get our own wording. A 403 has two -- a stale session/CSRF token, or a
@@ -139,7 +134,7 @@ function SyncPanel() {
               <div className="muted">matches fetched</div>
             </div>
             <div>
-              <div className="sync-num-sm">{fmtTime(s.last_discovery_at)}</div>
+              <div className="sync-num-sm">{fmtDateTime(s.last_discovery_at ?? 'not yet')}</div>
               <div className="muted">last discovery</div>
             </div>
           </div>

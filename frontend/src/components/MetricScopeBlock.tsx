@@ -1,13 +1,11 @@
 import type { MetricField, PerformanceRow } from '../api/types'
+import { fmtNum } from '../format'
 import { MetricBaselineCell, NumberDeltaCell } from './cells'
 import { DirectionMarker } from './DirectionMarker'
 import { HeroIcon } from './HeroIcon'
 import { IntervalBar } from './IntervalBar'
 import { SampleSize } from './SampleSize'
 import { VerdictBadge } from './VerdictBadge'
-
-const fmtNum = (x: number | null) =>
-  x === null ? '—' : x.toLocaleString(undefined, { maximumFractionDigits: 2 })
 
 // Linear axis for one metric's interval bar, derived from the finite numbers in
 // the row. Pure layout (the API owns the statistics): padded so whiskers don't

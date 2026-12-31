@@ -1,11 +1,14 @@
 import { useState } from 'react'
 import { useTrends, type TrendsParams } from '../../api/queries'
 import type { TrendMetric, TrendPoint } from '../../api/types'
+import { NumberField } from '../../components/NumberField'
 import { ProvisionalBadge } from '../../components/ProvisionalBadge'
+import { dotIndexes } from '../../components/chartDots'
 import { NoDataYet } from '../../components/NoDataYet'
 import { QueryBoundary } from '../../components/QueryBoundary'
 import { VerdictBadge } from '../../components/VerdictBadge'
 import { VERDICT_TONE } from '../../components/verdict'
+import { fmtNum, fmtPctExact } from '../../format'
 import { useBaselineGroup } from '../../scope/comparison'
 import type { Scope } from '../../scope/useScope'
 
@@ -13,9 +16,6 @@ const DEFAULT_WINDOW = 20 // mirrors stats::trends::TRENDS_WINDOW_DEFAULT
 const MIN_WINDOW = 2 // a "window" of one game would just be the raw games
 const MAX_WINDOW = 200 // mirrors stats::trends::TRENDS_WINDOW_MAX
 
-const fmtNum = (x: number | null) =>
-  x === null ? '—' : x.toLocaleString(undefined, { maximumFractionDigits: 2 })
-const fmtPct = (x: number | null) => (x === null ? '—' : `${(x * 100).toFixed(1)}%`)
 
 // The old Trends screen's body: win rate and per-game numbers over time. The
 // view toggles are UI state, not scope, so they stay local useState (they'd be
@@ -77,6 +77,7 @@ function TrendsControls({
       <div className="toggle" role="group" aria-label="Trend view">
         <button
           type="button"
+          aria-pressed={opts.mode === 'rolling'}
           className={opts.mode === 'rolling' ? 'toggle-opt active' : 'toggle-opt'}
           onClick={() => onChange({ ...opts, mode: 'rolling' })}
         >
@@ -84,6 +85,7 @@ function TrendsControls({
         </button>
         <button
           type="button"
+          aria-pressed={opts.mode === 'calendar'}
           className={opts.mode === 'calendar' ? 'toggle-opt active' : 'toggle-opt'}
           onClick={() => onChange({ ...opts, mode: 'calendar' })}
         >
@@ -92,14 +94,21 @@ function TrendsControls({
       </div>
 
       {opts.mode === 'rolling' ? (
-        <WindowField
-          windowGames={opts.windowGames}
-          onCommit={(windowGames) => onChange({ ...opts, windowGames })}
-        />
+        <label className="trend-window">
+          Window
+          <NumberField
+            value={opts.windowGames}
+            min={MIN_WINDOW}
+            max={MAX_WINDOW}
+            onCommit={(windowGames) => onChange({ ...opts, windowGames })}
+          />
+          games
+        </label>
       ) : (
         <div className="toggle" role="group" aria-label="Calendar granularity">
           <button
             type="button"
+            aria-pressed={opts.granularity === 'week'}
             className={opts.granularity === 'week' ? 'toggle-opt active' : 'toggle-opt'}
             onClick={() => onChange({ ...opts, granularity: 'week' })}
           >
@@ -107,6 +116,7 @@ function TrendsControls({
           </button>
           <button
             type="button"
+            aria-pressed={opts.granularity === 'month'}
             className={opts.granularity === 'month' ? 'toggle-opt active' : 'toggle-opt'}
             onClick={() => onChange({ ...opts, granularity: 'month' })}
           >
@@ -115,45 +125,6 @@ function TrendsControls({
         </div>
       )}
     </div>
-  )
-}
-
-// Typing edits a local draft, so a half-typed number is neither rejected nor
-// requested. Blur or Enter commits it, clamped; an empty field reverts.
-function WindowField({
-  windowGames,
-  onCommit,
-}: {
-  windowGames: number
-  onCommit: (next: number) => void
-}) {
-  const [draft, setDraft] = useState(String(windowGames))
-  const commit = () => {
-    const typed = Math.round(Number(draft))
-    const next =
-      draft.trim() === '' || !Number.isFinite(typed)
-        ? windowGames
-        : Math.min(MAX_WINDOW, Math.max(MIN_WINDOW, typed))
-    setDraft(String(next))
-    if (next !== windowGames) onCommit(next)
-  }
-  return (
-    <label className="trend-window">
-      Window
-      <input
-        type="number"
-        min={MIN_WINDOW}
-        max={MAX_WINDOW}
-        step={1}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') commit()
-        }}
-      />
-      games
-    </label>
   )
 }
 
@@ -194,7 +165,7 @@ function MetricCard({ metric, baselineName }: { metric: TrendMetric; baselineNam
   }
 
   const isRate = metric.key === 'win_rate'
-  const fmt = isRate ? fmtPct : fmtNum
+  const fmt = isRate ? fmtPctExact : fmtNum
 
   // Win rate is measured against your own games, whatever the comparison group.
   const reference = isRate ? 'your overall' : baselineName ? `${baselineName} baseline` : 'baseline'
@@ -244,7 +215,7 @@ const PAD_Y = 10
 // honesty floor; thin points show as hollow grey dots and break the line, so a
 // lucky 3-game week never looks like a real swing.
 function Sparkline({ metric }: { metric: TrendMetric }) {
-  const fmt = metric.key === 'win_rate' ? fmtPct : fmtNum
+  const fmt = metric.key === 'win_rate' ? fmtPctExact : fmtNum
   const points = metric.points
   const n = points.length
   if (n === 0) return <div className="trend-empty muted">No matches in scope.</div>
@@ -255,6 +226,9 @@ function Sparkline({ metric }: { metric: TrendMetric }) {
 
   // Solid runs: maximal stretches of adjacent, above-floor, valued points.
   const isSolid = (p: TrendPoint) => p.enough_data && p.value !== null
+  // Off the line: too thin, or solid between two points that aren't.
+  const isAlone = (i: number) =>
+    !isSolid(points[i]) || ![points[i - 1], points[i + 1]].some((p) => p && isSolid(p))
   const segments: string[] = []
   let run: string[] = []
   points.forEach((p, i) => {
@@ -277,8 +251,9 @@ function Sparkline({ metric }: { metric: TrendMetric }) {
       {segments.map((pts, i) => (
         <polyline key={i} className="sparkline-line" points={pts} />
       ))}
-      {points.map((p, i) =>
-        p.value === null ? null : (
+      {dotIndexes(n, isAlone).map((i) => {
+        const p = points[i]
+        return p.value === null ? null : (
           <circle
             key={i}
             className={isSolid(p) ? 'sparkline-dot' : 'sparkline-dot thin'}
@@ -290,8 +265,8 @@ function Sparkline({ metric }: { metric: TrendMetric }) {
               {p.label}: {fmt(p.value)} · {p.n} games{p.enough_data ? '' : ' · not enough data'}
             </title>
           </circle>
-        ),
-      )}
+        )
+      })}
     </svg>
   )
 }

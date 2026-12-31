@@ -13,6 +13,7 @@ import type {
 import { AccountProgressCard } from '../components/AccountProgressCard'
 import { AcrossHeroes } from '../components/AcrossHeroes'
 import { STATE_HELP, STATE_LABEL, UnavailableFix } from '../components/analysisState'
+import { dotIndexes } from '../components/chartDots'
 import { CurrentRankBadge } from '../components/CurrentRankBadge'
 import { DemoProfileLink } from '../components/DemoProfileLink'
 import { EmptyState } from '../components/EmptyState'
@@ -20,22 +21,11 @@ import { HeroIcon } from '../components/HeroIcon'
 import { InfoTip } from '../components/InfoTip'
 import { ProvisionalBadge } from '../components/ProvisionalBadge'
 import { QueryBoundary } from '../components/QueryBoundary'
-import { gameModeLabel } from '../format'
+import { fmtDateTime, fmtMatchDay, gameModeLabel } from '../format'
 import { useHref, usePlayerPin } from '../player/PlayerContext'
 import { GAME_MODE_NORMAL, useScope } from '../scope/useScope'
 import { FocusAreas } from './overview/FocusAreas'
 import { HeroCards } from './overview/HeroCards'
-
-const fmtDate = (iso: string) => {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString()
-}
-
-const fmtDateTime = (iso: string | null) => {
-  if (iso === null) return 'never'
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
-}
 
 export function Overview() {
   const { scope } = useScope()
@@ -231,7 +221,7 @@ function RankOverTimeCard({ data }: { data: OverviewData }) {
             {rankLabel(season.peak)}
           </strong>
           {' · '}
-          {fmtDate(season.peak.start_time)}
+          {fmtMatchDay(season.peak.start_time)}
         </p>
       )}
       {visible.length === 0 ? (
@@ -374,8 +364,14 @@ function MmrChart({
           {runs.map((run) => (
             <polyline key={run[0]} className="mmr-line" points={runPoints(run)} />
           ))}
-          {series.map((p, i) => (
-            <circle key={p.match_id} className="mmr-dot" cx={x(i)} cy={y(p.badge)} r={2.5} />
+          {dotIndexes(n, (i) => runs.some((run) => run.length === 1 && run[0] === i)).map((i) => (
+            <circle
+              key={series[i].match_id}
+              className="mmr-dot"
+              cx={x(i)}
+              cy={y(series[i].badge)}
+              r={2.5}
+            />
           ))}
 
           {active && (
@@ -389,7 +385,7 @@ function MmrChart({
                   {rankLabel(active)}
                 </text>
                 <text className="mmr-tooltip-date" x={36} y={31}>
-                  {fmtDate(active.start_time)}
+                  {fmtMatchDay(active.start_time)}
                 </text>
                 <text className="mmr-tooltip-date" x={36} y={44}>
                   {seasonLabels[active.season] ?? active.season}
@@ -433,65 +429,67 @@ function RecentMatches({ matches }: { matches: RecentMatch[] }) {
   const anyUnavailable = matches.some((m) => m.analysis_state === 'unavailable')
   return (
     <>
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th className="col-hero">Hero</th>
-            <th>Mode</th>
-            <th>Result</th>
-            <th>KDA</th>
-            <th>Souls</th>
-            <th>Played</th>
-          </tr>
-        </thead>
-        <tbody>
-          {matches.map((m) => (
-            <tr
-              key={m.match_id}
-              className="clickable-row"
-              role="button"
-              tabIndex={0}
-              onClick={() => open(m.match_id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  open(m.match_id)
-                }
-              }}
-            >
-              <td className="col-hero">
-                <span className="enemy-cell">
-                  <HeroIcon name={m.hero_name} url={m.image_url} />
-                  {m.hero_name}
-                  {m.analysis_state !== 'analyzed' && (
-                    // Known but not analyzed yet: name the server's state in plain
-                    // words, with the one-line why on hover/tap. InfoTip swallows
-                    // the click, so tapping the tag doesn't open the row.
-                    <InfoTip tip={STATE_HELP[m.analysis_state]}>
-                      <span className="analysis-tag">{STATE_LABEL[m.analysis_state]}</span>
-                    </InfoTip>
-                  )}
-                </span>
-              </td>
-              <td>
-                <span className="mode-tag">{gameModeLabel(m.game_mode)}</span>
-              </td>
-              <td>
-                {/* Color here marks a literal game result (won/lost), not a
-                    statistical verdict — so it doesn't break presentation rule 2. */}
-                <span className={`result ${m.won ? 'result-win' : 'result-loss'}`}>
-                  {m.won ? 'Win' : 'Loss'}
-                </span>
-              </td>
-              <td className="col-delta">
-                {m.kills}/{m.deaths}/{m.assists}
-              </td>
-              <td className="col-delta">{m.net_worth.toLocaleString()}</td>
-              <td className="muted">{fmtDate(m.start_time)}</td>
+      <div className="table-scroll">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th className="col-hero">Hero</th>
+              <th>Mode</th>
+              <th>Result</th>
+              <th>KDA</th>
+              <th>Souls</th>
+              <th>Played</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {matches.map((m) => (
+              <tr
+                key={m.match_id}
+                className="clickable-row"
+                role="button"
+                tabIndex={0}
+                onClick={() => open(m.match_id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    open(m.match_id)
+                  }
+                }}
+              >
+                <td className="col-hero">
+                  <span className="enemy-cell">
+                    <HeroIcon name={m.hero_name} url={m.image_url} />
+                    {m.hero_name}
+                    {m.analysis_state !== 'analyzed' && (
+                      // Known but not analyzed yet: name the server's state in plain
+                      // words, with the one-line why on hover/tap. InfoTip swallows
+                      // the click, so tapping the tag doesn't open the row.
+                      <InfoTip tip={STATE_HELP[m.analysis_state]}>
+                        <span className="analysis-tag">{STATE_LABEL[m.analysis_state]}</span>
+                      </InfoTip>
+                    )}
+                  </span>
+                </td>
+                <td>
+                  <span className="mode-tag">{gameModeLabel(m.game_mode)}</span>
+                </td>
+                <td>
+                  {/* Color here marks a literal game result (won/lost), not a
+                      statistical verdict — so it doesn't break presentation rule 2. */}
+                  <span className={`result ${m.won ? 'result-win' : 'result-loss'}`}>
+                    {m.won ? 'Win' : 'Loss'}
+                  </span>
+                </td>
+                <td className="col-delta">
+                  {m.kills}/{m.deaths}/{m.assists}
+                </td>
+                <td className="col-delta">{m.net_worth.toLocaleString()}</td>
+                <td className="muted">{fmtMatchDay(m.start_time)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {anyUnavailable && (
         <p className="muted recent-unavailable-note">
           Unavailable: {STATE_HELP.unavailable} <UnavailableFix />
@@ -519,8 +517,8 @@ function SyncBadge({ sync }: { sync: SyncStatus }) {
         </span>
       </div>
       <div className="muted">
-        Last discovery: {fmtDateTime(sync.last_discovery_at)} · last maintenance:{' '}
-        {fmtDateTime(sync.last_maintenance_at)}
+        Last discovery: {fmtDateTime(sync.last_discovery_at ?? 'never')} · last maintenance:{' '}
+        {fmtDateTime(sync.last_maintenance_at ?? 'never')}
       </div>
       {sync.message && <div className="muted">{sync.message}</div>}
     </div>

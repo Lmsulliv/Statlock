@@ -1,5 +1,6 @@
-import { screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, screen, within } from '@testing-library/react'
+import { Route, Routes } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   baseRoutes,
   emptyDeaths,
@@ -15,6 +16,47 @@ const routes = {
   '/api/tilt': emptyTilt,
   '/api/recurring-players': emptyRecurring,
 }
+
+describe('A link to one section', () => {
+  let resized = () => {}
+  const disconnect = vi.fn()
+  const scroll = vi.fn()
+  beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resized = callback
+        }
+        observe() {}
+        disconnect = disconnect
+      },
+    )
+    HTMLElement.prototype.scrollIntoView = scroll
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.clearAllMocks()
+    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView
+  })
+
+  it('follows the section while the ones above it load, until the user acts', () => {
+    mockFetch(routes)
+    renderWithProviders(
+      <Routes>
+        <Route path="/insights/:section" element={<Insights />} />
+      </Routes>,
+      { route: '/insights/players' },
+    )
+    expect(scroll).toHaveBeenCalledTimes(1)
+    resized()
+    expect(scroll).toHaveBeenCalledTimes(2)
+    expect((scroll.mock.contexts[1] as HTMLElement).id).toBe('players')
+    expect(disconnect).not.toHaveBeenCalled()
+    fireEvent.wheel(window)
+    expect(disconnect).toHaveBeenCalled()
+  })
+})
 
 describe('Insights', () => {
   afterEach(() => vi.unstubAllGlobals())

@@ -31,12 +31,15 @@ Every analytical screen shares one control cluster, and every API call carries i
 | Dates | any time / last 30 days / last 90 days / since I came back | any time |
 | Rank range | full slider from lowest to highest badge | all ranks at first; tighten once you have volume |
 | Compare against | same rank range / one bracket above my rank | same rank range |
-| Min. games | threshold for showing a row at all | 3 |
+| Min. games | the fewest games an improvement-digest entry may rest on; tables show thinner rows too, marked as such | 3 |
 
-Two rules:
+**Min. games** shows, as a control and in the printed scope, only on the screens with the digest: Overview and Improvement. **On a phone** (720px and narrower) the controls fold behind a "Change scope" button; the printed scope and the coverage line stay visible.
+
+Three rules:
 
 1. Scope is encoded in the URL query string, so any view can be bookmarked or sent to a friend and renders identically.
-2. The active scope is always visibly labeled on screen ("All eras, all ranks, 134 games"), because a stat without its scope printed next to it is how misreadings happen.
+2. The active scope is always visibly labeled on screen ("All eras, all ranks, 134 games"), because a stat without its scope printed next to it is how misreadings happen. On `/heroes` with no hero picked it names the most played hero, which is whose report is shown.
+3. A request carries only the settings its endpoint uses. After a change of scope the previous numbers stay up, dimmed, until the new ones arrive, unless they are about another account or game mode.
 
 **Rank names follow the games.** The ladder's names changed on Jul 30 2026, so badge 50-59 is Ritualist before then and Mystic after (data-model.md, "Naming a badge range"). The rank selector, the printed scope and the item page name a bracket in the ladder of the eras they cover. When those eras fall on both sides of the change, both names print: "Mystic (Ritualist before Jul 30, 2026)". A name that didn't change prints once. The comparison group is the exception: it is a step up from the account's rank today, so it keeps today's name, and the line under the scope gives the old one.
 
@@ -606,6 +609,8 @@ Wording:
 The coverage query polls every 15 s while `queued > 0` **or** `discovery_requested` is true. When the daemon's visit lands, the row disappears and `last_synced_at` moves forward. The line then reads the new time, the queued note clears, and the poll stops unless the visit queued new matches.
 
 **Polling.** Every poll above stops after 10 minutes without a new answer, so a stopped worker or a failing endpoint isn't asked forever. The header's sync indicator asks once a minute, and stops after an hour without a change. When its `last_discovery_at` moves, the coverage line is read again. When the coverage line's sync time or match counts change, the open screen refetches, at most once a minute while matches are queued and once more when the last one is done. That is how provisional numbers deepen without a reload. A hidden tab doesn't poll.
+
+**Dates of matches** are in the viewer's own timezone everywhere, so one match never shows two days. The Dates control's windows and the era ranges are UTC days, and the scope bar says so.
 
 **Errors.** A failed request says what happened: the server's own sentence when it sent one, otherwise whether the server failed or couldn't be reached, with a button to try again. A failed refresh keeps the numbers already on screen. An unknown address, match id or item id gets a plain "not found" page. Commands for starting the worker or the API, here and in empty states, show only to a viewer who can manage.
 

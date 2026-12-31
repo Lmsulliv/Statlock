@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   useAccounts,
   useEffectiveAccountId,
@@ -13,16 +14,20 @@ import type { Era, PlayedHero, Rank, TrackedAccount } from '../api/types'
 import { CoverageLine } from '../components/CoverageLine'
 import { SyncedLine } from '../components/SyncedLine'
 import { HeroIcon } from '../components/HeroIcon'
+import { NumberField } from '../components/NumberField'
 import { RankRange } from '../components/RankRange'
 import { usePlayerPin } from '../player/PlayerContext'
 import { comparisonNote } from './comparison'
 import { baselineLabel, scopeLabel } from './scopeLabel'
+import { useScreenScope } from './useScreenScope'
 import { COMPARE_TO, DATE_WINDOWS, parseCompareTo, parseDateWindow, useScope } from './useScope'
 
 export function ScopeBar() {
   const { scope, update } = useScope()
   const pin = usePlayerPin()
   useRefreshOnNewData(useEffectiveAccountId(scope))
+  const screen = useScreenScope(scope)
+  const [open, setOpen] = useState(false)
   const eras = useEras()
   const heroesQuery = usePlayedHeroes(scope)
   const ranksQuery = useRanks(scope)
@@ -72,15 +77,28 @@ export function ScopeBar() {
   }
 
   return (
-    <div className="scope-bar">
-      <div className="scope-controls">
+    <div className={open ? 'scope-bar open' : 'scope-bar'}>
+      {/* On a phone the controls would fill the first screen, so there they stay folded
+          behind this button and the printed scope says what is set. CSS shows the button
+          only at that width; wider screens always show the controls. */}
+      <button
+        type="button"
+        className="btn scope-toggle"
+        aria-expanded={open}
+        aria-controls="scope-controls"
+        onClick={() => setOpen((o) => !o)}
+      >
+        Change scope
+      </button>
+      <div className="scope-controls" id="scope-controls">
         {/* The account switcher is a management affordance; on a public /player
             profile the account is fixed by the URL, so the picker stays hidden
             (the other filters remain usable). */}
         {!pin && (
           <div className="scope-control">
-            <span className="scope-label">Account</span>
+            <label className="scope-label" htmlFor="scope-account">Account</label>
             <select
+              id="scope-account"
               className="select-input"
               value={selectedAccountId}
               onChange={(e) => {
@@ -103,12 +121,13 @@ export function ScopeBar() {
         )}
 
         <div className="scope-control">
-          <span className="scope-label">My hero</span>
+          <label className="scope-label" htmlFor="scope-hero">My hero</label>
           <div className="hero-select">
             {selectedHero && (
               <HeroIcon name={selectedHero.name} url={selectedHero.image_url} />
             )}
             <select
+              id="scope-hero"
               className="select-input"
               value={scope.heroId ?? ''}
               onChange={(e) =>
@@ -116,6 +135,10 @@ export function ScopeBar() {
               }
             >
               <option value="">All my heroes</option>
+              {/* From a link: a hero this account has no games on. */}
+              {scope.heroId !== null && !selectedHero && (
+                <option value={scope.heroId}>{`Hero ${scope.heroId}`}</option>
+              )}
               {heroList.map((h) => (
                 <option key={h.hero_id} value={h.hero_id}>
                   {h.name}
@@ -126,8 +149,9 @@ export function ScopeBar() {
         </div>
 
         <div className="scope-control">
-          <span className="scope-label">Start era</span>
+          <label className="scope-label" htmlFor="scope-era-start">Start era</label>
           <select
+            id="scope-era-start"
             className="select-input"
             value={startIdx}
             // Clamp so start never lands after end (drag end forward if needed).
@@ -142,8 +166,9 @@ export function ScopeBar() {
         </div>
 
         <div className="scope-control">
-          <span className="scope-label">End era</span>
+          <label className="scope-label" htmlFor="scope-era-end">End era</label>
           <select
+            id="scope-era-end"
             className="select-input"
             value={endIdx}
             // Clamp so end never lands before start (drag start back if needed).
@@ -158,10 +183,10 @@ export function ScopeBar() {
         </div>
 
         <div className="scope-control">
-          <span className="scope-label">Dates</span>
+          <label className="scope-label" htmlFor="scope-dates">Dates</label>
           <select
+            id="scope-dates"
             className="select-input"
-            aria-label="Dates"
             value={scope.dateWindow ?? ''}
             onChange={(e) => update({ dateWindow: parseDateWindow(e.target.value) })}
           >
@@ -185,10 +210,10 @@ export function ScopeBar() {
         </div>
 
         <div className="scope-control">
-          <span className="scope-label">Compare against</span>
+          <label className="scope-label" htmlFor="scope-compare">Compare against</label>
           <select
+            id="scope-compare"
             className="select-input"
-            aria-label="Compare against"
             value={scope.compareTo ?? ''}
             onChange={(e) => update({ compareTo: parseCompareTo(e.target.value) })}
           >
@@ -206,6 +231,7 @@ export function ScopeBar() {
           <div className="toggle" role="group" aria-label="Lane view">
             <button
               type="button"
+              aria-pressed={!scope.inLane}
               className={scope.inLane ? 'toggle-opt' : 'toggle-opt active'}
               onClick={() => update({ inLane: false })}
             >
@@ -213,6 +239,7 @@ export function ScopeBar() {
             </button>
             <button
               type="button"
+              aria-pressed={scope.inLane}
               className={scope.inLane ? 'toggle-opt active' : 'toggle-opt'}
               onClick={() => update({ inLane: true })}
             >
@@ -221,20 +248,24 @@ export function ScopeBar() {
           </div>
         </div>
 
-        <div className="scope-control">
-          <span className="scope-label">Min games</span>
-          <input
-            type="number"
-            min={1}
-            className="num-input"
-            value={scope.minGames}
-            onChange={(e) => update({ minGames: Math.max(1, Number(e.target.value) || 1) })}
-          />
-        </div>
+        {/* Only on the screens where it filters something. */}
+        {screen.usesMinGames && (
+          <div className="scope-control">
+            <label className="scope-label" htmlFor="scope-min-games">Min games</label>
+            <NumberField
+              id="scope-min-games"
+              className="num-input"
+              value={scope.minGames}
+              min={1}
+              onCommit={(minGames) => update({ minGames })}
+            />
+          </div>
+        )}
 
         <div className="scope-control">
-          <span className="scope-label">Mode</span>
+          <label className="scope-label" htmlFor="scope-mode">Mode</label>
           <select
+            id="scope-mode"
             className="select-input"
             value={scope.gameMode}
             onChange={(e) => update({ gameMode: e.target.value })}
@@ -252,7 +283,7 @@ export function ScopeBar() {
           (scope.dateWindow === null ? '' : '. Dates are UTC days.')
         }
       >
-        {scopeLabel(scope, eraList, heroList, rankList, accountList, dateWindow, comparison)}
+        {scopeLabel(scope, eraList, heroList, rankList, accountList, dateWindow, comparison, screen)}
       </div>
       {baselineNote && <div className="scope-note">{baselineNote}</div>}
       {groupNote && <div className="scope-note">{groupNote}</div>}
@@ -260,7 +291,7 @@ export function ScopeBar() {
       <CoverageLine />
       {/* When the account was last checked, plus the owner's Refresh. */}
       <SyncedLine />
-      <div className="scope-note">
+      <div className="scope-note scope-lane-help">
         In-lane keeps only the enemies in your lane pairing and compares against
         the same-lane baseline; overall counts all five opponents.
       </div>

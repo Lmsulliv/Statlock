@@ -14,14 +14,9 @@ import { HeroIcon } from '../components/HeroIcon'
 import { ItemLink } from '../components/ItemLink'
 import { QueryBoundary } from '../components/QueryBoundary'
 import { SectionNav, type SectionNavItem } from '../components/SectionNav'
-import { fmtClock, gameModeLabel, parseId } from '../format'
+import { fmtClock, fmtDateTime, gameModeLabel, parseId } from '../format'
 import { useHref } from '../player/PlayerContext'
 import { useScope } from '../scope/useScope'
-
-const fmtDateTime = (iso: string) => {
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
-}
 
 export function MatchDetail() {
   const { matchId } = useParams()
