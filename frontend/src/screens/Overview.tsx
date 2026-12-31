@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useOverview } from '../api/queries'
-import { useCanEditEras, useCanManage } from '../api/useCanManage'
+import { useIsAdmin, useRunsServer } from '../api/useCanManage'
 import type {
   MmrPoint,
   Overview as OverviewData,
@@ -51,7 +51,7 @@ function OverviewBody({ data }: { data: OverviewData }) {
   const { search } = useLocation()
   const href = useHref()
   const pin = usePlayerPin()
-  const canEditEras = useCanEditEras()
+  const canEditEras = useIsAdmin()
   // Focus areas and hero cards rest on Normal-population analytics (and link
   // into Normal-only screens), so they sit out under Street Brawl; the rest of
   // the Overview stays Brawl-friendly.
@@ -529,7 +529,7 @@ function SyncBadge({ sync }: { sync: SyncStatus }) {
 // data. Render that as a helpful empty state, never an error (scenario 6). A visitor
 // who isn't logged in gets SignedOutLanding instead.
 function OverviewEmpty({ data }: { data: OverviewData }) {
-  const canManage = useCanManage()
+  const runsServer = useRunsServer()
   return (
     <EmptyState title="No tracked account yet.">
       <p>
@@ -537,7 +537,7 @@ function OverviewEmpty({ data }: { data: OverviewData }) {
         recent matches will appear once an account is tracked.
       </p>
       <DemoProfileLink variant="button" />
-      {canManage && (
+      {runsServer && (
         <p>
           Add one with <code>statlock ingest add-account &lt;id&gt; --self</code>,
           then run <code>statlock ingest run-daemon</code>.

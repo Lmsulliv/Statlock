@@ -1,5 +1,5 @@
 import { NavLink, Route, Routes, matchPath, useLocation } from 'react-router-dom'
-import { useCanEditEras, useCanManage } from './api/useCanManage'
+import { useCanManage, useIsAdmin } from './api/useCanManage'
 import { AuthControls } from './components/AuthControls'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Glossary } from './components/Glossary'
@@ -157,7 +157,7 @@ function AppChrome({ pin }: { pin: PlayerPin | null }) {
 // under either mount.
 function ScreenRoutes() {
   const canManage = useCanManage()
-  const canEditEras = useCanEditEras()
+  const canEditEras = useIsAdmin()
   return (
     <Routes>
       <Route path="matches/:matchId" element={<MatchDetail />} />

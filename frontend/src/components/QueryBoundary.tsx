@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { ApiError, isProfileUnavailable } from '../api/client'
-import { useCanManage } from '../api/useCanManage'
+import { useRunsServer } from '../api/useCanManage'
 
 interface Props<T> {
   query: UseQueryResult<T>
@@ -9,10 +9,12 @@ interface Props<T> {
 }
 
 // A tiny wrapper that turns a TanStack query into one of three honest states: loading,
-// what went wrong, or the data. A refresh that failed keeps the data it had; the next
-// poll or visit tries again. Data from the previous
-// scope is dimmed until the new answer replaces it. A private profile's 404 is its own state and wins over any
-// data: the scope points at an account its owner has hidden, so say that plainly.
+// what went wrong, or the data.
+//
+// - Data from the previous scope is dimmed until the new answer replaces it.
+// - A refresh that failed keeps the data it had; the next poll or visit tries again.
+// - A private profile's 404 wins over any data: its owner has hidden the account the
+//   scope points at, so say that plainly.
 export function QueryBoundary<T>({ query, children }: Props<T>) {
   if (query.isError && isProfileUnavailable(query.error)) {
     return <div className="state-msg">This profile isn’t available.</div>
@@ -30,7 +32,7 @@ export function QueryBoundary<T>({ query, children }: Props<T>) {
 }
 
 export function QueryError({ error, retry }: { error: Error; retry: () => void }) {
-  const canManage = useCanManage()
+  const runsServer = useRunsServer()
   const status = error instanceof ApiError ? error.status : null
   // Asking again can't change a 4xx answer, apart from "slow down".
   const refused = status !== null && status >= 400 && status < 500 && status !== 429
@@ -42,7 +44,7 @@ export function QueryError({ error, retry }: { error: Error; retry: () => void }
           Try again
         </button>
       )}
-      {!refused && canManage && (
+      {!refused && runsServer && (
         <p className="muted">
           If this is your own server, check that <code>statlock serve</code> is running.
         </p>

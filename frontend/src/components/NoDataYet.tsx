@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useSyncStatus } from '../api/queries'
-import { useCanManage } from '../api/useCanManage'
+import { useRunsServer } from '../api/useCanManage'
 import { AnalysisUnlockProgress } from './AnalysisUnlockProgress'
 import { DemoProfileLink } from './DemoProfileLink'
 import { EmptyState } from './EmptyState'
@@ -43,8 +43,8 @@ export function NoDataYet({
 }
 
 function NothingIngested() {
-  const canManage = useCanManage()
-  if (!canManage) return <p>No matches have been analyzed here yet. Check back later.</p>
+  const runsServer = useRunsServer()
+  if (!runsServer) return <p>No matches have been analyzed here yet. Check back later.</p>
   return (
     <p>
       The worker hasn’t ingested any matches yet. Add an account with{' '}

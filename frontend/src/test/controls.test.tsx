@@ -151,6 +151,34 @@ describe('Requests', () => {
     await waitFor(() => expect(container.querySelector('[aria-busy="true"]')).toBeNull())
   })
 
+  it("never show one hero's numbers under another's name, and keep the page around them", async () => {
+    let release = () => {}
+    const slow = new Promise<void>((resolve) => (release = resolve))
+    const enemy = {
+      ...heroRecord(9, 'Vindicta', 12),
+      enemy_hero_id: 9, enemy_hero_name: 'Vindicta', enemy_hero_image_url: null,
+      kills_by_them_on_you: 0, kills_by_you_on_them: 0, verdict_reason: null,
+    }
+    const answers = mockFetch({ ...routes, '/api/matchups': [enemy] })
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.includes('hero_id=7')) await slow
+      return answers(url)
+    })
+    renderWithProviders(<App />, { route: '/heroes?hero_id=5' })
+    expect(await screen.findByText('Vindicta')).toBeInTheDocument()
+    const list = screen.getByRole('navigation', { name: 'Played heroes' })
+    const laning = await screen.findByText(/No laning data for this hero/)
+
+    await userEvent.click(screen.getByRole('link', { name: /Abrams/ }))
+    const matchups = (await screen.findByText('Matchups on Abrams')).closest('section')!
+    expect(within(matchups).getByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByText('Vindicta')).not.toBeInTheDocument()
+    expect(list).toBeInTheDocument()
+    expect(laning).toBeInTheDocument()
+    await act(async () => release())
+    expect(await within(matchups).findByText('Vindicta')).toBeInTheDocument()
+  })
+
   it("never keep another account's answer up", async () => {
     let release = () => {}
     const slow = new Promise<void>((resolve) => (release = resolve))

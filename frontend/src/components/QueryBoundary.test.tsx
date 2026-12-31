@@ -14,7 +14,9 @@ function Failing({ error }: { error: Error }) {
   return <QueryBoundary query={query}>{(data) => <p>{data}</p>}</QueryBoundary>
 }
 
-const viewer = (authenticated: boolean) => ({ ...anonMe, auth_enabled: true, authenticated })
+const signedIn = (is_admin: boolean) => ({
+  ...anonMe, auth_enabled: true, authenticated: true, is_admin,
+})
 
 describe('QueryBoundary', () => {
   afterEach(() => vi.unstubAllGlobals())
@@ -29,7 +31,7 @@ describe('QueryBoundary', () => {
   })
 
   it('says what the server said about any other refusal', async () => {
-    mockFetch({ '/api/auth/me': viewer(true) })
+    mockFetch({ '/api/auth/me': signedIn(true) })
     renderWithProviders(<Failing error={new ApiError(404, 'x', 'Match not found')} />)
     expect(await screen.findByText('Match not found.')).toBeInTheDocument()
     expect(screen.queryByText(/localhost/)).not.toBeInTheDocument()
@@ -43,14 +45,15 @@ describe('QueryBoundary', () => {
   it.each([
     ['a server error', new ApiError(500, 'x', null)],
     ['no connection', new TypeError('Failed to fetch')],
-  ])('tells only a manager how to start the backend on %s', async (_, error) => {
-    mockFetch({ '/api/auth/me': viewer(false) })
+  ])('tells only the admin how to start the backend on %s', async (_, error) => {
+    mockFetch({ '/api/auth/me': signedIn(false) })
     const visitor = renderWithProviders(<Failing error={error} />)
     expect(await screen.findByText(/Try again in a moment/)).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByText(/statlock serve/)).not.toBeInTheDocument())
+    await waitFor(() => expect(visitor.client.getQueryState(['me'])?.status).toBe('success'))
+    expect(screen.queryByText(/statlock serve/)).not.toBeInTheDocument()
     visitor.unmount()
 
-    mockFetch({ '/api/auth/me': viewer(true) })
+    mockFetch({ '/api/auth/me': signedIn(true) })
     renderWithProviders(<Failing error={error} />)
     expect(await screen.findByText(/statlock serve/)).toBeInTheDocument()
   })

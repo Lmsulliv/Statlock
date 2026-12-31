@@ -15,10 +15,19 @@ export function useCanManage(): boolean {
   return me.data ? (me.data.auth_enabled ? me.data.authenticated : isOwner) : isOwner
 }
 
-// Eras are shared by all users, so the Era manager and its banner are for the site's
-// admin only (ADMIN_ACCOUNT_ID, or whoever may write with login off).
-export function useCanEditEras(): boolean {
+// The site's admin (ADMIN_ACCOUNT_ID, or whoever may write with login off). Eras are
+// shared by all users, so the Era manager and its banner are for the admin only.
+export function useIsAdmin(): boolean {
   const canManage = useCanManage()
   const me = useMe()
   return canManage && me.data?.is_admin === true
+}
+
+// Whether to show commands for the server itself. That is the admin's job; without login
+// it is VITE_OWNER's, also when the API is down and can't say who is asking.
+export function useRunsServer(): boolean {
+  const isAdmin = useIsAdmin()
+  const canManage = useCanManage()
+  const me = useMe()
+  return isAdmin || (canManage && !me.data?.auth_enabled)
 }

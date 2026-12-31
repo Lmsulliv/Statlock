@@ -39,7 +39,7 @@ Three rules:
 
 1. Scope is encoded in the URL query string, so any view can be bookmarked or sent to a friend and renders identically.
 2. The active scope is always visibly labeled on screen ("All eras, all ranks, 134 games"), because a stat without its scope printed next to it is how misreadings happen. On `/heroes` with no hero picked it names the most played hero, which is whose report is shown.
-3. A request carries only the settings its endpoint uses. After a change of scope the previous numbers stay up, dimmed, until the new ones arrive, unless they are about another account or game mode.
+3. A request carries only the settings its endpoint uses. After a change of scope the previous numbers stay up, dimmed, until the new ones arrive, unless they are about another account, game mode or hero. Then the affected sections say "Loading…" and the page around them stays.
 
 **Rank names follow the games.** The ladder's names changed on Jul 30 2026, so badge 50-59 is Ritualist before then and Mystic after (data-model.md, "Naming a badge range"). The rank selector, the printed scope and the item page name a bracket in the ladder of the eras they cover. When those eras fall on both sides of the change, both names print: "Mystic (Ritualist before Jul 30, 2026)". A name that didn't change prints once. The comparison group is the exception: it is a step up from the account's rank today, so it keeps today's name, and the line under the scope gives the old one.
 
@@ -612,7 +612,7 @@ The coverage query polls every 15 s while `queued > 0` **or** `discovery_request
 
 **Dates of matches** are in the viewer's own timezone everywhere, so one match never shows two days. The Dates control's windows and the era ranges are UTC days, and the scope bar says so.
 
-**Errors.** A failed request says what happened: the server's own sentence when it sent one, otherwise whether the server failed or couldn't be reached, with a button to try again. A failed refresh keeps the numbers already on screen. An unknown address, match id or item id gets a plain "not found" page. Commands for starting the worker or the API, here and in empty states, show only to a viewer who can manage.
+**Errors.** A failed request says what happened: the server's own sentence when it sent one, otherwise whether the server failed or couldn't be reached, with a button to try again. A failed refresh keeps the numbers already on screen. An unknown address, match id or item id gets a plain "not found" page. Commands for starting the worker or the API, here and in empty states, show only to the admin (see "Who can manage"), or without login to the `VITE_OWNER` viewer.
 
 **Provisional badge.** Summary-capable views (Overview, Performance › Over time, Insights › Do you tilt?) render a small inline badge — *"early results, deepening as matches are analyzed"* — when the response's top-level `provisional` is true. The Heroes list and the Overview hero cards badge individual rows from `/api/hero-records`' per-hero flags the same way. The badge is **always in the DOM** and only toggles a visibility class, so it appears and disappears with the flag without shifting layout. It never blocks or greys the numbers; those already render honestly from whatever sources are present.
 

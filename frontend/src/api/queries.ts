@@ -82,7 +82,8 @@ const ownParams = (scope: Scope, ...also: string[]) =>
 
 // A read of one account's data. The key holds the params, so a scope change refetches by
 // itself. Until the new answer is in, the last one stays up (QueryBoundary marks it as
-// old), unless it was about another account, game mode or subject (`ids`).
+// old), unless it was about another account, game mode, hero or subject (`ids`): one
+// hero's numbers must never show under another's name.
 function scopedQuery<T>(name: string, path: string, params: Params, ids: number[] = []) {
   return {
     queryKey: [name, ...ids, params],
@@ -94,8 +95,8 @@ function scopedQuery<T>(name: string, path: string, params: Params, ids: number[
 
 // Whose data a key is about: all of it but the settings that may change under the reader.
 function subject(key: readonly unknown[]): string {
-  const { account_id, game_mode } = key[key.length - 1] as Params
-  return JSON.stringify([...key.slice(0, -1), account_id, game_mode])
+  const { account_id, game_mode, hero_id } = key[key.length - 1] as Params
+  return JSON.stringify([...key.slice(0, -1), account_id, game_mode, hero_id])
 }
 
 export function useMatchups(scope: Scope) {

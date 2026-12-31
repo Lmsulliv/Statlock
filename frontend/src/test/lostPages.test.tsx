@@ -72,17 +72,17 @@ describe('A profile that failed to load', () => {
 describe('Start instructions in an empty state', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it.each([true, false])('show the commands only to a manager (%s)', async (manager) => {
+  it.each([true, false])('show the commands to the admin, not to every signed-in user (%s)', async (admin) => {
     mockFetch({
       ...baseRoutes,
-      '/api/auth/me': manager ? signedIn : { ...signedIn, authenticated: false },
+      '/api/auth/me': { ...signedIn, is_admin: admin },
       '/api/sync-status': { ...sync, fetched: 0 },
       '/api/hero-records': { provisional: false, heroes: [] },
     })
     renderWithProviders(<App />, { route: '/heroes?account_id=9' })
     expect(await screen.findByText(/0 matches fetched/)).toBeInTheDocument()
     await waitFor(() => {
-      if (manager) expect(screen.getByText('statlock ingest run-daemon')).toBeInTheDocument()
+      if (admin) expect(screen.getByText('statlock ingest run-daemon')).toBeInTheDocument()
       else expect(screen.queryByText(/statlock ingest/)).not.toBeInTheDocument()
     })
   })

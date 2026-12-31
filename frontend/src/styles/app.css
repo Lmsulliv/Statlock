@@ -2643,7 +2643,8 @@ a.focus-card:hover {
 
 /* The interval bar defaults to a 230px min-width for table cells; inside a
    card it must instead fit the card, so scope an override here only. */
-.hero-card .interval {
+.hero-card .interval,
+.hero-list-item .interval {
   min-width: 0;
   max-width: 100%;
 }
