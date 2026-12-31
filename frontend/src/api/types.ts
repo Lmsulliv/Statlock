@@ -193,7 +193,10 @@ export interface TrendMetric {
   // denies): the card says "not tracked" instead of showing a number or a dash.
   tracked: boolean
   baseline: number | null
-  baseline_games?: number // the sample behind `baseline`
+  baseline_games: number // the sample behind `baseline`
+  // The server's call on the latest point that has a value.
+  verdict: Verdict
+  verdict_reason: VerdictReason
   points: TrendPoint[]
 }
 

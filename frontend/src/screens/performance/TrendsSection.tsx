@@ -5,10 +5,14 @@ import { DemoProfileLink } from '../../components/DemoProfileLink'
 import { EmptyState } from '../../components/EmptyState'
 import { ProvisionalBadge } from '../../components/ProvisionalBadge'
 import { QueryBoundary } from '../../components/QueryBoundary'
+import { VerdictBadge } from '../../components/VerdictBadge'
+import { VERDICT_TONE } from '../../components/verdict'
 import { useBaselineGroup } from '../../scope/comparison'
 import type { Scope } from '../../scope/useScope'
 
 const DEFAULT_WINDOW = 20 // mirrors stats::trends::TRENDS_WINDOW_DEFAULT
+const MIN_WINDOW = 2 // a "window" of one game would just be the raw games
+const MAX_WINDOW = 200 // mirrors stats::trends::TRENDS_WINDOW_MAX
 
 const fmtNum = (x: number | null) =>
   x === null ? '—' : x.toLocaleString(undefined, { maximumFractionDigits: 2 })
@@ -89,21 +93,10 @@ function TrendsControls({
       </div>
 
       {opts.mode === 'rolling' ? (
-        <label className="trend-window">
-          Window
-          <input
-            type="number"
-            min={2}
-            max={200}
-            step={1}
-            value={opts.windowGames}
-            onChange={(e) => {
-              const n = Number(e.target.value)
-              if (Number.isFinite(n) && n >= 2) onChange({ ...opts, windowGames: n })
-            }}
-          />
-          games
-        </label>
+        <WindowField
+          windowGames={opts.windowGames}
+          onCommit={(windowGames) => onChange({ ...opts, windowGames })}
+        />
       ) : (
         <div className="toggle" role="group" aria-label="Calendar granularity">
           <button
@@ -123,6 +116,45 @@ function TrendsControls({
         </div>
       )}
     </div>
+  )
+}
+
+// Typing edits a local draft, so a half-typed number is neither rejected nor
+// requested. Blur or Enter commits it, clamped; an empty field reverts.
+function WindowField({
+  windowGames,
+  onCommit,
+}: {
+  windowGames: number
+  onCommit: (next: number) => void
+}) {
+  const [draft, setDraft] = useState(String(windowGames))
+  const commit = () => {
+    const typed = Math.round(Number(draft))
+    const next =
+      draft.trim() === '' || !Number.isFinite(typed)
+        ? windowGames
+        : Math.min(MAX_WINDOW, Math.max(MIN_WINDOW, typed))
+    setDraft(String(next))
+    if (next !== windowGames) onCommit(next)
+  }
+  return (
+    <label className="trend-window">
+      Window
+      <input
+        type="number"
+        min={MIN_WINDOW}
+        max={MAX_WINDOW}
+        step={1}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit()
+        }}
+      />
+      games
+    </label>
   )
 }
 
@@ -146,17 +178,6 @@ function domainFor(m: TrendMetric): { min: number; max: number } {
   return { min: min - pad, max: max + pad }
 }
 
-type Tone = 'pos' | 'neg' | 'neutral'
-
-// Where the latest point sits versus its reference, in the metric's own
-// direction. Thin or baseline-less points stay neutral — significance, not
-// magnitude, earns a color (presentation rule 2).
-function tone(value: number | null, baseline: number | null, higherIsBetter: boolean, enough: boolean): Tone {
-  if (!enough || value === null || baseline === null || value === baseline) return 'neutral'
-  const above = value > baseline
-  return (higherIsBetter ? above : !above) ? 'pos' : 'neg'
-}
-
 function MetricCard({ metric, baselineName }: { metric: TrendMetric; baselineName?: string }) {
   // A stat this mode never measures gets a plain note, not a number or a dash
   // (presentation-spec, "Stats a mode does not report"). Only Street Brawl has
@@ -178,15 +199,12 @@ function MetricCard({ metric, baselineName }: { metric: TrendMetric; baselineNam
 
   // Win rate is measured against your own games, whatever the comparison group.
   const reference = isRate ? 'your overall' : baselineName ? `${baselineName} baseline` : 'baseline'
-  const sample =
-    metric.baseline_games === undefined ? '' : ` (${metric.baseline_games.toLocaleString()} games)`
+  const sample = ` (${metric.baseline_games.toLocaleString()} games)`
 
-  // The latest point with an actual value is the headline "where you are now".
+  // The latest point with an actual value is the headline "where you are now", and
+  // the one the server's verdict is about.
   const valued = metric.points.filter((p) => p.value !== null)
   const latest = valued.length > 0 ? valued[valued.length - 1] : null
-  const latestTone = latest
-    ? tone(latest.value, metric.baseline, metric.higher_is_better, latest.enough_data)
-    : 'neutral'
 
   return (
     <div className="card trend-card">
@@ -194,7 +212,17 @@ function MetricCard({ metric, baselineName }: { metric: TrendMetric; baselineNam
         <span className="trend-card-title" title={metric.higher_is_better ? 'Higher is better' : 'Lower is better'}>
           {metric.label}
         </span>
-        <span className={`trend-latest tone-${latestTone}`}>{fmt(latest?.value ?? null)}</span>
+        <span className={`trend-latest tone-${VERDICT_TONE[metric.verdict]}`}>
+          {fmt(latest?.value ?? null)}
+        </span>
+      </div>
+      <div>
+        <VerdictBadge
+          verdict={metric.verdict}
+          games={latest?.n ?? 0}
+          reason={metric.verdict_reason}
+          baselineGames={metric.baseline_games}
+        />
       </div>
       <Sparkline metric={metric} />
       <div className="trend-card-foot">

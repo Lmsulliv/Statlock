@@ -5,11 +5,11 @@ use stats::num::round_to;
 use stats::trends::{
     Granularity, TRENDS_WINDOW_DEFAULT, TRENDS_WINDOW_MAX, TrendBucket, bucket_by_calendar, rolling_windows,
 };
-use stats::{Confidence, VERDICT_FLOOR, Z_CLEAR};
+use stats::{Confidence, VERDICT_FLOOR, Verdict, VerdictReason, Z_CLEAR};
 use tracker::modes::reports;
 
-use super::common::{METRIC_DP, round_rate};
-use super::metrics::{cached_baseline_performance, round_bound};
+use super::common::{Baseline, METRIC_DP, empty_reason, round_rate, stat_fields};
+use super::metrics::{cached_baseline_performance, metric_fields, round_bound};
 use super::scoping::resolved;
 use crate::queries::metrics::{PERF_METRICS, SeriesRow, performance_series};
 use crate::scope::Scope;
@@ -45,6 +45,9 @@ pub struct TrendMetric {
     pub tracked: bool,
     pub baseline: Option<f64>,
     pub baseline_games: i64,
+    /// The call on the latest point that has a value, good or bad like Performance's.
+    pub verdict: Verdict,
+    pub verdict_reason: Option<VerdictReason>,
     pub points: Vec<TrendPoint>,
 }
 
@@ -57,9 +60,18 @@ pub struct Trends {
     pub metrics: Vec<TrendMetric>,
 }
 
+/// (wins, games) of a set of matches.
+fn record<'a>(rows: impl IntoIterator<Item = &'a SeriesRow>) -> (i64, i64) {
+    rows.into_iter().fold((0, 0), |(wins, n), row| (wins + i64::from(row.won), n + 1))
+}
+
+/// The values of one metric in a bucket, without the matches where it is unknown.
+fn known_values(bucket: &TrendBucket<'_, SeriesRow>, metric: usize) -> Vec<f64> {
+    bucket.items.iter().filter_map(|row| row.values[metric]).collect()
+}
+
 fn winrate_point(bucket: &TrendBucket<'_, SeriesRow>) -> TrendPoint {
-    let n = bucket.items.len() as i64;
-    let wins = bucket.items.iter().filter(|row| row.won).count() as i64;
+    let (wins, n) = record(bucket.items.iter().copied());
     let (low, high) = stats::wilson_interval(wins, n, Z_CLEAR);
     TrendPoint {
         label: bucket.label.clone(),
@@ -73,7 +85,7 @@ fn winrate_point(bucket: &TrendBucket<'_, SeriesRow>) -> TrendPoint {
 
 /// `n` counts only the matches where this metric is known.
 fn metric_point(bucket: &TrendBucket<'_, SeriesRow>, metric: usize) -> TrendPoint {
-    let values: Vec<f64> = bucket.items.iter().filter_map(|row| row.values[metric]).collect();
+    let values = known_values(bucket, metric);
     let interval = stats::mean_interval(&values, Confidence::P95);
     let n = values.len() as i64;
     TrendPoint {
@@ -120,8 +132,9 @@ pub fn trends(
     played.dedup();
     let baseline = cached_baseline_performance(ctx, &scope, &played)?;
 
-    let games = series.len() as i64;
-    let wins = series.iter().filter(|row| row.won).count();
+    let (wins, games) = record(&series);
+    let (latest_wins, latest_games) = buckets.last().map_or((0, 0), |bucket| record(bucket.items.iter().copied()));
+    let winrate = stat_fields(latest_wins, latest_games, wins, games, Baseline::Own);
     out.provisional = series.iter().any(|row| row.provisional);
     out.metrics.push(TrendMetric {
         key: "win_rate",
@@ -130,17 +143,30 @@ pub fn trends(
         tracked: true,
         baseline: Some(round_rate(wins as f64 / games as f64)),
         baseline_games: games,
+        verdict: winrate.verdict,
+        verdict_reason: winrate.verdict_reason,
         points: buckets.iter().map(winrate_point).collect(),
     });
     for (i, metric) in PERF_METRICS.iter().enumerate() {
         let mean = baseline.overall.as_ref().and_then(|overall| overall.means[i].map(|mean| (mean, overall.games)));
+        let baseline_games = mean.map_or(0, |(_, games)| games);
+        let latest = buckets.iter().rev().map(|bucket| known_values(bucket, i)).find(|values| !values.is_empty());
+        let judged = metric_fields(
+            &latest.unwrap_or_default(),
+            mean.map(|(mean, _)| mean),
+            baseline_games,
+            metric.higher_is_better,
+            empty_reason(&scope),
+        );
         out.metrics.push(TrendMetric {
             key: metric.key,
             label: metric.label,
             higher_is_better: metric.higher_is_better,
             tracked: reports(Some(&scope.game_mode), metric.key),
             baseline: mean.map(|(mean, _)| round_to(mean, METRIC_DP)),
-            baseline_games: mean.map_or(0, |(_, games)| games),
+            baseline_games,
+            verdict: judged.verdict,
+            verdict_reason: judged.verdict_reason,
             points: buckets.iter().map(|bucket| metric_point(bucket, i)).collect(),
         });
     }

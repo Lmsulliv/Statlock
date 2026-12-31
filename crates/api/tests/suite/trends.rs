@@ -4,9 +4,9 @@
 use api::scope::Scope;
 use api::service::trends::{TrendMetric, TrendMode, Trends, trends};
 use rusqlite::params;
-use stats::VERDICT_FLOOR;
 use stats::num::round_to;
 use stats::trends::TRENDS_WINDOW_DEFAULT;
+use stats::{VERDICT_FLOOR, Verdict, VerdictReason};
 
 use crate::habits::{add_hero, own_account};
 use crate::world::{World, json};
@@ -122,6 +122,71 @@ fn rolling_windows_apply_the_floor() {
     let result = rolling(&seeded(), 5);
     let enough: Vec<_> = metric(&result, "win_rate").points.iter().map(|point| point.enough_data).collect();
     assert_eq!(enough, [false, false, false, false, true, true, true, true, true]);
+}
+
+/// `seeded` with some spread in my numbers.
+fn varied() -> World {
+    let world = seeded();
+    world.exec(
+        "UPDATE match_players SET net_worth = net_worth + 10 * (match_id % 5), deaths = match_id % 2
+         WHERE account_id = ?",
+        [ME],
+    );
+    world
+}
+
+fn add_field_games(world: &World, games: i64) {
+    for id in 3000..3000 + games {
+        let when = "2026-06-16T12:00:00+00:00";
+        world.exec(
+            "INSERT INTO matches(match_id, start_time, duration_s, game_mode, winning_team, raw_json, ingested_at)
+             VALUES (?, ?, 600, '1', 0, '{}', ?)",
+            params![id, when, when],
+        );
+        world.exec(
+            "INSERT INTO match_players(match_id, player_slot, account_id, hero_id, team, won, net_worth, deaths)
+             VALUES (?, 1, ?, ?, 0, 1, 2000, 6)",
+            [id, POP, WRAITH],
+        );
+    }
+}
+
+#[test]
+fn the_latest_point_is_judged_against_the_population() {
+    let world = varied();
+    add_field_games(&world, 21); // with the nine shared matches, exactly the floor
+    let result = rolling(&world, 5);
+    for key in ["net_worth_per_min", "deaths"] {
+        let metric = metric(&result, key);
+        // Fewer deaths than the field is a strength.
+        assert_eq!((metric.verdict, metric.verdict_reason), (Verdict::ClearStrength, None), "{key}");
+    }
+}
+
+#[test]
+fn a_thin_baseline_withholds_the_verdict() {
+    let world = varied();
+    add_field_games(&world, 20);
+    let nw = metric(&rolling(&world, 5), "net_worth_per_min").clone();
+    assert_eq!(nw.baseline_games, 29);
+    assert_eq!((nw.verdict, nw.verdict_reason), (Verdict::NotEnoughData, Some(VerdictReason::ThinBaseline)));
+}
+
+/// Its size doesn't matter: nine games are my whole record, not a sample of one.
+#[test]
+fn the_win_rate_is_judged_against_my_own_record() {
+    let result = rolling(&seeded(), 5); // the last five: L L W L L
+    let win_rate = metric(&result, "win_rate");
+    assert_eq!((win_rate.verdict, win_rate.verdict_reason), (stats::verdict(1, 5, 5.0 / 9.0, None), None));
+    assert_eq!(win_rate.verdict, Verdict::LeaningWeakness);
+}
+
+#[test]
+fn a_thin_latest_point_has_no_verdict() {
+    let world = varied();
+    add_field_games(&world, 30);
+    let result = weekly(&world); // three games in the last week
+    assert!(result.metrics.iter().all(|metric| metric.verdict == Verdict::NotEnoughData));
 }
 
 /// An unknown setting is not an error: the response is a 200 that says what was used.
