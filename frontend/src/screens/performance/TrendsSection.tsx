@@ -1,9 +1,8 @@
 import { useState } from 'react'
-import { useSyncStatus, useTrends, type TrendsParams } from '../../api/queries'
+import { useTrends, type TrendsParams } from '../../api/queries'
 import type { TrendMetric, TrendPoint } from '../../api/types'
-import { DemoProfileLink } from '../../components/DemoProfileLink'
-import { EmptyState } from '../../components/EmptyState'
 import { ProvisionalBadge } from '../../components/ProvisionalBadge'
+import { NoDataYet } from '../../components/NoDataYet'
 import { QueryBoundary } from '../../components/QueryBoundary'
 import { VerdictBadge } from '../../components/VerdictBadge'
 import { VERDICT_TONE } from '../../components/verdict'
@@ -297,41 +296,11 @@ function Sparkline({ metric }: { metric: TrendMetric }) {
   )
 }
 
-// No rows: explain why with the live sync counts rather than a blank grid
-// (presentation rule 5).
 function TrendsEmpty() {
-  const sync = useSyncStatus()
   return (
-    <EmptyState title="No trend data to show yet.">
-      <p>
-        Your key metrics plotted over time — rolling or per-week — so you can see
-        whether you’re getting better, will appear here.
-      </p>
-      <QueryBoundary query={sync}>
-        {(s) => (
-          <>
-            <p>
-              {s.fetched.toLocaleString()} matches fetched ·{' '}
-              {s.queue_depth.toLocaleString()} queued ·{' '}
-              {s.unavailable.toLocaleString()} unavailable.
-            </p>
-            {s.fetched === 0 ? (
-              <p>
-                The worker hasn't ingested any matches yet. Add an account with{' '}
-                <code>statlock ingest add-account &lt;id&gt; --self</code>, run{' '}
-                <code>statlock ingest run-daemon</code>, and come back in an hour.
-              </p>
-            ) : (
-              <p>
-                Matches are ingested, but none fall in the current scope. Try
-                widening the rank range, switching the era, or changing the game
-                mode.
-              </p>
-            )}
-          </>
-        )}
-      </QueryBoundary>
-      <DemoProfileLink />
-    </EmptyState>
+    <NoDataYet title="No trend data to show yet.">
+      Your key metrics plotted over time — rolling or per-week — so you can see
+      whether you’re getting better, will appear here.
+    </NoDataYet>
   )
 }

@@ -1,7 +1,6 @@
-import { usePerformance, useSyncStatus } from '../../api/queries'
-import { DemoProfileLink } from '../../components/DemoProfileLink'
-import { EmptyState } from '../../components/EmptyState'
+import { usePerformance } from '../../api/queries'
 import { MetricScopeBlock } from '../../components/MetricScopeBlock'
+import { NoDataYet } from '../../components/NoDataYet'
 import { QueryBoundary } from '../../components/QueryBoundary'
 import { useBaselineGroup } from '../../scope/comparison'
 import type { Scope } from '../../scope/useScope'
@@ -48,42 +47,12 @@ export function OverallSection({ scope }: { scope: Scope }) {
   )
 }
 
-// When there are no rows, say why — using the live sync counts rather than a
-// blank table (presentation rule 5).
 function PerformanceEmpty() {
-  const sync = useSyncStatus()
   return (
-    <EmptyState title="No performance data to show yet.">
-      <p>
-        Your per-game metrics — net worth per minute, KDA, damage, and more —
-        each measured against the live population baseline for comparable
-        players, will appear here.
-      </p>
-      <QueryBoundary query={sync}>
-        {(s) => (
-          <>
-            <p>
-              {s.fetched.toLocaleString()} matches fetched ·{' '}
-              {s.queue_depth.toLocaleString()} queued ·{' '}
-              {s.unavailable.toLocaleString()} unavailable.
-            </p>
-            {s.fetched === 0 ? (
-              <p>
-                The worker hasn't ingested any matches yet. Add an account with{' '}
-                <code>statlock ingest add-account &lt;id&gt; --self</code>, run{' '}
-                <code>statlock ingest run-daemon</code>, and come back in an hour.
-              </p>
-            ) : (
-              <p>
-                Matches are ingested, but none fall in the current scope. Try
-                widening the rank range, switching the era, or changing the game
-                mode.
-              </p>
-            )}
-          </>
-        )}
-      </QueryBoundary>
-      <DemoProfileLink />
-    </EmptyState>
+    <NoDataYet title="No performance data to show yet.">
+      Your per-game metrics — net worth per minute, KDA, damage, and more —
+      each measured against the live population baseline for comparable
+      players, will appear here.
+    </NoDataYet>
   )
 }

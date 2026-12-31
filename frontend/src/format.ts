@@ -1,6 +1,12 @@
 // Small shared display formatters. Top-level src/ (like config.ts) because they
 // are cross-screen presentation helpers, not data-fetching or table-cell logic.
 
+// An id from the address bar: digits only, or NaN. Number() alone accepts "1e3" and "1.5".
+export const parseId = (text: string | undefined): number => {
+  const id = /^\d+$/.test(text ?? '') ? Number(text) : NaN
+  return Number.isSafeInteger(id) ? id : NaN
+}
+
 // Game mode comes through as the raw API code; label it so a Street Brawl game
 // isn't read as a ranked/Normal one. Unknown codes show the raw value.
 export const gameModeLabel = (mode: string) =>

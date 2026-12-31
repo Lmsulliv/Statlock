@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { ApiError } from '../api/client'
+import { isNotFound } from '../api/client'
 import { useEffectiveAccountId, useItemPage, useItemUse } from '../api/queries'
 import type {
   BoughtAgainst,
@@ -19,7 +19,7 @@ import { ItemLink } from '../components/ItemLink'
 import { QueryBoundary } from '../components/QueryBoundary'
 import { SampleSize } from '../components/SampleSize'
 import { VerdictBadge } from '../components/VerdictBadge'
-import { fmtClock, fmtDay, fmtTiming } from '../format'
+import { fmtClock, fmtDay, fmtTiming, parseId } from '../format'
 import { useHref } from '../player/PlayerContext'
 import { NO_GROUP } from '../scope/comparison'
 import { GAME_MODE_NORMAL, useScope } from '../scope/useScope'
@@ -31,7 +31,7 @@ import { eraName, rankSpans } from './itemCoverage'
 // from a public endpoint and render for everyone; `publicOnly` leaves out the last where
 // the profile can't be shown.
 export function ItemPage({ publicOnly = false }: { publicOnly?: boolean }) {
-  const itemId = Number(useParams().itemId)
+  const itemId = parseId(useParams().itemId)
   const { scope } = useScope()
   const { search } = useLocation()
   const href = useHref()
@@ -39,8 +39,7 @@ export function ItemPage({ publicOnly = false }: { publicOnly?: boolean }) {
   const page = useItemPage(scope, itemId)
   const showUse = !publicOnly && accountId !== null && scope.gameMode === GAME_MODE_NORMAL
 
-  const unknown =
-    !Number.isInteger(itemId) || (page.error instanceof ApiError && page.error.status === 404)
+  const unknown = Number.isNaN(itemId) || isNotFound(page.error)
   return (
     <section>
       <Link to={{ pathname: href('/items'), search }} className="back-link">

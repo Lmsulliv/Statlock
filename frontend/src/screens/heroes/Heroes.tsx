@@ -1,9 +1,7 @@
-import { useHeroRecords, useSyncStatus } from '../../api/queries'
+import { useHeroRecords } from '../../api/queries'
 import type { HeroRecord } from '../../api/types'
-import { AnalysisUnlockProgress } from '../../components/AnalysisUnlockProgress'
-import { DemoProfileLink } from '../../components/DemoProfileLink'
-import { EmptyState } from '../../components/EmptyState'
 import { ModeNotice } from '../../components/ModeNotice'
+import { NoDataYet } from '../../components/NoDataYet'
 import { QueryBoundary } from '../../components/QueryBoundary'
 import { GAME_MODE_NORMAL, useScope, type Scope } from '../../scope/useScope'
 import { AllHeroesGrid } from './AllHeroesGrid'
@@ -81,43 +79,12 @@ function HeroesLayout({
   )
 }
 
-// No hero records at all: explain why with the live sync counts rather than a
-// blank layout (presentation rule 5).
 function HeroesEmpty() {
-  const sync = useSyncStatus()
   return (
-    <EmptyState title="No heroes to show yet.">
-      <p>
-        Your played heroes — each with games, win rate, a 95% confidence
-        interval, and a verdict against your own overall rate — will list here,
-        with a full per-hero report beside them.
-      </p>
-      <AnalysisUnlockProgress feature="Hero analysis" />
-      <QueryBoundary query={sync}>
-        {(s) => (
-          <>
-            <p>
-              {s.fetched.toLocaleString()} matches fetched ·{' '}
-              {s.queue_depth.toLocaleString()} queued ·{' '}
-              {s.unavailable.toLocaleString()} unavailable.
-            </p>
-            {s.fetched === 0 ? (
-              <p>
-                The worker hasn’t ingested any matches yet. Add an account with{' '}
-                <code>statlock ingest add-account &lt;id&gt; --self</code>, run{' '}
-                <code>statlock ingest run-daemon</code>, and come back in an hour.
-              </p>
-            ) : (
-              <p>
-                Matches are ingested, but none fall in the current scope. Try
-                widening the rank range, switching the era or game mode, or
-                picking another account.
-              </p>
-            )}
-          </>
-        )}
-      </QueryBoundary>
-      <DemoProfileLink />
-    </EmptyState>
+    <NoDataYet title="No heroes to show yet." feature="Hero analysis">
+      Your played heroes — each with games, win rate, a 95% confidence
+      interval, and a verdict against your own overall rate — will list here,
+      with a full per-hero report beside them.
+    </NoDataYet>
   )
 }

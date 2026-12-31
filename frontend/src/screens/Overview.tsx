@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useOverview } from '../api/queries'
-import { useCanEditEras } from '../api/useCanManage'
+import { useCanEditEras, useCanManage } from '../api/useCanManage'
 import type {
   MmrPoint,
   Overview as OverviewData,
@@ -531,6 +531,7 @@ function SyncBadge({ sync }: { sync: SyncStatus }) {
 // data. Render that as a helpful empty state, never an error (scenario 6). A visitor
 // who isn't logged in gets SignedOutLanding instead.
 function OverviewEmpty({ data }: { data: OverviewData }) {
+  const canManage = useCanManage()
   return (
     <EmptyState title="No tracked account yet.">
       <p>
@@ -538,10 +539,12 @@ function OverviewEmpty({ data }: { data: OverviewData }) {
         recent matches will appear once an account is tracked.
       </p>
       <DemoProfileLink variant="button" />
-      <p>
-        Add one with <code>statlock ingest add-account &lt;id&gt; --self</code>,
-        then run <code>statlock ingest run-daemon</code>.
-      </p>
+      {canManage && (
+        <p>
+          Add one with <code>statlock ingest add-account &lt;id&gt; --self</code>,
+          then run <code>statlock ingest run-daemon</code>.
+        </p>
+      )}
       <SyncBadge sync={data.sync} />
     </EmptyState>
   )

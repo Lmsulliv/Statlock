@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
-import { isProfileUnavailable } from '../api/client'
+import { isNotFound, isProfileUnavailable } from '../api/client'
 import { usePlayerProfile } from '../api/queries'
 import { DemoProfileLink } from '../components/DemoProfileLink'
 import { EmptyState } from '../components/EmptyState'
+import { QueryError } from '../components/QueryBoundary'
 import { usePlayerPin } from './PlayerContext'
 import { ProfileHeader } from './ProfileHeader'
 
@@ -26,8 +27,9 @@ export function PlayerGate({
   const profile = usePlayerProfile(accountId)
   const validId = Number.isFinite(accountId)
 
-  // A private profile's 404 gets its own page; any other fetch error, or a
-  // non-numeric path, resolves to "not tracked". While a valid id is still
+  // A private profile's 404 gets its own page; any other 404, or a non-numeric
+  // path, resolves to "not tracked". Another error says nothing about the account,
+  // so it is shown as an error. While a valid id is still
   // loading, hold the screens back so we never flash empty tabs.
   if (validId && profile.isError && isProfileUnavailable(profile.error)) {
     return (
@@ -43,7 +45,10 @@ export function PlayerGate({
       {publicContent}
     </>
   )
-  if (!validId || profile.isError) return notTracked
+  if (!validId || isNotFound(profile.error)) return notTracked
+  if (profile.isLoadingError) {
+    return <QueryError error={profile.error} retry={() => void profile.refetch()} />
+  }
   if (profile.isPending) return <div className="state-msg">Loading profile…</div>
   if (!profile.data.has_data) return notTracked
 

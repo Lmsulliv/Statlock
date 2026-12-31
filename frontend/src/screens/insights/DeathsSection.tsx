@@ -1,10 +1,9 @@
-import { useDeathPatterns, useSyncStatus } from '../../api/queries'
+import { useDeathPatterns } from '../../api/queries'
 import type { DeathPatternsResponse, DeathTimelineBin } from '../../api/types'
-import { AnalysisUnlockProgress } from '../../components/AnalysisUnlockProgress'
 import { KillCountCell } from '../../components/cells'
-import { DemoProfileLink } from '../../components/DemoProfileLink'
 import { EmptyState } from '../../components/EmptyState'
 import { HeroIcon } from '../../components/HeroIcon'
+import { NoDataYet } from '../../components/NoDataYet'
 import { QueryBoundary } from '../../components/QueryBoundary'
 import { NO_COMPARISON_TIP, thinBaselineNote, VERDICT_TONE } from '../../components/verdict'
 import { useBaselineGroup } from '../../scope/comparison'
@@ -238,42 +237,11 @@ function TimingChart({ bins }: { bins: DeathTimelineBin[] }) {
   )
 }
 
-// No matches in scope: explain why with the live sync counts (presentation rule
-// 5), mirroring the other empty states.
 function DeathsEmpty() {
-  const sync = useSyncStatus()
   return (
-    <EmptyState title="No deaths to show yet.">
-      <p>
-        Which enemy heroes kill you most, who deals you the most damage, and when
-        in the game you die versus the field, will appear here.
-      </p>
-      <AnalysisUnlockProgress feature="Death analysis" />
-      <QueryBoundary query={sync}>
-        {(s) => (
-          <>
-            <p>
-              {s.fetched.toLocaleString()} matches fetched ·{' '}
-              {s.queue_depth.toLocaleString()} queued ·{' '}
-              {s.unavailable.toLocaleString()} unavailable.
-            </p>
-            {s.fetched === 0 ? (
-              <p>
-                The worker hasn't ingested any matches yet. Add an account with{' '}
-                <code>statlock ingest add-account &lt;id&gt; --self</code>, run{' '}
-                <code>statlock ingest run-daemon</code>, and come back in an hour.
-              </p>
-            ) : (
-              <p>
-                Matches are ingested, but none fall in the current scope. Try
-                widening the rank range, switching the era, or changing the game
-                mode.
-              </p>
-            )}
-          </>
-        )}
-      </QueryBoundary>
-      <DemoProfileLink />
-    </EmptyState>
+    <NoDataYet title="No deaths to show yet." feature="Death analysis">
+      Which enemy heroes kill you most, who deals you the most damage, and when
+      in the game you die versus the field, will appear here.
+    </NoDataYet>
   )
 }

@@ -50,6 +50,11 @@ export function isProfileUnavailable(error: unknown): boolean {
   )
 }
 
+// Any other 404: the thing asked for isn't known here.
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404 && !isProfileUnavailable(error)
+}
+
 // Translate the frontend Scope into the API's query params. Badge range, min
 // games and game mode are sent explicitly so each request is self-describing;
 // era_ids is omitted when empty, which the server defines as all-time
@@ -101,7 +106,7 @@ function csrfToken(): string | null {
 // the id in the URL and send none, while the account importer/namer send a JSON
 // body. Content-Type is only set when there's a body to describe.
 async function sendJson<T>(
-  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  method: 'POST' | 'PUT' | 'DELETE',
   path: string,
   body?: unknown,
 ): Promise<T> {
@@ -129,9 +134,6 @@ async function sendJson<T>(
 
 export const postJson = <T>(path: string, body?: unknown) =>
   sendJson<T>('POST', path, body)
-
-export const patchJson = <T>(path: string, body: unknown) =>
-  sendJson<T>('PATCH', path, body)
 
 export const putJson = <T>(path: string, body: unknown) =>
   sendJson<T>('PUT', path, body)

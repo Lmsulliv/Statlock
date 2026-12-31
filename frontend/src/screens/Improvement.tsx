@@ -1,4 +1,4 @@
-import { useImprovement, usePlayedHeroes, useSyncStatus } from '../api/queries'
+import { useImprovement, usePlayedHeroes } from '../api/queries'
 import type {
   HabitEntry,
   HabitGroup,
@@ -7,13 +7,13 @@ import type {
   WinCondition,
 } from '../api/types'
 import { AcrossHeroes } from '../components/AcrossHeroes'
-import { DemoProfileLink } from '../components/DemoProfileLink'
 import { iconUrl, lead, num, pct, versus } from '../components/digest'
 import { DigestSummary } from '../components/DigestSummary'
 import { EmptyState } from '../components/EmptyState'
 import { HeroIcon } from '../components/HeroIcon'
 import { ModeNotice } from '../components/ModeNotice'
 import { ProvisionalBadge } from '../components/ProvisionalBadge'
+import { NoDataYet } from '../components/NoDataYet'
 import { QueryBoundary } from '../components/QueryBoundary'
 import { VerdictBadge } from '../components/VerdictBadge'
 import { useBaselineGroup, type BaselineGroup } from '../scope/comparison'
@@ -388,42 +388,21 @@ const isEmpty = (d: ImprovementData) =>
 // screen (presentation rule 5 / scenario 6).
 // `pooled`: the across-all-heroes block above does have something to report.
 function ImprovementEmpty({ heroName, pooled }: { heroName: string | null; pooled: boolean }) {
-  const sync = useSyncStatus()
   const nothing = pooled ? 'Nothing to report hero by hero yet.' : 'Nothing to report yet.'
   return (
-    <EmptyState title={heroName ? `Nothing to report for ${heroName} yet.` : nothing}>
-      <p>
-        Your confirmed strengths and weaknesses — the matchups and items where
-        your win rate clearly departs from the baseline, your habits on each hero,
-        plus what tends to win your games — will appear here.
-      </p>
-      <QueryBoundary query={sync}>
-        {(s) => (
-          <>
-            <p>
-              {s.fetched.toLocaleString()} matches fetched ·{' '}
-              {s.queue_depth.toLocaleString()} queued ·{' '}
-              {s.unavailable.toLocaleString()} unavailable.
-            </p>
-            {s.fetched === 0 ? (
-              <p>
-                The worker hasn’t ingested any matches yet. Add an account with{' '}
-                <code>statlock ingest add-account &lt;id&gt; --self</code>, run{' '}
-                <code>statlock ingest run-daemon</code>, and come back in an hour.
-              </p>
-            ) : (
-              <p>
-                {heroName
-                  ? `No matchup, item or habit on ${heroName} has enough evidence to call yet. `
-                  : 'No matchup, item or habit has enough evidence to call yet. '}
-                Keep playing, or lower <strong>Min games</strong> / widen the rank
-                range to see softer signals.
-              </p>
-            )}
-          </>
-        )}
-      </QueryBoundary>
-      <DemoProfileLink />
-    </EmptyState>
+    <NoDataYet
+      title={heroName ? `Nothing to report for ${heroName} yet.` : nothing}
+      advice={
+        <>
+          No matchup, item or habit{heroName && ` on ${heroName}`} has enough evidence to call
+          yet. Keep playing, or lower <strong>Min games</strong> / widen the rank range to see
+          softer signals.
+        </>
+      }
+    >
+      Your confirmed strengths and weaknesses — the matchups and items where
+      your win rate clearly departs from the baseline, your habits on each hero,
+      plus what tends to win your games — will appear here.
+    </NoDataYet>
   )
 }

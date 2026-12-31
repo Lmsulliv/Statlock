@@ -1,10 +1,9 @@
-import { useRecurringPlayers, useSyncStatus } from '../../api/queries'
+import { useRecurringPlayers } from '../../api/queries'
 import type { RecurringPlayer, RecurringPlayersResponse } from '../../api/types'
 import { BaselineCell, DeltaCell } from '../../components/cells'
-import { DemoProfileLink } from '../../components/DemoProfileLink'
-import { EmptyState } from '../../components/EmptyState'
 import { InlineRename } from '../../components/InlineRename'
 import { IntervalBar } from '../../components/IntervalBar'
+import { NoDataYet } from '../../components/NoDataYet'
 import { QueryBoundary } from '../../components/QueryBoundary'
 import { SampleSize } from '../../components/SampleSize'
 import { VerdictBadge } from '../../components/VerdictBadge'
@@ -147,41 +146,11 @@ function RecurringTable({ rows, firstHeader }: { rows: RecurringPlayer[]; firstH
   )
 }
 
-// No matches in scope: explain why with the live sync counts (presentation rule
-// 5 / scenario 6), mirroring the other empty states.
 function RecurringEmpty() {
-  const sync = useSyncStatus()
   return (
-    <EmptyState title="No recurring players to show yet.">
-      <p>
-        The teammates and opponents who show up in your matches most — and your
-        win rate with and against each — will appear here.
-      </p>
-      <QueryBoundary query={sync}>
-        {(s) => (
-          <>
-            <p>
-              {s.fetched.toLocaleString()} matches fetched ·{' '}
-              {s.queue_depth.toLocaleString()} queued ·{' '}
-              {s.unavailable.toLocaleString()} unavailable.
-            </p>
-            {s.fetched === 0 ? (
-              <p>
-                The worker hasn’t ingested any matches yet. Add an account with{' '}
-                <code>statlock ingest add-account &lt;id&gt; --self</code>, run{' '}
-                <code>statlock ingest run-daemon</code>, and come back in an hour.
-              </p>
-            ) : (
-              <p>
-                Matches are ingested, but none fall in the current scope. Try
-                widening the rank range, switching the era or game mode, or picking
-                another account.
-              </p>
-            )}
-          </>
-        )}
-      </QueryBoundary>
-      <DemoProfileLink />
-    </EmptyState>
+    <NoDataYet title="No recurring players to show yet.">
+      The teammates and opponents who show up in your matches most — and your
+      win rate with and against each — will appear here.
+    </NoDataYet>
   )
 }
