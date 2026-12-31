@@ -107,13 +107,12 @@ function AddAccountForm() {
       {add.isSuccess && (
         <>
           <p className="state-ok">
-            Queued account {add.data.account_id}. Analyzing your recent matches
-            now.
+            Queued account {add.data.account_id}. The worker looks up its matches
+            next, and progress shows here once it has.
           </p>
-          {/* Live progress: the card polls /api/accounts/{id}/progress and shows
-              a bar advancing within seconds, then removes itself once analysis
-              catches up. Renders nothing until the first poll returns counts, so
-              the line above covers that brief gap. */}
+          {/* Live progress: the card polls /api/accounts/{id}/progress, and
+              removes itself once analysis catches up. It renders nothing until
+              matches are known, so the line above covers that gap. */}
           <AccountProgressCard accountId={add.data.account_id} />
         </>
       )}

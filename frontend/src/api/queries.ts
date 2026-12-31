@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClie
 import { usePlayerPin } from '../player/PlayerContext'
 import type { Scope } from '../scope/useScope'
 import { deleteJson, fetchJson, postJson, putJson, scopeParams } from './client'
+import { useBoundedPoll } from './polling'
 import type {
   AccountCoverage,
   AccountName,
@@ -36,6 +37,35 @@ import type {
   TrackedAccount,
   TrendsResponse,
 } from './types'
+
+// Every query whose answer depends on the account's matches, by the first part of its
+// key. A new screen's query belongs here too, or it stays old when new data arrives.
+export const SCOPED_QUERIES = [
+  'overview',
+  'hero-records',
+  'heroes',
+  'matchups',
+  'matchup-games',
+  'items',
+  'popular-items',
+  'item-use',
+  'hero-skill-order',
+  'performance',
+  'laning',
+  'trends',
+  'death-patterns',
+  'improvement',
+  'tilt',
+  'recurring-players',
+  'match',
+  'scope-window',
+  'scope-comparison',
+]
+
+// Mark queries as out of date: those on screen refetch now, the others when next shown.
+export function invalidate(qc: QueryClient, names: string[]) {
+  names.forEach((name) => qc.invalidateQueries({ queryKey: [name] }))
+}
 
 // Each hook's query key embeds the scope params, so changing the scope produces
 // a new key and TanStack Query refetches automatically. (More screens get their
@@ -253,34 +283,30 @@ export function useRecurringPlayers(scope: Scope) {
   })
 }
 
-// `refetchInterval` lets a screen poll the worker's heartbeat (the Accounts
-// screen passes one so a freshly imported account's queue depth updates live).
-// Omitted elsewhere, so existing callers keep the default 30s-stale behavior.
-export function useSyncStatus(refetchInterval?: number) {
+// The worker's heartbeat. `pollMs` makes a screen follow it: the Accounts screen closely,
+// so a fresh import's queue depth moves, and the header pill slowly.
+export function useSyncStatus(pollMs: number | false = false, limitMs?: number) {
   return useQuery({
     queryKey: ['sync-status'],
     queryFn: () => fetchJson<SyncStatus>('/api/sync-status'),
-    refetchInterval,
+    refetchInterval: useBoundedPoll<SyncStatus>(() => pollMs, limitMs),
   })
 }
 
-// Onboarding progress for one account, polled while a fresh import ingests. The
-// poll drives itself: refetchInterval is a *function* TanStack Query calls after
-// each fetch, so we keep polling every 5s only while the drain is actively
-// working (a prioritized or backfill match is still pending) and stop once it's
-// idle. Deferred rows can linger indefinitely, so they deliberately don't keep
-// the poll alive. `enabled` gates the fetch until we know which account to ask
-// about (null = no self account resolved yet).
+// Onboarding progress for one account, polled while a fresh import ingests: every 5s
+// during the short prioritized window, every 15s during the long backfill. `known: 0`
+// also keeps the poll going, because the first answer usually comes before the worker
+// has looked the account up. Deferred rows can sit for days, so they don't. `enabled`
+// gates the fetch until we know which account to ask about (null = none resolved yet).
 export function useAccountProgress(accountId: number | null) {
   return useQuery({
     queryKey: ['account-progress', accountId],
     queryFn: () => fetchJson<AccountProgress>(`/api/accounts/${accountId}/progress`),
     enabled: accountId !== null,
-    refetchInterval: (query) => {
-      const d = query.state.data
-      if (!d) return 5000 // keep polling until the first response lands
-      return d.prioritized_pending + d.backfill_pending > 0 ? 5000 : false
-    },
+    refetchInterval: useBoundedPoll<AccountProgress>((d) => {
+      if (d && d.prioritized_pending > 0) return 5000
+      return !d || d.known === 0 || d.backfill_pending > 0 ? 15000 : false
+    }),
   })
 }
 
@@ -296,10 +322,9 @@ export function useAccountCoverage(accountId: number | null) {
     queryKey: ['account-coverage', accountId],
     queryFn: () => fetchJson<AccountCoverage>(`/api/players/${accountId}/coverage`),
     enabled: accountId !== null && Number.isFinite(accountId),
-    refetchInterval: (query) => {
-      const d = query.state.data
-      return (d?.queued ?? 0) > 0 || d?.discovery_requested ? 15000 : false
-    },
+    refetchInterval: useBoundedPoll<AccountCoverage>((d) =>
+      (d?.queued ?? 0) > 0 || d?.discovery_requested ? 15000 : false,
+    ),
   })
 }
 
@@ -358,27 +383,22 @@ export function useEras() {
   })
 }
 
-// Confirm or dismiss a pending era candidate — the app's only write path. A
-// "mutation" is TanStack Query's wrapper for a write: it tracks pending/error
-// state and runs onSuccess. We invalidate every query that reflects era state so
-// each view refetches: the eras list/candidates here, the sync-status badge, and
-// the overview (whose banner counts pending candidates).
-function useCandidateMutation(action: 'confirm' | 'dismiss') {
+// Confirm or dismiss a pending era candidate. A "mutation" is TanStack Query's wrapper for
+// a write: it tracks pending/error state and runs onSuccess. Either one changes the era
+// list and the pending count (the sync status and Overview's banner). Confirming also
+// re-bins every match, so each number that a scope with eras produced is out of date.
+function useCandidateMutation(action: 'confirm' | 'dismiss', changed: string[]) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (candidateId: number) =>
       postJson(`/api/eras/candidates/${candidateId}/${action}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['eras'] })
-      qc.invalidateQueries({ queryKey: ['ranks'] })
-      qc.invalidateQueries({ queryKey: ['sync-status'] })
-      qc.invalidateQueries({ queryKey: ['overview'] })
-    },
+    onSuccess: () => invalidate(qc, ['eras', 'sync-status', ...changed]),
   })
 }
 
-export const useConfirmCandidate = () => useCandidateMutation('confirm')
-export const useDismissCandidate = () => useCandidateMutation('dismiss')
+export const useConfirmCandidate = () =>
+  useCandidateMutation('confirm', [...SCOPED_QUERIES, 'ranks', 'item-page'])
+export const useDismissCandidate = () => useCandidateMutation('dismiss', ['overview'])
 
 // Rank tiers (name + color + derived badge art) for the rank-range selector and the
 // printed scope, named for the eras the scope covers. The previous names stay up while a
@@ -468,21 +488,15 @@ export function useAddAccount() {
     mutationFn: (body: { account_id: string; display_name?: string }) =>
       postJson<TrackedAccount>('/api/accounts', body),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['accounts'] })
-      qc.invalidateQueries({ queryKey: ['sync-status'] })
-      qc.invalidateQueries({ queryKey: ['account-progress'] })
+      invalidate(qc, ['accounts', 'sync-status', 'account-progress', 'account-coverage'])
     },
   })
 }
 
-// A rename changes a resolved name, which the API surfaces on the accounts list,
-// the recurring-players rows, and any open match detail. Invalidate all three
-// (prefix-matched, so every scoped variant refetches).
-function invalidateNames(qc: QueryClient) {
-  qc.invalidateQueries({ queryKey: ['accounts'] })
-  qc.invalidateQueries({ queryKey: ['recurring-players'] })
-  qc.invalidateQueries({ queryKey: ['match'] })
-}
+// Everywhere a resolved name shows: the accounts list, the header (your own), the
+// recurring players and any open match.
+const invalidateNames = (qc: QueryClient) =>
+  invalidate(qc, ['accounts', 'me', 'recurring-players', 'match'])
 
 // Set a manual label for any account (the owner-gated namer, PUT). Works for
 // untracked co-players/opponents too, which is the point.

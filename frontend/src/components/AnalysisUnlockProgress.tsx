@@ -7,8 +7,8 @@ import { ProgressBar } from './ProgressBar'
 // The live "unlock" line for the deep-analysis empty states: instead of a bare
 // "nothing yet", it tells the user this feature is filling in and shows the same
 // analyzed count the onboarding card polls. Renders nothing when there's no
-// account resolved or nothing discovered yet (known === 0) — the caller's static
-// sync-count fallback covers that case. Statistics-free: it renders counts the
+// account resolved, nothing discovered yet (known === 0) or nothing left to analyze;
+// the caller's static sync-count fallback covers those. Statistics-free: it renders counts the
 // API provides.
 //
 // Skipped on a public /player profile: the progress endpoint files a discovery
@@ -22,7 +22,10 @@ export function AnalysisUnlockProgress({ feature }: { feature: string }) {
   const data = progress.data
   if (pin || !data || data.known === 0) return null
 
-  const { done, total } = progressCounts(data)
+  // Nothing is pending, so nothing more will unlock by waiting.
+  const { done, total, phase } = progressCounts(data)
+  if (phase === 'done') return null
+
   return (
     <div className="unlock-progress">
       <p>

@@ -1,5 +1,6 @@
 import {
   useAccounts,
+  useEffectiveAccountId,
   useEras,
   usePlayedHeroes,
   usePlayerProfile,
@@ -7,6 +8,7 @@ import {
   useScopeComparison,
   useScopeWindow,
 } from '../api/queries'
+import { useRefreshOnNewData } from '../api/useRefreshOnNewData'
 import type { Era, PlayedHero, Rank, TrackedAccount } from '../api/types'
 import { CoverageLine } from '../components/CoverageLine'
 import { SyncedLine } from '../components/SyncedLine'
@@ -20,6 +22,7 @@ import { COMPARE_TO, DATE_WINDOWS, parseCompareTo, parseDateWindow, useScope } f
 export function ScopeBar() {
   const { scope, update } = useScope()
   const pin = usePlayerPin()
+  useRefreshOnNewData(useEffectiveAccountId(scope))
   const eras = useEras()
   const heroesQuery = usePlayedHeroes(scope)
   const ranksQuery = useRanks(scope)
