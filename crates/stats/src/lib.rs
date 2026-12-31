@@ -243,7 +243,7 @@ pub struct MeanInterval {
 /// certainty from the least informative sample. An empty sample has no mean and gives None.
 pub fn mean_interval(values: &[f64], confidence: Confidence) -> Option<MeanInterval> {
     let mean = fmean(values)?;
-    let Some(spread) = stdev(values).filter(|spread| *spread != 0.0) else {
+    let Some(spread) = stdev(values).filter(|_| values.iter().any(|value| *value != values[0])) else {
         return Some(MeanInterval { mean, low: f64::NEG_INFINITY, high: f64::INFINITY });
     };
     let n = values.len();

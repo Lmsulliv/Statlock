@@ -274,3 +274,14 @@ proptest! {
         prop_assert_eq!(priority.unwrap() > 0.0, mean_verdict(&values, baseline, None).is_clear());
     }
 }
+
+/// Averaging equal decimals can round, which must not pass for a real (tiny) spread.
+#[test]
+fn equal_decimals_never_look_like_spread() {
+    for n in 2..200 {
+        for value in [0.1, 0.07, 1.0 / 3.0, 612.37] {
+            let interval = stats::mean_interval(&vec![value; n], stats::Confidence::P95).unwrap();
+            assert_eq!((interval.low, interval.high), (f64::NEG_INFINITY, f64::INFINITY), "{n} x {value}");
+        }
+    }
+}
