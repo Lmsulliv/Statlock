@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use serde::Serialize;
 
 use crate::BASELINE_FLOOR;
+use crate::family::{FAMILY_ERROR, t_quantile};
 use crate::num::fsum;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -15,9 +16,6 @@ pub enum Reason {
     TooFewPurchases,
     NoneFound,
 }
-
-/// Chance of any false listing across every pair tested at the scope (two-sided).
-pub const FAMILY_ERROR: f64 = 0.05;
 
 /// A bound this close to zero is float rounding, not a difference.
 const ROUNDING: f64 = 1e-9;
@@ -150,104 +148,6 @@ pub fn buy_rate_difference(games: &[PlayerGame], enemy: i64, pairs_tested: i64) 
         facing,
         not_facing,
     }
-}
-
-/// Student-t quantile, by the Cornish-Fisher expansion around the normal one
-/// (Abramowitz & Stegun 26.7.5). The t tables can't serve here: the correction needs
-/// levels far beyond any of them. Accurate from about 29 degrees of freedom, which the
-/// match floor guarantees.
-pub fn t_quantile(p: f64, df: i64) -> f64 {
-    let z = normal_quantile(p);
-    let df = df as f64;
-    z + (z.powi(3) + z) / (4.0 * df)
-        + (5.0 * z.powi(5) + 16.0 * z.powi(3) + 3.0 * z) / (96.0 * df.powi(2))
-        + (3.0 * z.powi(7) + 19.0 * z.powi(5) + 17.0 * z.powi(3) - 15.0 * z) / (384.0 * df.powi(3))
-        + (79.0 * z.powi(9) + 776.0 * z.powi(7) + 1482.0 * z.powi(5) - 1920.0 * z.powi(3) - 945.0 * z)
-            / (92160.0 * df.powi(4))
-}
-
-// Coefficients of Wichura's algorithm AS241 (Applied Statistics 37, 1988), highest
-// power first.
-const CENTRAL_NUM: [f64; 8] = [
-    2509.0809287301227,
-    33430.57558358813,
-    67265.7709270087,
-    45921.95393154987,
-    13731.69376550946,
-    1971.5909503065513,
-    133.14166789178438,
-    3.3871328727963665,
-];
-const CENTRAL_DEN: [f64; 8] = [
-    5226.495278852854,
-    28729.085735721943,
-    39307.89580009271,
-    21213.794301586597,
-    5394.196021424751,
-    687.1870074920579,
-    42.31333070160091,
-    1.0,
-];
-const MIDDLE_NUM: [f64; 8] = [
-    0.0007745450142783414,
-    0.022723844989269184,
-    0.2417807251774506,
-    1.2704582524523684,
-    3.6478483247632045,
-    5.769497221460691,
-    4.630337846156546,
-    1.4234371107496835,
-];
-const MIDDLE_DEN: [f64; 8] = [
-    1.0507500716444169e-09,
-    0.0005475938084995345,
-    0.015198666563616457,
-    0.14810397642748008,
-    0.6897673349851,
-    1.6763848301838038,
-    2.053191626637759,
-    1.0,
-];
-const TAIL_NUM: [f64; 8] = [
-    2.0103343992922881e-07,
-    2.7115555687434876e-05,
-    0.0012426609473880784,
-    0.026532189526576124,
-    0.29656057182850487,
-    1.7848265399172913,
-    5.463784911164114,
-    6.657904643501103,
-];
-const TAIL_DEN: [f64; 8] = [
-    2.0442631033899397e-15,
-    1.421511758316446e-07,
-    1.8463183175100548e-05,
-    0.0007868691311456133,
-    0.014875361290850615,
-    0.1369298809227358,
-    0.599832206555888,
-    1.0,
-];
-
-fn polynomial(coefficients: &[f64], x: f64) -> f64 {
-    coefficients.iter().fold(0.0, |sum, c| sum * x + c)
-}
-
-/// Quantile of the standard normal distribution for 0 < p < 1 (AS241). There is no
-/// closed form, so it is a ratio of polynomials, accurate to about 16 digits.
-fn normal_quantile(p: f64) -> f64 {
-    let q = p - 0.5;
-    if q.abs() <= 0.425 {
-        let r = 0.180625 - q * q;
-        return q * polynomial(&CENTRAL_NUM, r) / polynomial(&CENTRAL_DEN, r);
-    }
-    let r = (-(if q <= 0.0 { p } else { 1.0 - p }).ln()).sqrt();
-    let x = if r <= 5.0 {
-        polynomial(&MIDDLE_NUM, r - 1.6) / polynomial(&MIDDLE_DEN, r - 1.6)
-    } else {
-        polynomial(&TAIL_NUM, r - 5.0) / polynomial(&TAIL_DEN, r - 5.0)
-    };
-    if q < 0.0 { -x } else { x }
 }
 
 /// Enemy heroes with enough matches on both sides of the comparison, by id.

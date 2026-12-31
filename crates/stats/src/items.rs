@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::{BASELINE_FLOOR, Z_CLEAR, wilson_interval};
+use crate::{BASELINE_FLOOR, RateComparison, VERDICT_FLOOR, Z_CLEAR, wilson_interval};
 
 /// Whether a hero can be placed in an item's buy-rate ranking, and if not, why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -43,6 +43,53 @@ pub fn rank_status(buyers: Option<i64>, games: i64) -> RankStatus {
     } else {
         RankStatus::Ranked
     }
+}
+
+/// A player's win rate with an item, against the rate it would have if the item helped them
+/// exactly as much as it helps the field. Records are (wins, games).
+///
+/// Good players win more with every item, so comparing with the field's item rate mostly
+/// repeats their record on the hero. How much an item helps is the ratio between the odds of
+/// winning with it and without it (odds = p / (1 - p)). The baseline here keeps the field's
+/// ratio and the player's own record on the hero, split over the games with and without the
+/// item.
+///
+/// That record is an estimate too, and includes the item's own games: a lucky run with the
+/// item also lifts its baseline. So the gap between the two varies less than the rate does,
+/// by the share of the information that lies in the games WITHOUT the item (a game's
+/// information about odds is p * (1 - p)). The rate counts as worth that many more games.
+///
+/// None when either side has fewer than `VERDICT_FLOOR` games, because an item bought in
+/// nearly every game can't be told apart from the hero, or when a rate of the field is 0 or 1.
+pub fn compare_item(item: (i64, i64), hero: (i64, i64), field_with: f64, field_without: f64) -> Option<RateComparison> {
+    let ((item_wins, item_games), (hero_wins, hero_games)) = (item, hero);
+    let inside = |rate: f64| rate > 0.0 && rate < 1.0;
+    if item_games.min(hero_games - item_games) < VERDICT_FLOOR || !inside(field_with) || !inside(field_without) {
+        return None;
+    }
+    let comparison = RateComparison::plain(item_wins, item_games, item_wins as f64 / item_games as f64);
+    // Nothing but wins, or nothing but losses, is what every item shows.
+    if hero_wins <= 0 || hero_wins >= hero_games {
+        return Some(comparison);
+    }
+
+    let odds = |rate: f64| rate / (1.0 - rate);
+    let odds_ratio = odds(field_with) / odds(field_without);
+    let rate_without = |with: f64| with / (with + odds_ratio * (1.0 - with));
+    let (n_with, n_without) = (item_games as f64, (hero_games - item_games) as f64);
+    // The total rises with the rate, so halving the range finds the rate that gives the
+    // player's own number of wins.
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..60 {
+        let middle = f64::midpoint(low, high);
+        let wins = n_with * middle + n_without * rate_without(middle);
+        if wins < hero_wins as f64 { low = middle } else { high = middle }
+    }
+    let baseline = f64::midpoint(low, high);
+
+    let information = |n: f64, rate: f64| n * rate * (1.0 - rate);
+    let (with, without) = (information(n_with, baseline), information(n_without, rate_without(baseline)));
+    Some(RateComparison { baseline, weight: n_with * (with + without) / without, ..comparison })
 }
 
 /// Share of the scope's games that a population figure rests on; None with none.

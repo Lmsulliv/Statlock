@@ -1,11 +1,14 @@
 //! Death binning, labels and the zero-filled samples per game.
 
-use std::collections::HashMap;
-
-use stats::deaths::{DEATH_TIMELINE_CAP_MIN as CAP, TimelineBin, bin_label, build_timeline, minute_bin};
+use stats::Verdict;
+use stats::deaths::{
+    DEATH_TIMELINE_CAP_MIN as CAP, TimelineBin, bin_label, build_timeline, minute_bin, no_deaths_bound,
+    no_deaths_verdict,
+};
 
 fn timeline(games: i64, deaths: &[(i64, i64)], baseline: &[(i64, i64)], baseline_games: i64) -> Vec<TimelineBin> {
-    build_timeline(games, deaths, &HashMap::from_iter(baseline.iter().copied()), baseline_games, CAP)
+    let per_game = baseline.iter().map(|(minute, deaths)| (*minute, *deaths as f64 / baseline_games as f64)).collect();
+    build_timeline(games, deaths, (baseline_games > 0).then_some(&per_game), CAP)
 }
 
 fn sorted_counts(bin: &TimelineBin) -> Vec<f64> {
@@ -61,7 +64,7 @@ fn nobody_dying_leaves_one_empty_bin() {
 #[test]
 fn the_baseline_mean_is_population_deaths_per_game() {
     let bins = timeline(2, &[(1, 130)], &[(2, 6)], 4);
-    assert_eq!((bins[2].baseline_mean, bins[2].baseline_games), (Some(1.5), 4));
+    assert_eq!(bins[2].baseline_mean, Some(1.5));
     // Nobody in the population died here, which is a real 0 and not "no population".
     assert_eq!(bins[0].baseline_mean, Some(0.0));
 }
@@ -76,4 +79,24 @@ fn the_population_tail_folds_into_the_capped_bin() {
     let bins = timeline(1, &[], &[(CAP, 2), (CAP + 4, 3), (CAP + 50, 5)], 10);
     let last = bins.last().unwrap();
     assert_eq!((last.minute, last.baseline_mean), (CAP, Some(1.0)));
+}
+
+/// 0.975 = 1 - e^(-r * n) gives r = 3.689 / n: 0.0738 deaths a game after 50 clean ones.
+#[test]
+fn clean_games_are_evidence_in_proportion_to_their_number() {
+    assert!(crate::within(no_deaths_bound(50), 0.0738, 1e-4));
+    assert_eq!(no_deaths_bound(0), f64::INFINITY);
+    let call = |games, baseline| no_deaths_verdict(games, baseline, 1_000.into());
+    assert_eq!(call(50, 0.08), Verdict::ClearWeakness);
+    assert_eq!(call(50, 0.05), Verdict::LeaningWeakness); // 1.897 / 50 = 0.038
+    assert_eq!(call(50, 0.03), Verdict::NotEnoughData);
+    assert_eq!(call(50, 0.0), Verdict::NotEnoughData);
+    // The audit's case: 7 clean games said "clear strength" about 14 minutes.
+    assert_eq!(call(7, 0.2), Verdict::NotEnoughData);
+}
+
+#[test]
+fn clean_games_need_both_floors() {
+    assert_eq!(no_deaths_verdict(4, 5.0, 1_000.into()), Verdict::NotEnoughData);
+    assert_eq!(no_deaths_verdict(500, 0.5, 29.into()), Verdict::NotEnoughData);
 }
