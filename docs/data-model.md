@@ -156,11 +156,11 @@ CREATE TABLE matches (
 
 > **`raw_json` storage.** This column IS the raw archive for a successful metadata
 > response (hard rule 2, as amended — the body is no longer duplicated into
-> `raw_api_responses`). It is stored **zlib-compressed** (a metadata body is
+> `raw_api_responses`, whose bodies are compressed the same way). It is stored **zlib-compressed** (a metadata body is
 > 1.2–1.6 MB): the value is written as a BLOB even though the column type is
 > `TEXT`, which SQLite's dynamic typing allows with no migration. Legacy rows
 > predating compression remain plain TEXT; the `compress-raw-json` maintenance
-> task converts them in batches. Always read this column through
+> task converts them one by one. Always read this column through
 > `tracker::rawstore::load`, which transparently handles both forms —
 > **SQL-level `json_each(raw_json)` / `json_extract` no longer work on compressed
 > rows.** Migration 005 (which walks `raw_json` in SQL) is unaffected: it only

@@ -20,8 +20,10 @@ fn confirming_a_candidate_starts_an_era_and_rebins_matches() {
     let server = Server::local();
     let id = add_candidate(&server);
     let body = server.client().post(&format!("/api/eras/candidates/{id}/confirm"), Value::Null).ok();
-    let matches = server.world.db.count("SELECT COUNT(*) FROM matches");
-    assert_eq!(body, json!({ "ok": true, "era_id": 3, "rebinned": matches }));
+    // Only the matches that moved are written and counted.
+    let moved = server.world.db.count("SELECT COUNT(*) FROM matches WHERE era_id = 3");
+    assert_eq!(body, json!({ "ok": true, "era_id": 3, "rebinned": moved }));
+    assert!(moved < server.world.db.count("SELECT COUNT(*) FROM matches"));
     // The June games now belong to the new era, which begins before them.
     assert_eq!(server.world.db.count("SELECT COUNT(*) FROM matches WHERE era_id = 2"), 0);
     assert_eq!(server.world.db.count("SELECT COUNT(*) FROM matches WHERE era_id = 1"), 2);

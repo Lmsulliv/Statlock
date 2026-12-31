@@ -186,7 +186,7 @@ pub fn eras(ctx: &Ctx<'_>) -> Result<Eras> {
 }
 
 /// Assign every match to its era again after a boundary moved. No match is fetched again.
-/// Returns how many matches there are.
+/// Returns how many matches moved.
 pub fn rebin_eras(ctx: &Ctx<'_>) -> Result<usize> {
     Ok(rows::rebin_matches(ctx.conn)?)
 }
@@ -195,6 +195,7 @@ pub fn rebin_eras(ctx: &Ctx<'_>) -> Result<usize> {
 pub struct Confirmed {
     pub ok: bool,
     pub era_id: Option<i64>,
+    /// Matches that changed era.
     pub rebinned: usize,
 }
 

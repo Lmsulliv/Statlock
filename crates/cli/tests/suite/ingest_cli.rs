@@ -138,6 +138,8 @@ fn archive_commands_report_their_work_and_mention_vacuum_only_when_useful() {
 
     assert!(run("compress-raw-json").ends_with(&format!("Compressed 1 legacy raw_json row(s).\n{hint}")));
     assert!(run("compress-raw-json").ends_with("Compressed 0 legacy raw_json row(s).\n"));
+    assert!(run("compress-archive").ends_with(&format!("Compressed 1 archived response(s).\n{hint}")));
+    assert!(run("compress-archive").ends_with("Compressed 0 archived response(s).\n"));
     let pruned = "duplicate metadata body(ies) from raw_api_responses.\n";
     assert!(run("prune-archive").ends_with(&format!("Pruned 1 {pruned}{hint}")));
     assert!(run("prune-archive").ends_with(&format!("Pruned 0 {pruned}")));

@@ -166,7 +166,7 @@ pub struct MetricSum {
 impl MetricSum {
     /// None when nobody has the metric.
     pub fn mean(self) -> Option<f64> {
-        (self.games > 0).then(|| self.total / self.games as f64)
+        (self.games > 0).then_some(self.total / self.games as f64)
     }
 }
 

@@ -152,6 +152,18 @@ fn reprocess_recovers_a_match_that_was_never_stored() {
     assert_eq!(db.count("SELECT COUNT(*) FROM fetch_queue WHERE status = 'fetched'"), 1);
 }
 
+/// Responses archived before the archive was compressed hold the body as plain text.
+#[test]
+fn recovery_reads_an_uncompressed_response() {
+    let db = TestDb::new();
+    seed_heroes(&db, [H_ME]);
+    let body = six_zero_meta().to_string();
+    archive_metadata(&db, 555, &body);
+    db.execute("UPDATE raw_api_responses SET body = ?", [&body]).unwrap();
+    assert_eq!(reprocess_archive(&db, Utc::now()).unwrap().matches_recovered, 1);
+    assert_eq!(stored_body(&db, 555), body);
+}
+
 #[test]
 fn recovery_uses_the_newest_body_and_skips_unusable_ones() {
     let db = TestDb::new();

@@ -144,9 +144,11 @@ fn the_wait_comes_from_the_header_then_the_body_then_the_default() {
 fn a_response_is_archived_as_it_came() {
     let db = TestDb::new();
     archive_response(&db, "http://x/y", 500, "<html>", "2026-06-15T12:00:00+00:00").unwrap();
-    let row: (String, i64, String, String) =
-        db.query_row("SELECT url, status_code, body, fetched_at FROM raw_api_responses", [], |r| r.try_into()).unwrap();
-    assert_eq!(row, ("http://x/y".into(), 500, "<html>".into(), "2026-06-15T12:00:00+00:00".into()));
+    let row: (String, i64, String, String) = db
+        .query_row("SELECT url, status_code, typeof(body), fetched_at FROM raw_api_responses", [], |r| r.try_into())
+        .unwrap();
+    assert_eq!(row, ("http://x/y".into(), 500, "blob".into(), "2026-06-15T12:00:00+00:00".into()));
+    assert_eq!(db.archived_bodies(), ["<html>"]);
 }
 
 /// The safety net behind "no test may hit the live API".

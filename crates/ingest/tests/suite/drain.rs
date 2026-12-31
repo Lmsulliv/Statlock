@@ -385,7 +385,7 @@ fn an_unusable_body_and_a_failed_response_are_archived() {
         assert_eq!(worker(&db, &client, &clock).drain(None).unwrap(), calls);
         assert_eq!(queue_row(&db, MATCH).status, "failed");
         assert_eq!(db.count(ARCHIVED), calls as i64);
-        assert_eq!(db.count("SELECT COUNT(*) FROM raw_api_responses WHERE body = '{not valid json'"), calls as i64);
+        assert_eq!(db.archived_bodies(), vec!["{not valid json"; calls]);
         assert_eq!(db.count("SELECT COUNT(*) FROM matches"), 0);
     }
 }
