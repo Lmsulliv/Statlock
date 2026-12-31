@@ -38,6 +38,7 @@ mod rank_names;
 mod rank_series;
 mod ranked_seasons;
 mod recurring_players;
+mod response_keys;
 mod scope_world;
 mod spa_meta;
 mod thin_baseline;

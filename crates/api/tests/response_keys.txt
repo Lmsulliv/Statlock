@@ -1,0 +1,798 @@
+overview: account_id
+overview: current_rank
+overview: current_rank.badge
+overview: current_rank.badge_url
+overview: current_rank.color
+overview: current_rank.match_id
+overview: current_rank.name
+overview: current_rank.rank_system
+overview: current_rank.season
+overview: current_rank.start_time
+overview: current_rank.subtier
+overview: current_rank.tier
+overview: last_matches
+overview: last_matches[].analysis_state
+overview: last_matches[].assists
+overview: last_matches[].deaths
+overview: last_matches[].game_mode
+overview: last_matches[].hero_id
+overview: last_matches[].hero_name
+overview: last_matches[].image_url
+overview: last_matches[].kills
+overview: last_matches[].match_id
+overview: last_matches[].net_worth
+overview: last_matches[].source
+overview: last_matches[].start_time
+overview: last_matches[].won
+overview: mmr_series
+overview: mmr_series[].badge
+overview: mmr_series[].badge_url
+overview: mmr_series[].color
+overview: mmr_series[].match_id
+overview: mmr_series[].name
+overview: mmr_series[].rank_system
+overview: mmr_series[].season
+overview: mmr_series[].start_time
+overview: mmr_series[].subtier
+overview: mmr_series[].tier
+overview: provisional
+overview: seasons
+overview: seasons[].is_current
+overview: seasons[].label
+overview: seasons[].peak
+overview: seasons[].rank_system
+overview: seasons[].slug
+overview: seasons[].started_at
+overview: sync
+overview: sync.backfill
+overview: sync.fetched
+overview: sync.last_discovery_at
+overview: sync.last_maintenance_at
+overview: sync.message
+overview: sync.pending_era_candidates
+overview: sync.queue
+overview: sync.queue_depth
+overview: sync.unavailable
+matchups: [].adjusted_rate
+matchups: [].ci_high
+matchups: [].ci_low
+matchups: [].delta
+matchups: [].enemy_hero_id
+matchups: [].enemy_hero_image_url
+matchups: [].enemy_hero_name
+matchups: [].games
+matchups: [].global_matches
+matchups: [].global_rate
+matchups: [].kills_by_them_on_you
+matchups: [].kills_by_you_on_them
+matchups: [].raw_delta
+matchups: [].verdict
+matchups: [].verdict_reason
+matchups: [].winrate
+matchups: [].wins
+performance: provisional
+performance: rows
+performance: rows[].games
+performance: rows[].hero_id
+performance: rows[].hero_image_url
+performance: rows[].hero_name
+performance: rows[].metrics
+performance: rows[].metrics[].baseline_games
+performance: rows[].metrics[].baseline_mean
+performance: rows[].metrics[].ci_high
+performance: rows[].metrics[].ci_low
+performance: rows[].metrics[].delta
+performance: rows[].metrics[].games
+performance: rows[].metrics[].games_needed
+performance: rows[].metrics[].higher_is_better
+performance: rows[].metrics[].key
+performance: rows[].metrics[].label
+performance: rows[].metrics[].mean
+performance: rows[].metrics[].priority
+performance: rows[].metrics[].verdict
+performance: rows[].metrics[].verdict_reason
+performance: rows[].scope
+laning: [].games
+laning: [].hero_id
+laning: [].hero_image_url
+laning: [].hero_name
+laning: [].metrics
+laning: [].metrics[].baseline_games
+laning: [].metrics[].baseline_mean
+laning: [].metrics[].ci_high
+laning: [].metrics[].ci_low
+laning: [].metrics[].delta
+laning: [].metrics[].games
+laning: [].metrics[].games_needed
+laning: [].metrics[].higher_is_better
+laning: [].metrics[].key
+laning: [].metrics[].label
+laning: [].metrics[].mean
+laning: [].metrics[].priority
+laning: [].metrics[].verdict
+laning: [].metrics[].verdict_reason
+laning: [].scope
+trends: granularity
+trends: metrics
+trends: metrics[].baseline
+trends: metrics[].baseline_games
+trends: metrics[].higher_is_better
+trends: metrics[].key
+trends: metrics[].label
+trends: metrics[].points
+trends: metrics[].points[].ci_high
+trends: metrics[].points[].ci_low
+trends: metrics[].points[].enough_data
+trends: metrics[].points[].label
+trends: metrics[].points[].n
+trends: metrics[].points[].value
+trends: metrics[].tracked
+trends: metrics[].verdict
+trends: metrics[].verdict_reason
+trends: mode
+trends: provisional
+trends: window_games
+death-patterns: by_damage_source
+death-patterns: by_damage_source[].avg_per_game
+death-patterns: by_damage_source[].enemy_hero_id
+death-patterns: by_damage_source[].enemy_hero_image_url
+death-patterns: by_damage_source[].enemy_hero_name
+death-patterns: by_damage_source[].games_faced
+death-patterns: by_damage_source[].total_damage
+death-patterns: by_enemy_hero
+death-patterns: by_enemy_hero[].deaths
+death-patterns: by_enemy_hero[].enemy_hero_id
+death-patterns: by_enemy_hero[].enemy_hero_image_url
+death-patterns: by_enemy_hero[].enemy_hero_name
+death-patterns: by_enemy_hero[].games_faced
+death-patterns: games
+death-patterns: timeline
+death-patterns: timeline[].baseline_games
+death-patterns: timeline[].baseline_mean
+death-patterns: timeline[].ci_high
+death-patterns: timeline[].ci_low
+death-patterns: timeline[].deaths
+death-patterns: timeline[].delta
+death-patterns: timeline[].games
+death-patterns: timeline[].games_needed
+death-patterns: timeline[].label
+death-patterns: timeline[].mean
+death-patterns: timeline[].minute
+death-patterns: timeline[].priority
+death-patterns: timeline[].verdict
+death-patterns: timeline[].verdict_reason
+death-patterns: total_deaths
+improvement: across_heroes
+improvement: confirmed_strengths
+improvement: confirmed_strengths[] (empty in the test data)
+improvement: confirmed_weaknesses
+improvement: confirmed_weaknesses[].adjusted_rate
+improvement: confirmed_weaknesses[].avg_purchase_s
+improvement: confirmed_weaknesses[].ci_high
+improvement: confirmed_weaknesses[].ci_low
+improvement: confirmed_weaknesses[].delta
+improvement: confirmed_weaknesses[].enemy_hero_id
+improvement: confirmed_weaknesses[].enemy_hero_image_url
+improvement: confirmed_weaknesses[].enemy_hero_name
+improvement: confirmed_weaknesses[].games
+improvement: confirmed_weaknesses[].global_avg_purchase_s
+improvement: confirmed_weaknesses[].global_matches
+improvement: confirmed_weaknesses[].global_rate
+improvement: confirmed_weaknesses[].hero_id
+improvement: confirmed_weaknesses[].item_id
+improvement: confirmed_weaknesses[].item_image_url
+improvement: confirmed_weaknesses[].item_name
+improvement: confirmed_weaknesses[].kills_by_them_on_you
+improvement: confirmed_weaknesses[].kills_by_you_on_them
+improvement: confirmed_weaknesses[].kind
+improvement: confirmed_weaknesses[].purchase_timing_delta_s
+improvement: confirmed_weaknesses[].raw_delta
+improvement: confirmed_weaknesses[].subject
+improvement: confirmed_weaknesses[].verdict
+improvement: confirmed_weaknesses[].verdict_reason
+improvement: confirmed_weaknesses[].winrate
+improvement: confirmed_weaknesses[].wins
+improvement: habits
+improvement: habits[] (empty in the test data)
+improvement: summary
+improvement: summary.strengths
+improvement: summary.strengths.confirmed
+improvement: summary.strengths.entries
+improvement: summary.strengths.entries[].adjusted_rate
+improvement: summary.strengths.entries[].association
+improvement: summary.strengths.entries[].ci_high
+improvement: summary.strengths.entries[].ci_low
+improvement: summary.strengths.entries[].delta
+improvement: summary.strengths.entries[].enemy_hero_id
+improvement: summary.strengths.entries[].enemy_hero_image_url
+improvement: summary.strengths.entries[].enemy_hero_name
+improvement: summary.strengths.entries[].games
+improvement: summary.strengths.entries[].global_matches
+improvement: summary.strengths.entries[].global_rate
+improvement: summary.strengths.entries[].kills_by_them_on_you
+improvement: summary.strengths.entries[].kills_by_you_on_them
+improvement: summary.strengths.entries[].kind
+improvement: summary.strengths.entries[].raw_delta
+improvement: summary.strengths.entries[].subject
+improvement: summary.strengths.entries[].verdict
+improvement: summary.strengths.entries[].verdict_reason
+improvement: summary.strengths.entries[].winrate
+improvement: summary.strengths.entries[].wins
+improvement: summary.strengths.leaning
+improvement: summary.work_on
+improvement: summary.work_on.confirmed
+improvement: summary.work_on.entries
+improvement: summary.work_on.entries[].adjusted_rate
+improvement: summary.work_on.entries[].association
+improvement: summary.work_on.entries[].avg_purchase_s
+improvement: summary.work_on.entries[].ci_high
+improvement: summary.work_on.entries[].ci_low
+improvement: summary.work_on.entries[].delta
+improvement: summary.work_on.entries[].enemy_hero_id
+improvement: summary.work_on.entries[].enemy_hero_image_url
+improvement: summary.work_on.entries[].enemy_hero_name
+improvement: summary.work_on.entries[].games
+improvement: summary.work_on.entries[].global_avg_purchase_s
+improvement: summary.work_on.entries[].global_matches
+improvement: summary.work_on.entries[].global_rate
+improvement: summary.work_on.entries[].hero_id
+improvement: summary.work_on.entries[].hero_name
+improvement: summary.work_on.entries[].item_id
+improvement: summary.work_on.entries[].item_image_url
+improvement: summary.work_on.entries[].item_name
+improvement: summary.work_on.entries[].kills_by_them_on_you
+improvement: summary.work_on.entries[].kills_by_you_on_them
+improvement: summary.work_on.entries[].kind
+improvement: summary.work_on.entries[].purchase_timing_delta_s
+improvement: summary.work_on.entries[].raw_delta
+improvement: summary.work_on.entries[].subject
+improvement: summary.work_on.entries[].verdict
+improvement: summary.work_on.entries[].verdict_reason
+improvement: summary.work_on.entries[].winrate
+improvement: summary.work_on.entries[].wins
+improvement: summary.work_on.leaning
+improvement: watch_list
+improvement: watch_list[].adjusted_rate
+improvement: watch_list[].avg_purchase_s
+improvement: watch_list[].ci_high
+improvement: watch_list[].ci_low
+improvement: watch_list[].delta
+improvement: watch_list[].enemy_hero_id
+improvement: watch_list[].enemy_hero_image_url
+improvement: watch_list[].enemy_hero_name
+improvement: watch_list[].games
+improvement: watch_list[].global_avg_purchase_s
+improvement: watch_list[].global_matches
+improvement: watch_list[].global_rate
+improvement: watch_list[].hero_id
+improvement: watch_list[].item_id
+improvement: watch_list[].item_image_url
+improvement: watch_list[].item_name
+improvement: watch_list[].kills_by_them_on_you
+improvement: watch_list[].kills_by_you_on_them
+improvement: watch_list[].kind
+improvement: watch_list[].purchase_timing_delta_s
+improvement: watch_list[].raw_delta
+improvement: watch_list[].subject
+improvement: watch_list[].verdict
+improvement: watch_list[].verdict_reason
+improvement: watch_list[].winrate
+improvement: watch_list[].wins
+improvement: win_conditions
+improvement: win_conditions[] (empty in the test data)
+tilt: by_loss_streak
+tilt: by_loss_streak[].adjusted_rate
+tilt: by_loss_streak[].capped
+tilt: by_loss_streak[].ci_high
+tilt: by_loss_streak[].ci_low
+tilt: by_loss_streak[].delta
+tilt: by_loss_streak[].games
+tilt: by_loss_streak[].global_matches
+tilt: by_loss_streak[].global_rate
+tilt: by_loss_streak[].label
+tilt: by_loss_streak[].raw_delta
+tilt: by_loss_streak[].streak
+tilt: by_loss_streak[].verdict
+tilt: by_loss_streak[].verdict_reason
+tilt: by_loss_streak[].winrate
+tilt: by_loss_streak[].wins
+tilt: by_session_index
+tilt: by_session_index[].adjusted_rate
+tilt: by_session_index[].capped
+tilt: by_session_index[].ci_high
+tilt: by_session_index[].ci_low
+tilt: by_session_index[].delta
+tilt: by_session_index[].games
+tilt: by_session_index[].global_matches
+tilt: by_session_index[].global_rate
+tilt: by_session_index[].index
+tilt: by_session_index[].label
+tilt: by_session_index[].raw_delta
+tilt: by_session_index[].verdict
+tilt: by_session_index[].verdict_reason
+tilt: by_session_index[].winrate
+tilt: by_session_index[].wins
+tilt: overall
+tilt: overall.games
+tilt: overall.winrate
+tilt: overall.wins
+tilt: provisional
+tilt: session_gap_hours
+tilt: sessions
+recurring-players: hero_id
+recurring-players: min_co_occurrence
+recurring-players: opponents
+recurring-players: opponents[].account_id
+recurring-players: opponents[].adjusted_rate
+recurring-players: opponents[].ci_high
+recurring-players: opponents[].ci_low
+recurring-players: opponents[].delta
+recurring-players: opponents[].display_name
+recurring-players: opponents[].games
+recurring-players: opponents[].global_matches
+recurring-players: opponents[].global_rate
+recurring-players: opponents[].raw_delta
+recurring-players: opponents[].verdict
+recurring-players: opponents[].verdict_reason
+recurring-players: opponents[].winrate
+recurring-players: opponents[].wins
+recurring-players: overall
+recurring-players: overall.games
+recurring-players: overall.winrate
+recurring-players: overall.wins
+recurring-players: teammates
+recurring-players: teammates[].account_id
+recurring-players: teammates[].adjusted_rate
+recurring-players: teammates[].ci_high
+recurring-players: teammates[].ci_low
+recurring-players: teammates[].delta
+recurring-players: teammates[].display_name
+recurring-players: teammates[].games
+recurring-players: teammates[].global_matches
+recurring-players: teammates[].global_rate
+recurring-players: teammates[].raw_delta
+recurring-players: teammates[].verdict
+recurring-players: teammates[].verdict_reason
+recurring-players: teammates[].winrate
+recurring-players: teammates[].wins
+hero-records: heroes
+hero-records: heroes[].adjusted_rate
+hero-records: heroes[].ci_high
+hero-records: heroes[].ci_low
+hero-records: heroes[].delta
+hero-records: heroes[].games
+hero-records: heroes[].games_needed
+hero-records: heroes[].global_matches
+hero-records: heroes[].global_rate
+hero-records: heroes[].hero_id
+hero-records: heroes[].hero_image_url
+hero-records: heroes[].hero_name
+hero-records: heroes[].provisional
+hero-records: heroes[].raw_delta
+hero-records: heroes[].verdict
+hero-records: heroes[].verdict_reason
+hero-records: heroes[].winrate
+hero-records: heroes[].wins
+hero-records: provisional
+heroes: [].hero_id
+heroes: [].image_url
+heroes: [].name
+item-list: [].image_url
+item-list: [].is_disabled
+item-list: [].item_id
+item-list: [].name
+item-list: [].slot_type
+item-list: [].tier
+scope-window: baseline_all_time
+scope-window: baseline_eras
+scope-window: baseline_eras[] (empty in the test data)
+scope-window: date_from
+scope-window: date_to
+scope-window: date_window
+scope-window: gap_days
+scope-window: reason
+scope-comparison: bracket
+scope-comparison: compare_to
+scope-comparison: current_rank
+scope-comparison: local_bracket_name
+scope-comparison: local_games
+scope-comparison: local_newest_match_at
+scope-comparison: reason
+ranks: [].badge_url
+ranks: [].color
+ranks: [].earlier_name
+ranks: [].name
+ranks: [].renamed_at
+ranks: [].tier
+sync-status: backfill
+sync-status: fetched
+sync-status: last_discovery_at
+sync-status: last_maintenance_at
+sync-status: message
+sync-status: pending_era_candidates
+sync-status: queue
+sync-status: queue_depth
+sync-status: unavailable
+accounts: [].account_id
+accounts: [].display_name
+accounts: [].is_self
+eras: eras
+eras: eras[].era_id
+eras: eras[].label
+eras: eras[].started_at
+eras: pending_candidates
+eras: pending_candidates[].candidate_id
+eras: pending_candidates[].change_lines
+eras: pending_candidates[].post_title
+eras: pending_candidates[].post_url
+eras: pending_candidates[].posted_at
+eras: pending_candidates[].score
+eras: pending_candidates[].status
+auth/me: account_id
+auth/me: auth_enabled
+auth/me: authenticated
+auth/me: demo_account_id
+auth/me: display_name
+auth/me: is_admin
+auth/me: profile_private
+auth/me: user_id
+matchup games: [].assists
+matchup games: [].deaths
+matchup games: [].duration_s
+matchup games: [].kills
+matchup games: [].match_id
+matchup games: [].start_time
+matchup games: [].won
+items: [].adjusted_rate
+items: [].avg_purchase_s
+items: [].ci_high
+items: [].ci_low
+items: [].delta
+items: [].games
+items: [].global_avg_purchase_s
+items: [].global_matches
+items: [].global_rate
+items: [].item_id
+items: [].item_image_url
+items: [].item_name
+items: [].purchase_timing_delta_s
+items: [].raw_delta
+items: [].verdict
+items: [].verdict_reason
+items: [].winrate
+items: [].wins
+item page: bought_against
+item page: bought_against.all_time
+item page: bought_against.brackets
+item page: bought_against.eras
+item page: bought_against.eras[] (empty in the test data)
+item page: bought_against.floor
+item page: bought_against.heroes
+item page: bought_against.heroes[] (empty in the test data)
+item page: bought_against.heroes_tested
+item page: bought_against.matches
+item page: bought_against.pairs_tested
+item page: bought_against.purchases
+item page: bought_against.reason
+item page: bought_against.unranked_matches_left_out
+item page: item
+item page: item.components
+item page: item.components[].image_url
+item page: item.components[].item_id
+item page: item.components[].name
+item page: item.cost
+item page: item.details
+item page: item.details[].stats
+item page: item.details[].stats[].label
+item page: item.details[].stats[].value
+item page: item.details[].text
+item page: item.details[].type
+item page: item.image_url
+item page: item.is_active
+item page: item.is_disabled
+item page: item.item_id
+item page: item.name
+item page: item.slot_type
+item page: item.tier
+item page: notes
+item page: notes[] (empty in the test data)
+item page: population
+item page: population.comparison_reason
+item page: population.coverage
+item page: population.coverage.all_time
+item page: population.coverage.eras
+item page: population.coverage.eras[].ended_at
+item page: population.coverage.eras[].era_id
+item page: population.coverage.eras[].label
+item page: population.coverage.eras[].missing
+item page: population.coverage.eras[].missing[].badge_max
+item page: population.coverage.eras[].missing[].badge_min
+item page: population.coverage.eras[].missing[].earlier_name
+item page: population.coverage.eras[].missing[].name
+item page: population.coverage.eras[].missing[].reason
+item page: population.coverage.eras[].missing[].renamed_at
+item page: population.coverage.eras[].started_at
+item page: population.coverage.eras[].used
+item page: population.coverage.eras[].used[] (empty in the test data)
+item page: population.coverage.games_in_scope
+item page: population.coverage.games_used
+item page: population.coverage.share
+item page: population.floor
+item page: population.heroes
+item page: population.heroes[] (empty in the test data)
+item page: population.not_applied
+item page: population.not_applied[] (empty in the test data)
+item page: population.reason
+item use: buy_rate
+item use: buyers
+item use: ci_high
+item use: ci_low
+item use: games
+item use: heroes
+item use: heroes[].buy_rate
+item use: heroes[].buyers
+item use: heroes[].ci_high
+item use: heroes[].ci_low
+item use: heroes[].hero_games
+item use: heroes[].hero_id
+item use: heroes[].hero_image_url
+item use: heroes[].hero_name
+item use: heroes[].item
+item use: heroes[].item.adjusted_rate
+item use: heroes[].item.avg_purchase_s
+item use: heroes[].item.ci_high
+item use: heroes[].item.ci_low
+item use: heroes[].item.delta
+item use: heroes[].item.games
+item use: heroes[].item.global_avg_purchase_s
+item use: heroes[].item.global_matches
+item use: heroes[].item.global_rate
+item use: heroes[].item.item_id
+item use: heroes[].item.item_image_url
+item use: heroes[].item.item_name
+item use: heroes[].item.purchase_timing_delta_s
+item use: heroes[].item.raw_delta
+item use: heroes[].item.verdict
+item use: heroes[].item.verdict_reason
+item use: heroes[].item.winrate
+item use: heroes[].item.wins
+item use: heroes[].population_buy_rate
+item use: heroes[].population_games
+item use: reason
+popular items: comparison_reason
+popular items: coverage
+popular items: coverage.all_time
+popular items: coverage.eras
+popular items: coverage.eras[].ended_at
+popular items: coverage.eras[].era_id
+popular items: coverage.eras[].label
+popular items: coverage.eras[].missing
+popular items: coverage.eras[].missing[].badge_max
+popular items: coverage.eras[].missing[].badge_min
+popular items: coverage.eras[].missing[].earlier_name
+popular items: coverage.eras[].missing[].name
+popular items: coverage.eras[].missing[].reason
+popular items: coverage.eras[].missing[].renamed_at
+popular items: coverage.eras[].started_at
+popular items: coverage.eras[].used
+popular items: coverage.eras[].used[] (empty in the test data)
+popular items: coverage.games_in_scope
+popular items: coverage.games_used
+popular items: coverage.share
+popular items: games
+popular items: games_minimum
+popular items: games_needed
+popular items: items
+popular items: items[] (empty in the test data)
+popular items: popular_count
+popular items: popular_share
+popular items: population_games
+popular items: reason
+skill order: first_maxed
+skill order: first_maxed.ability
+skill order: first_maxed.ability.ability_id
+skill order: first_maxed.ability.ability_name
+skill order: first_maxed.ability.ability_type
+skill order: first_maxed.ability.image_url
+skill order: first_maxed.considered
+skill order: first_maxed.games
+skill order: games
+skill order: hero_id
+skill order: opening
+skill order: opening.considered
+skill order: opening.games
+skill order: opening.sequence
+skill order: opening.sequence[].ability_id
+skill order: opening.sequence[].ability_name
+skill order: opening.sequence[].ability_type
+skill order: opening.sequence[].image_url
+skill order: path
+skill order: path.floor
+skill order: path.games
+skill order: path.games_needed
+skill order: path.order_unknown
+skill order: path.paths
+skill order: path.paths[].abilities
+skill order: path.paths[].abilities[].ability_id
+skill order: path.paths[].abilities[].ability_name
+skill order: path.paths[].abilities[].ability_type
+skill order: path.paths[].abilities[].image_url
+skill order: path.paths[].games
+skill order: path.paths[].players
+skill order: path.paths[].share
+skill order: path.paths[].third
+skill order: path.qualifying
+skill order: path.too_short
+skill order: population
+skill order: population.all_time
+skill order: population.brackets
+skill order: population.brackets[] (empty in the test data)
+skill order: population.common_share
+skill order: population.comparison_reason
+skill order: population.eras
+skill order: population.eras[] (empty in the test data)
+skill order: population.floor
+skill order: population.games
+skill order: population.has_common
+skill order: population.order_unknown
+skill order: population.paths
+skill order: population.paths[] (empty in the test data)
+skill order: population.players
+skill order: population.qualifying
+skill order: population.ranked_games
+skill order: population.reason
+skill order: population.too_short
+skill order: population.unidentified_games
+skill order: population.unranked_games_left_out
+skill order: split
+skill order: split.losses
+skill order: split.losses.first_maxed
+skill order: split.losses.first_maxed.ability
+skill order: split.losses.first_maxed.ability.ability_id
+skill order: split.losses.first_maxed.ability.ability_name
+skill order: split.losses.first_maxed.ability.ability_type
+skill order: split.losses.first_maxed.ability.image_url
+skill order: split.losses.first_maxed.considered
+skill order: split.losses.first_maxed.games
+skill order: split.losses.games
+skill order: split.losses.opening
+skill order: split.losses.opening.considered
+skill order: split.losses.opening.games
+skill order: split.losses.opening.sequence
+skill order: split.losses.opening.sequence[].ability_id
+skill order: split.losses.opening.sequence[].ability_name
+skill order: split.losses.opening.sequence[].ability_type
+skill order: split.losses.opening.sequence[].image_url
+skill order: split.wins
+skill order: split.wins.first_maxed
+skill order: split.wins.first_maxed.ability
+skill order: split.wins.first_maxed.ability.ability_id
+skill order: split.wins.first_maxed.ability.ability_name
+skill order: split.wins.first_maxed.ability.ability_type
+skill order: split.wins.first_maxed.ability.image_url
+skill order: split.wins.first_maxed.considered
+skill order: split.wins.first_maxed.games
+skill order: split.wins.games
+skill order: split.wins.opening
+skill order: split.wins.opening.considered
+skill order: split.wins.opening.games
+skill order: split.wins.opening.sequence
+skill order: split.wins.opening.sequence[].ability_id
+skill order: split.wins.opening.sequence[].ability_name
+skill order: split.wins.opening.sequence[].ability_type
+skill order: split.wins.opening.sequence[].image_url
+skill order: timing
+skill order: timing[].ability
+skill order: timing[].ability.ability_id
+skill order: timing[].ability.ability_name
+skill order: timing[].ability.ability_type
+skill order: timing[].ability.image_url
+skill order: timing[].population
+skill order: timing[].you
+skill order: timing[].you.maxed
+skill order: timing[].you.maxed.games
+skill order: timing[].you.maxed.median_s
+skill order: timing[].you.unlocked
+skill order: timing[].you.unlocked.games
+skill order: timing[].you.unlocked.median_s
+match: abilities
+match: abilities[].ability_id
+match: abilities[].ability_name
+match: abilities[].ability_type
+match: abilities[].game_time_s
+match: abilities[].image_url
+match: abilities[].point_number
+match: account_id
+match: average_badge_team0
+match: average_badge_team1
+match: deaths
+match: deaths[].game_time_s
+match: deaths[].killer_hero_id
+match: deaths[].killer_hero_name
+match: deaths[].killer_image_url
+match: deaths[].killer_is_you
+match: deaths[].killer_slot
+match: deaths[].killer_team
+match: deaths[].victim_hero_id
+match: deaths[].victim_hero_name
+match: deaths[].victim_image_url
+match: deaths[].victim_is_you
+match: deaths[].victim_slot
+match: deaths[].victim_team
+match: duration_s
+match: game_mode
+match: match_id
+match: players
+match: players[].account_id
+match: players[].assists
+match: players[].deaths
+match: players[].denies
+match: players[].display_name
+match: players[].hero_id
+match: players[].hero_name
+match: players[].image_url
+match: players[].is_you
+match: players[].kills
+match: players[].lane
+match: players[].last_hits
+match: players[].net_worth
+match: players[].player_slot
+match: players[].team
+match: players[].won
+match: purchases
+match: purchases[].item_id
+match: purchases[].item_image_url
+match: purchases[].item_name
+match: purchases[].purchase_time_s
+match: purchases[].sold_time_s
+match: start_time
+match: trades
+match: trades[].account_id
+match: trades[].display_name
+match: trades[].hero_id
+match: trades[].hero_name
+match: trades[].image_url
+match: trades[].kills_by_them_on_you
+match: trades[].kills_by_you_on_them
+match: trades[].player_slot
+match: trades[].team
+match: winning_team
+progress: account_id
+progress: analyzed
+progress: backfill_pending
+progress: deferred
+progress: known
+progress: prioritized_pending
+progress: unavailable
+profile: account_id
+profile: current_rank
+profile: current_rank.badge
+profile: current_rank.badge_url
+profile: current_rank.color
+profile: current_rank.match_id
+profile: current_rank.name
+profile: current_rank.rank_system
+profile: current_rank.season
+profile: current_rank.start_time
+profile: current_rank.subtier
+profile: current_rank.tier
+profile: display_name
+profile: has_data
+profile: seasons
+profile: seasons[].is_current
+profile: seasons[].label
+profile: seasons[].peak
+profile: seasons[].rank_system
+profile: seasons[].slug
+profile: seasons[].started_at
+coverage: account_id
+coverage: analyzed
+coverage: complete
+coverage: discovery_requested
+coverage: known
+coverage: last_synced_at
+coverage: not_queued
+coverage: queued
+coverage: tracked
+coverage: unavailable
+coverage: waiting_upstream
