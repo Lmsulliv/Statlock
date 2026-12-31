@@ -5,8 +5,9 @@ use std::collections::{BTreeSet, HashMap};
 use proptest::prelude::*;
 use stats::BASELINE_FLOOR;
 use stats::bought_against::{
-    BoughtAgainst, Difference, PlayerGame, Reason, Side, bought_more_against, buy_rate_difference, t_quantile,
+    BoughtAgainst, Difference, PlayerGame, Reason, Side, bought_more_against, buy_rate_difference,
 };
+use stats::family::t_quantile;
 
 use crate::{close, within};
 

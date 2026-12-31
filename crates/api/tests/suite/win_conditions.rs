@@ -4,7 +4,7 @@
 use api::scope::Scope;
 use api::service::improvement::{WinCondition, improvement, win_conditions};
 use stats::num::round_to;
-use stats::{SplitTier, Z_CLEAR, wilson_interval};
+use stats::{Z_CLEAR, wilson_interval};
 
 use crate::habits::{FIELD, HAZE as HERO, IVY as HERO_B, ME, SmallWorld};
 use crate::world::json;
@@ -55,7 +55,6 @@ fn keys(conditions: &[WinCondition]) -> Vec<&str> {
 fn a_real_split_surfaces_with_its_rates_and_intervals() {
     let conditions = conditions(&two_levers(), None);
     let won_lane = conditions.iter().find(|c| c.key == "won_lane").unwrap();
-    assert_eq!(won_lane.tier, SplitTier::Clear);
     assert_eq!((won_lane.met.n, won_lane.met.wins, won_lane.met.rate), (30, 24, Some(0.8)));
     assert_eq!((won_lane.not_met.n, won_lane.not_met.wins, won_lane.not_met.rate), (30, 6, Some(0.2)));
     assert_eq!(won_lane.gap, 0.6);
@@ -68,7 +67,7 @@ fn a_condition_has_exactly_the_documented_fields() {
     let body = json(conditions(&two_levers(), None));
     let mut fields: Vec<_> = body[0].as_object().unwrap().keys().cloned().collect();
     fields.sort_unstable();
-    assert_eq!(fields, ["description", "gap", "key", "label", "met", "not_met", "tier"]);
+    assert_eq!(fields, ["description", "gap", "gap_high", "gap_low", "key", "label", "met", "not_met"]);
 }
 
 #[test]
@@ -119,4 +118,22 @@ fn a_match_without_the_stat_is_on_neither_side() {
     let conditions = conditions(&w, None);
     let won_lane = conditions.iter().find(|c| c.key == "won_lane").unwrap();
     assert_eq!((won_lane.met.n, won_lane.not_met.n), (30, 30));
+}
+
+/// 29 games of the field are too few to say what winning lane means on the hero.
+#[test]
+fn a_thin_field_draws_no_dividing_line() {
+    let w = SmallWorld::new();
+    add_games(&w, HERO, 14, 14, HI_NW, HI_LH);
+    add_games(&w, HERO, 15, 0, LO_NW, HI_LH);
+    assert!(!keys(&conditions(&w, None)).contains(&"won_lane"));
+    w.game(HERO, FIELD, &[("lane_net_worth", BASE_NW)]);
+    assert!(keys(&conditions(&w, None)).contains(&"won_lane"));
+}
+
+/// The gap's interval, not the overlap of the two rates' own, decides.
+#[test]
+fn the_gap_has_an_interval_that_leaves_out_zero() {
+    let won_lane = &conditions(&two_levers(), None)[0];
+    assert!(0.0 < won_lane.gap_low && won_lane.gap_low < 0.6 && 0.6 < won_lane.gap_high, "{won_lane:?}");
 }

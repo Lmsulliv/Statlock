@@ -55,10 +55,11 @@ function ImprovementBody({ scope }: { scope: Scope }) {
       <h1 className="screen-title">Directions for improvement</h1>
       <p className="screen-sub">
         A short, honest digest of just the calls the data actually supports
-        {heroName ? `, scoped to ${heroName}` : ''}. Confirmed weaknesses and
-        strengths have intervals that clear the baseline; the watch list
-        collects large gaps that are still short of confirmation, kept separate
-        on purpose. Every number is shown with its 95% interval.
+        {heroName ? `, scoped to ${heroName}` : ''}. Compare enough things and
+        some will look special by luck, so a confirmed weakness or strength has to
+        stand out from everything compared here. The watch list collects the gaps
+        that don’t, kept separate on purpose. Every number is shown with its own
+        95% interval.
       </p>
       <AcrossHeroes />
       <QueryBoundary query={improvement}>
@@ -89,6 +90,7 @@ function ImprovementBody({ scope }: { scope: Scope }) {
                 </EmptyState>
               ) : (
                 <div className="improve">
+                  <ComparisonsNote data={data} />
                   <KindDigest
                     heading="Hero improvement"
                     kind="matchup"
@@ -118,6 +120,20 @@ function ImprovementBody({ scope }: { scope: Scope }) {
   )
 }
 
+// The watch list is long because the digest looks at a lot; this says how much of it luck
+// alone explains.
+function ComparisonsNote({ data }: { data: ImprovementData }) {
+  if (!data.comparisons || data.comparisons.total === 0) return null
+  const { total, watch_by_chance } = data.comparisons
+  return (
+    <p className="muted improve-hint">
+      Picked from {total.toLocaleString()} {total === 1 ? 'comparison' : 'comparisons'}. If none of
+      them meant anything, about {watch_by_chance.toLocaleString()} would still be on the watch
+      lists.
+    </p>
+  )
+}
+
 // One labeled half of the digest — heroes or items. The three verdict groups
 // are the same as before; we just split each one by `kind` so a hero line never
 // lands in the item half (and vice versa). The grouping itself is the server's,
@@ -141,21 +157,21 @@ function KindDigest({
       <h2 className="improve-heading">{heading}</h2>
       <ImprovementSection
         title="Confirmed weaknesses"
-        hint="Significant negative deltas, largest first; these are the priorities."
+        hint="Below the baseline by more than luck explains, largest first; these are the priorities."
         entries={pick(data.confirmed_weaknesses)}
         heroName={heroName}
         baselineName={baselineName}
       />
       <ImprovementSection
         title="Confirmed strengths"
-        hint="Significant positive deltas to lean on."
+        hint="Above it by more than luck explains, to lean on."
         entries={pick(data.confirmed_strengths)}
         heroName={heroName}
         baselineName={baselineName}
       />
       <ImprovementSection
         title="Watch list"
-        hint="Large gaps whose intervals fall just short of clearing the baseline, worth keeping an eye on."
+        hint="Gaps too small or too few games to rule out luck, worth keeping an eye on."
         entries={pick(data.watch_list)}
         heroName={heroName}
         baselineName={baselineName}
@@ -167,10 +183,11 @@ function KindDigest({
 
 // "What wins your games": each surfaced condition splits the scoped matches in
 // two and shows the win rate (with its 95% interval) on each side, plus the gap
-// — the lever. The server only sends conditions where both sides clear the
-// honesty floor and the intervals separate, so a thin or noisy split is simply
-// absent rather than shown with a caveat. Honors the hero scope automatically
-// (the API narrowed the splits to the selected hero's games).
+// — the lever. The server only sends conditions whose gap has an interval clear
+// of zero, so a thin or noisy split is simply absent rather than shown with a
+// caveat. One that goes with losing is listed apart: under this heading it would
+// read as advice. Honors the hero scope automatically (the API narrowed the
+// splits to the selected hero's games).
 function WinConditions({
   conditions,
   heroName,
@@ -180,6 +197,8 @@ function WinConditions({
   heroName: string | null
   comparing: boolean // against the bracket above, which this card ignores
 }) {
+  const winning = conditions.filter((c) => c.gap >= 0)
+  const losing = conditions.filter((c) => c.gap < 0)
   return (
     <section className="card improve-wins">
       <h2 className="improve-heading">What wins your games</h2>
@@ -191,39 +210,46 @@ function WinConditions({
           ' “The field” here always means the players in your selected rank range,' +
             ' not the bracket above.'}
       </p>
-      {conditions.length === 0 ? (
+      {winning.length === 0 ? (
         <p className="muted">
-          No condition has enough games on both sides to call yet. Keep playing,
-          or widen the scope.
+          No condition clearly goes with winning at this scope. With more games,
+          one could still show.
         </p>
       ) : (
-        <ul className="improve-list">
-          {conditions.map((c) => (
-            <li key={c.key} className="improve-item improve-win">
-              <span>
-                <strong>{c.label}</strong> <span className="muted">— {c.description}.</span>
-                <br />
-                You win <strong>{fmtPct(c.met.rate)}</strong> ({fmtPct(c.met.ci_low)}–
-                {fmtPct(c.met.ci_high)}) when it holds vs <strong>{fmtPct(c.not_met.rate)}</strong>{' '}
-                ({fmtPct(c.not_met.ci_low)}–{fmtPct(c.not_met.ci_high)}) when it doesn’t —{' '}
-                <strong>{signedPct(c.gap)}</strong> swing.
-              </span>{' '}
-              <span className={`badge tone-${tierTone(c)}`}>
-                {c.tier === 'clear' ? 'Clear' : 'Possible'}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <WinConditionList conditions={winning} />
+      )}
+      {losing.length > 0 && (
+        <>
+          <h3 className="card-title">Goes with losing</h3>
+          <p className="muted improve-hint">
+            You win less often when these hold. They may be a sign of a certain kind
+            of game rather than a mistake.
+          </p>
+          <WinConditionList conditions={losing} />
+        </>
       )}
     </section>
   )
 }
 
-// Tone mirrors the verdict badges: vivid for a "clear" split, muted for
-// "leaning"; green when meeting the condition helps (gap ≥ 0), red if it hurts.
-function tierTone(c: WinCondition): string {
-  const dir = c.gap >= 0 ? 'pos' : 'neg'
-  return c.tier === 'clear' ? dir : `${dir}-weak`
+function WinConditionList({ conditions }: { conditions: WinCondition[] }) {
+  return (
+    <ul className="improve-list">
+      {conditions.map((c) => (
+        <li key={c.key} className="improve-item improve-win">
+          <span>
+            <strong>{c.label}</strong> <span className="muted">— {c.description}.</span>
+            <br />
+            You win <strong>{fmtPct(c.met.rate)}</strong> ({fmtPct(c.met.ci_low)}–
+            {fmtPct(c.met.ci_high)}) when it holds vs <strong>{fmtPct(c.not_met.rate)}</strong>{' '}
+            ({fmtPct(c.not_met.ci_low)}–{fmtPct(c.not_met.ci_high)}) when it doesn’t —{' '}
+            <strong>{signedPct(c.gap)}</strong> swing (between {signedPct(c.gap_low)} and{' '}
+            {signedPct(c.gap_high)}).
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 function ImprovementSection({
@@ -263,7 +289,7 @@ function ImprovementSection({
                 {versus(e, baselineName)} [CI {fmtPct(e.ci_low)}–{fmtPct(e.ci_high)}].
                 {watch && <span className="muted"> Need more games to confirm.</span>}
               </span>{' '}
-              <VerdictBadge verdict={e.verdict} games={e.games} />
+              <VerdictBadge verdict={e.verdict} games={e.games} amongMany />
             </li>
           ))}
         </ul>
@@ -371,7 +397,7 @@ function HabitList({
             {versus(e, baselineName)} [CI {fmtNum(e.ci_low)}–{fmtNum(e.ci_high)}].
             {watch && <span className="muted"> Need more games to confirm.</span>}
           </span>{' '}
-          <VerdictBadge verdict={e.verdict} games={e.games} />
+          <VerdictBadge verdict={e.verdict} games={e.games} amongMany />
         </li>
       ))}
     </ul>

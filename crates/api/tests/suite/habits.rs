@@ -16,7 +16,7 @@ use rusqlite::params;
 use serde_json::json as j;
 use stats::{BASELINE_FLOOR, VERDICT_FLOOR, Verdict};
 
-use crate::world::{World, json};
+use crate::world::{World, add_hero_totals, json, one_of_many};
 
 pub const ME: i64 = 1;
 pub const FIELD: i64 = 2;
@@ -32,6 +32,11 @@ pub const LOW: [i64; 6] = [1, 2, 1, 2, 1, 2];
 pub const HIGH: [i64; 6] = [9, 10, 9, 10, 9, 10];
 /// Mean 3.83: only the 70% interval excludes 5.
 pub const LEANING_LOW: [i64; 6] = [4, 2, 5, 3, 6, 3];
+
+/// These games five times over: 30 is what a habit needs to be confirmed.
+pub fn often(values: &[i64; 6]) -> Vec<i64> {
+    values.repeat(5)
+}
 
 pub fn add_hero(world: &World, id: i64, name: &str) {
     world.exec("INSERT INTO heroes(hero_id, name, fetched_at) VALUES (?, ?, ?)", params![id, name, WHEN]);
@@ -87,7 +92,7 @@ impl SmallWorld {
             self.exec(
                 "INSERT INTO match_players(match_id, player_slot, account_id, hero_id, team, won)
                  VALUES (?, ?, ?, ?, ?, ?)",
-                params![id, slot, account, hero, team, won],
+                params![id, slot, one_of_many(account, id), hero, team, won],
             );
         }
         for (name, value) in stats.iter().filter(|(name, _)| *name != "won") {
@@ -210,7 +215,7 @@ fn strength(key: &'static str) -> Shown {
 fn a_confirmed_weakness_carries_its_own_screens_numbers() {
     let w = SmallWorld::new();
     w.field(HAZE, &[("assists", 5), ("lane_denies", 5)]);
-    w.mine(HAZE, &[("assists", &LOW), ("lane_denies", &LOW)]);
+    w.mine(HAZE, &[("assists", &often(&LOW)), ("lane_denies", &often(&LOW))]);
 
     let habits = w.digest().digest.habits;
     let [group] = &habits[..] else { panic!("one group, got {habits:?}") };
@@ -236,7 +241,7 @@ fn a_confirmed_weakness_carries_its_own_screens_numbers() {
         }
         assert_eq!((&body["kind"], &body["hero_name"], &body["hero_id"]), (&j!("habit"), &j!("Haze"), &j!(HAZE)));
         assert_eq!(body["verdict"], "clear_weakness");
-        assert_eq!((&body["games"], &body["mean"]), (&j!(6), &j!(1.5)));
+        assert_eq!((&body["games"], &body["mean"]), (&j!(30), &j!(1.5)));
         assert_eq!((&body["baseline_mean"], &body["baseline_games"]), (&j!(5.0), &j!(BASELINE_FLOOR)));
         let (low, high) = (metric.fields.ci_low.unwrap(), metric.fields.ci_high.unwrap());
         assert!(low < 1.5 && 1.5 < high && high < 5.0);
@@ -249,7 +254,7 @@ fn a_confirmed_weakness_carries_its_own_screens_numbers() {
 fn few_deaths_are_a_strength() {
     let w = SmallWorld::new();
     w.field(HAZE, &[("deaths", 5)]);
-    w.mine(HAZE, &[("deaths", &LOW)]);
+    w.mine(HAZE, &[("deaths", &often(&LOW))]);
     assert_eq!(w.habits(), [(HAZE, strength("deaths"))]);
     let entry = &w.digest().digest.habits[0].lists.confirmed_strengths[0];
     assert_eq!(entry.metric.fields.verdict, Verdict::ClearStrength);
@@ -259,7 +264,7 @@ fn few_deaths_are_a_strength() {
 fn many_deaths_are_a_weakness() {
     let w = SmallWorld::new();
     w.field(HAZE, &[("deaths", 5)]);
-    w.mine(HAZE, &[("deaths", &HIGH)]);
+    w.mine(HAZE, &[("deaths", &often(&HIGH))]);
     assert_eq!(w.habits(), [(HAZE, weakness("deaths"))]);
 }
 
@@ -277,6 +282,20 @@ fn a_leaning_habit_is_only_in_the_watch_list() {
     assert!(entry.metric.fields.priority.unwrap() <= 0.0);
 }
 
+/// 1.5 against 5 is clear on the hero's own screen at any size, but a handful of games is
+/// too few to confirm it among everything the digest looks at.
+#[test]
+fn a_clear_habit_on_a_few_games_is_unconfirmed() {
+    let w = SmallWorld::new();
+    w.field(HAZE, &[("assists", 5)]);
+    w.mine(HAZE, &[("assists", &LOW)]);
+    let entry = &w.digest().digest.habits[0].lists.watch_list[0];
+    assert_eq!((entry.metric.fields.games, entry.metric.fields.verdict), (6, Verdict::LeaningWeakness));
+    let rows = performance(&w.world.ctx(), &Scope::default()).unwrap().rows;
+    let own_screen = rows[1].metrics.iter().find(|metric| metric.key == "assists").unwrap();
+    assert_eq!(own_screen.fields.verdict, Verdict::ClearWeakness);
+}
+
 #[test]
 fn below_the_verdict_floor_is_nowhere() {
     let w = SmallWorld::new();
@@ -289,16 +308,16 @@ fn below_the_verdict_floor_is_nowhere() {
 fn below_min_games_is_nowhere() {
     let w = SmallWorld::new();
     w.field(HAZE, &[("assists", 5)]);
-    w.mine(HAZE, &[("assists", &LOW)]);
-    assert_eq!(w.habits_for(&min_games(6), None), [(HAZE, weakness("assists"))]);
-    assert_eq!(w.habits_for(&min_games(7), None), []);
+    w.mine(HAZE, &[("assists", &often(&LOW))]);
+    assert_eq!(w.habits_for(&min_games(30), None), [(HAZE, weakness("assists"))]);
+    assert_eq!(w.habits_for(&min_games(31), None), []);
 }
 
 #[test]
 fn a_thin_baseline_is_nowhere() {
     let w = SmallWorld::new();
     w.field_games(HAZE, BASELINE_FLOOR - 1, &[("assists", 5)]);
-    w.mine(HAZE, &[("assists", &LOW)]);
+    w.mine(HAZE, &[("assists", &often(&LOW))]);
     assert_eq!(w.habits(), []);
     w.field_games(HAZE, 1, &[("assists", 5)]);
     assert_eq!(w.habits(), [(HAZE, weakness("assists"))]);
@@ -312,8 +331,8 @@ fn hero_id_returns_only_that_heros_group() {
     for hero in [HAZE, IVY] {
         w.field(hero, &[("assists", 5), ("deaths", 5)]);
     }
-    w.mine(HAZE, &[("assists", &LOW)]);
-    w.mine(IVY, &[("deaths", &LOW)]);
+    w.mine(HAZE, &[("assists", &often(&LOW))]);
+    w.mine(IVY, &[("deaths", &often(&LOW))]);
 
     let scope = Scope::default();
     assert_eq!(w.habits_for(&scope, Some(HAZE)), [(HAZE, weakness("assists"))]);
@@ -330,7 +349,7 @@ fn each_hero_is_judged_against_its_own_field() {
     w.field(HAZE, &[("assists", 9)]);
     w.field(IVY, &[("assists", 0)]);
     for hero in [HAZE, IVY] {
-        w.mine(hero, &[("assists", &[4, 5, 4, 5, 4, 5])]);
+        w.mine(hero, &[("assists", &often(&[4, 5, 4, 5, 4, 5]))]);
     }
     assert_eq!(w.habits(), [(HAZE, weakness("assists")), (IVY, strength("assists"))]);
 }
@@ -344,7 +363,7 @@ fn entries_are_ordered_by_priority() {
     // Player damage has by far the largest raw gap but the smallest one relative to its
     // own spread. Kills never vary, so they earn no verdict and no entry.
     let damage = [2000, 8000, 3000, 7000, 4000, 6000];
-    w.mine(HAZE, &[("kills", &[1; 6]), ("assists", &LOW), ("player_damage", &damage)]);
+    w.mine(HAZE, &[("kills", &[1; 30]), ("assists", &often(&LOW)), ("player_damage", &often(&damage))]);
 
     let habits = w.digest().digest.habits;
     let weak = &habits[0].lists.confirmed_weaknesses;
@@ -360,8 +379,8 @@ fn heroes_with_a_confirmed_weakness_come_first() {
     for hero in [HAZE, IVY] {
         w.field(hero, &[("assists", 5)]);
     }
-    w.mine(HAZE, &[("assists", &HIGH)]);
-    w.mine(IVY, &[("assists", &LOW)]);
+    w.mine(HAZE, &[("assists", &often(&HIGH))]);
+    w.mine(IVY, &[("assists", &often(&LOW))]);
     assert_eq!(w.habits().iter().map(|(hero, _)| *hero).collect::<Vec<_>>(), [IVY, HAZE]);
 }
 
@@ -370,8 +389,12 @@ fn matchups_and_items_are_untouched_by_habits() {
     let w = SmallWorld::new();
     w.field(HAZE, &[("assists", 5)]);
     w.exec("INSERT INTO items(item_id, name, fetched_at) VALUES (?, 'Item', ?)", params![ITEM, WHEN]);
-    for assists in [LOW, LOW].concat() {
-        let id = w.game(HAZE, ME, &[("assists", assists)]);
+    // 20 wins in 60 games, and none in the 40 with the item.
+    for (i, assists) in LOW.repeat(10).into_iter().enumerate() {
+        let id = w.game(HAZE, ME, &[("assists", assists), ("won", i64::from(i >= 40))]);
+        if i >= 40 {
+            continue;
+        }
         w.exec(
             "INSERT INTO match_item_purchases(match_id, player_slot, account_id, item_id, purchase_time_s)
              VALUES (?, 1, ?, ?, 600)",
@@ -391,6 +414,8 @@ fn matchups_and_items_are_untouched_by_habits() {
         params![HAZE, ITEM, WHEN],
     );
 
+    add_hero_totals(&w.world, HAZE, 0, (0, 116), 500, 1000);
+
     let (ctx, scope) = (w.world.ctx(), Scope::default());
     let (matchups, items) = (matchups(&ctx, &scope, None).unwrap(), items(&ctx, &scope, HAZE).unwrap());
     assert_eq!((matchups.len(), items.len()), (1, 1));
@@ -405,7 +430,7 @@ fn matchups_and_items_are_untouched_by_habits() {
     ]);
     matchup.as_object_mut().unwrap().extend([("kind".into(), j!("matchup")), ("subject".into(), j!("Lash"))]);
     let body = json(&digest);
-    // The item's baseline is higher, so its gap is larger and it comes first.
+    // The item's gap is the larger one, so it comes first.
     assert_eq!(body["confirmed_weaknesses"], j!([item, matchup]));
     assert_eq!((&body["confirmed_strengths"], &body["watch_list"]), (&j!([]), &j!([])));
 }

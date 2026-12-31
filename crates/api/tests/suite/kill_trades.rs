@@ -110,8 +110,9 @@ fn trades_do_not_change_games_and_wins() {
     let world = trades_world();
     let row = row(&world, my_scope(), E1);
     let personal = personal_matchups(&world.db, &my_scope(), None).unwrap();
-    let personal = personal.iter().find(|p| p.enemy_hero == E1).unwrap();
-    assert_eq!((row.games, row.wins), (personal.games, personal.wins));
+    let of_e1 = || personal.iter().filter(|record| record.cell.group.1 == E1);
+    let games_and_wins = (of_e1().map(|r| r.games).sum(), of_e1().map(|r| r.wins).sum());
+    assert_eq!((row.games, row.wins), games_and_wins);
     assert_eq!((row.games, row.wins), (5, 4));
 }
 

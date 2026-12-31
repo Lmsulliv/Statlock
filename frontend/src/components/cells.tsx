@@ -33,7 +33,7 @@ export function KillCountCell({ value, games }: { value: number; games: number }
 // The global-baseline column. With no baseline rows at this scope there's
 // nothing to compare against, so say "no baseline" rather than "— / 0 games".
 export function BaselineCell({ rate, matches }: { rate: number | null; matches: number }) {
-  if (matches === 0) {
+  if (matches === 0 || rate === null) {
     return <span className="muted">no baseline</span>
   }
   return (

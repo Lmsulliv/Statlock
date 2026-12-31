@@ -115,7 +115,7 @@ function EntryCard({
           {citation(e.association, allHeroes ? null : e.hero_name ?? null, comparing)}
         </span>
       )}
-      <VerdictBadge verdict={e.verdict} games={e.games} />
+      <VerdictBadge verdict={e.verdict} games={e.games} amongMany />
       {/* Overview is a glance surface, so it leaves the chip to Improvement. */}
       {!linkTo && e.kind === 'habit' && e.provisional && <ProvisionalBadge show />}
     </CardFrame>
@@ -129,8 +129,7 @@ function citation(c: WinCondition, heroName: string | null, comparing: boolean):
     `${fmtPct(s.rate)} [CI ${fmtPct(s.ci_low)}–${fmtPct(s.ci_high)}, ${s.n} games]`
   return (
     `An association in your games${heroName ? ` on ${heroName}` : ', all heroes together'}: ` +
-    `you won ${side(c.met)} with “${c.label}” and ${side(c.not_met)} without` +
-    `${c.tier === 'leaning' ? ' (a possible split, not a clear one)' : ''}.` +
+    `you won ${side(c.met)} with “${c.label}” and ${side(c.not_met)} without.` +
     (comparing ? ' Its field is your selected rank range.' : '')
   )
 }

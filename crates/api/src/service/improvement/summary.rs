@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
-use stats::Verdict;
+use stats::{RateComparison, Verdict, Z_CLEAR};
 
 use super::digest::{Digest, DigestEntry, DigestLists, ItemEntry, MatchupEntry};
 use super::habits::{HabitEntry, Report, by_priority};
@@ -132,7 +132,14 @@ fn full_game_key(key: &str) -> &str {
     }
 }
 
-/// One side of the summary: confirmed entries, then those leaning the same way.
+/// Whether an unconfirmed entry's own 95% interval still leaves out its baseline. A weaker
+/// one turns up in three rows out of ten with nothing behind it: fine on a list that says
+/// so, but too weak to lead with.
+fn is_clear_alone(comparison: Option<RateComparison>) -> bool {
+    comparison.is_some_and(|comparison| comparison.differs(Z_CLEAR))
+}
+
+/// One side of the summary: confirmed entries, then the clearest unconfirmed ones.
 fn side(
     digest: &Digest,
     hero_names: &HashMap<i64, String>,
@@ -141,6 +148,10 @@ fn side(
 ) -> SummarySide {
     let (mut confirmed, mut leaning) = (Tier::new(digest, clear), Tier::new(digest, leaning));
     let counts = (confirmed.len(), leaning.len());
+    leaning.matchups.retain(|entry| is_clear_alone(entry.row.stats.comparison));
+    leaning.items.retain(|entry| is_clear_alone(entry.row.stats.comparison));
+    // A positive priority says the same of a mean (docs/data-model.md, "Digest priority").
+    leaning.habits.retain(|(habit, _)| habit.metric.fields.priority.is_some_and(|priority| priority > 0.0));
 
     // One stat on one hero takes one place, across both tiers: a leaning lane-end stat
     // must not repeat a confirmed full-game one.

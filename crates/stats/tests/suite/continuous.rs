@@ -162,7 +162,7 @@ fn a_sample_below_the_floor_never_earns_a_verdict() {
 fn a_sample_without_spread_never_earns_a_verdict() {
     for values in [vec![0.0; 5], vec![3.0; 50]] {
         for baseline in [-1.0, 0.5, 10.0] {
-            assert_eq!(mean_verdict(&values, baseline, Some(10_000)), Verdict::NotEnoughData, "{values:?}");
+            assert_eq!(mean_verdict(&values, baseline, Some(10_000.into())), Verdict::NotEnoughData, "{values:?}");
         }
     }
     assert_eq!(mean_verdict(&[0.0, 0.0, 0.0, 0.0, 0.1], 5.0, None), Verdict::ClearWeakness);
@@ -205,19 +205,19 @@ proptest! {
 fn a_healthy_baseline_keeps_the_verdict() {
     let big = CLUSTER.repeat(30);
     assert_eq!(mean_verdict(&big, 0.0, None), Verdict::ClearStrength);
-    assert_eq!(mean_verdict(&big, 0.0, Some(10_000)), Verdict::ClearStrength);
+    assert_eq!(mean_verdict(&big, 0.0, Some(10_000.into())), Verdict::ClearStrength);
 }
 
 #[test]
 fn a_thin_baseline_earns_no_verdict() {
     let big = CLUSTER.repeat(30);
-    assert_eq!(mean_verdict(&big, 0.0, Some(BASELINE_FLOOR - 1)), Verdict::NotEnoughData);
-    assert_eq!(mean_verdict(&big, 100.0, Some(1)), Verdict::NotEnoughData);
+    assert_eq!(mean_verdict(&big, 0.0, Some((BASELINE_FLOOR - 1).into())), Verdict::NotEnoughData);
+    assert_eq!(mean_verdict(&big, 100.0, Some(1.into())), Verdict::NotEnoughData);
 }
 
 #[test]
 fn a_baseline_exactly_at_the_floor_counts() {
-    assert_eq!(mean_verdict(&CLUSTER.repeat(30), 0.0, Some(BASELINE_FLOOR)), Verdict::ClearStrength);
+    assert_eq!(mean_verdict(&CLUSTER.repeat(30), 0.0, Some(BASELINE_FLOOR.into())), Verdict::ClearStrength);
 }
 
 proptest! {
@@ -225,14 +225,14 @@ proptest! {
     fn a_healthy_baseline_never_changes_the_verdict(
         values in sample(1), baseline in metric_value(), baseline_n in BASELINE_FLOOR..=10_000_000,
     ) {
-        prop_assert_eq!(mean_verdict(&values, baseline, Some(baseline_n)), mean_verdict(&values, baseline, None));
+        prop_assert_eq!(mean_verdict(&values, baseline, Some(baseline_n.into())), mean_verdict(&values, baseline, None));
     }
 
     #[test]
     fn a_thin_baseline_never_earns_a_verdict(
         values in sample(1), baseline in metric_value(), baseline_n in 1..BASELINE_FLOOR,
     ) {
-        prop_assert_eq!(mean_verdict(&values, baseline, Some(baseline_n)), Verdict::NotEnoughData);
+        prop_assert_eq!(mean_verdict(&values, baseline, Some(baseline_n.into())), Verdict::NotEnoughData);
     }
 }
 

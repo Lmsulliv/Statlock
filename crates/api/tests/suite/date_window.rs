@@ -77,6 +77,10 @@ const GAME: Game<'static> = Game {
     lane_worth: 4000,
 };
 
+/// The three games in A and the three in B count alike, whatever their eras' sizes:
+/// 1 / (1/4 / 2000 + 1/4 / 400).
+const STORED_A_AND_B: i64 = 1_333;
+
 /// A match in the era of its date, with the ability point and the damage that the skill
 /// order and death pattern screens read.
 fn add_match(world: &World, game: Game<'_>) {
@@ -128,6 +132,7 @@ fn world_without_my_matches() -> World {
              VALUES (1, ?, ?, ?, 0, 116, ?, ?, 500, ?)",
             params![MY_HERO, ITEM, era, wins, matches, NOW],
         );
+        world::add_hero_totals(&world, MY_HERO, era, (0, 116), 2 * wins, 2 * matches);
     }
     for (start, copies, kills) in FIELD_MATCHES {
         for _ in 0..copies {
@@ -197,11 +202,12 @@ fn int(value: &Value) -> i64 {
     value.as_i64().unwrap_or_else(|| panic!("not a count: {value}"))
 }
 
-/// The matchup and the item are both seen in every one of my matches.
+/// The matchup is seen in every one of my matches. So is the item, which is why it can't be
+/// judged: there are no games without it.
 fn improvement_games(body: &Value) -> i64 {
     let entries = digest_entries(body);
     let kinds: BTreeSet<&str> = entries.iter().map(|entry| entry["kind"].as_str().unwrap()).collect();
-    assert_eq!(kinds, BTreeSet::from(["item", "matchup"]));
+    assert_eq!(kinds, BTreeSet::from(["matchup"]));
     let games: BTreeSet<i64> = entries.iter().map(|entry| int(&entry["games"])).collect();
     assert_eq!(games.len(), 1);
     *games.first().unwrap()
@@ -381,8 +387,8 @@ fn baseline_era_ids(window: &Value) -> Vec<i64> {
 #[test]
 fn baselines_cover_every_overlapped_era_in_full() {
     let (world, scope) = (world(), last_30_days());
-    assert_eq!(stored_matchup_games(&world, &scope), STORED_A + STORED_B);
-    assert_eq!(stored_item_games(&world, &scope), STORED_A + STORED_B);
+    assert_eq!(stored_matchup_games(&world, &scope), STORED_A_AND_B);
+    assert_eq!(stored_item_games(&world, &scope), STORED_A_AND_B);
     assert_eq!(
         live_baselines(&world, &scope),
         LiveBaselines {
@@ -392,10 +398,8 @@ fn baselines_cover_every_overlapped_era_in_full() {
             trend_kills: FIELD_A_AND_B_KILLS,
         }
     );
-    // Deaths compares with every other player: the field, plus the opponent in its matches
-    // and in all eleven of mine (all in A or B).
     let deaths = screen(&world, "death-patterns", &scope);
-    assert_eq!(deaths["timeline"][0]["baseline_games"], FIELD_A_AND_B * 2 + 11);
+    assert_eq!(deaths["timeline"][0]["baseline_games"], FIELD_A_AND_B);
 }
 
 #[test]

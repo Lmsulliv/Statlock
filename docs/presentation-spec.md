@@ -172,11 +172,11 @@ One row per enemy hero:
 | Enemy hero | `v_my_matchups` |
 | Games / Wins | personal counts |
 | Win rate + 95% CI | Wilson interval, rendered as a bar with whiskers, never a bare number |
-| Global baseline | summed baseline counts for the selected scope |
+| Global baseline | the field's rate in the same matchups, weighted by your own heroes and eras (data-model.md, "Matching the player's mix") |
 | Adjusted delta | shrinkage estimate minus global |
 | Verdict | badge, worded as in "Verdict labels" below |
 
-Verdict logic: a row earns Strength or Weakness only when the Wilson interval excludes the global rate. A softer 70% band earns the muted **Possible** tiers. Everything else gets a neutral gray label, no matter how lopsided the raw percentage looks. A row whose global baseline is itself thin (`0 < global_matches < BASELINE_FLOOR`, data-model.md "Baseline sample floor") never earns a verdict either: the API marks it `verdict_reason: "thin_baseline"` and the badge reads **Too few baseline games** (neutral gray), with a tooltip naming the baseline's game count and suggesting a wider rank range. The baseline rate and its game count stay visible. Sorting defaults to |delta| among significant rows.
+Verdict logic: a row earns Strength or Weakness only when the Wilson interval excludes the global rate. A softer 70% band earns the muted **Possible** tiers. Everything else gets a neutral gray label, no matter how lopsided the raw percentage looks. A row whose global baseline is itself thin (`0 < global_matches < BASELINE_FLOOR`, data-model.md "Baseline sample floor") never earns a verdict either: the API marks it `verdict_reason: "thin_baseline"` and the badge reads **Too few baseline games** (neutral gray), with a tooltip naming the baseline's game count and suggesting a wider rank range. The baseline rate and its game count stay visible. Games on a hero that has no baseline against the enemy count on neither side: `games` and `wins` hold the compared games, `left_out_games` the rest, and a line under the table lists them. Kill counts cover every game. Sorting defaults to |delta| among significant rows.
 
 **Verdict labels** (slice 2.4), shared by every screen that shows a verdict badge:
 
@@ -185,6 +185,9 @@ Verdict logic: a row earns Strength or Weakness only when the Wilson interval ex
 | `clear_strength` / `clear_weakness` | Strength / Weakness |
 | `leaning_strength` / `leaning_weakness` | Possible strength / Possible weakness |
 | `not_enough_data`, `verdict_reason: "thin_baseline"` | Too few baseline games |
+| `not_enough_data`, `verdict_reason: "few_players"` | Too few other players |
+| `not_enough_data`, `verdict_reason: "always_bought"` (items) | Too few games without it |
+| `not_enough_data`, `verdict_reason: "no_hero_baseline"` (items) | No comparison yet |
 | `not_enough_data`, `verdict_reason: "no_comparison"` or no baseline games | No comparison |
 | `not_enough_data`, fewer than `VERDICT_FLOOR` games | Not enough games yet: 2 of 5 |
 | `not_enough_data`, otherwise | Too close to call |
@@ -197,12 +200,16 @@ The first matching row from the top wins, so a baseline problem is named before 
 
 Same table pattern, one row per item for the selected hero:
 
-- Personal games/wins with the item, Wilson CI, global baseline, adjusted delta, verdict.
+- Personal games/wins with the item, interval, **expected** win rate, adjusted delta, verdict.
+- The expected rate is what you would win with the item if it helped you exactly as much as it helps other players on this hero, given how often you win on the hero anyway (data-model.md, "What an item is compared with"). So being good at a hero is no strength of every item bought on it. The bar's tooltip gives the numbers behind it: your record on the hero, and the field's rates with and without the item.
+- The interval belongs to that comparison, so it is narrower than a plain one over the same games.
 - One extra column: **purchase timing delta**, your average purchase time minus the global average (`avg_purchase_s` columns). "You buy this 3:40 later than average" is independent of win rate and often the more actionable number.
 
 Verdict labels and the direction marker work exactly as in the matchup table.
 
-**Games behind a matchup** (slice 3.4). On the hero page, an enemy hero's name opens the list of the player's games against that enemy on this hero, newest first, each linking to Match detail. It uses the row's own scope, In-lane included, so its length is the row's game count. The all-heroes grid has no such list, since one of its rows covers several of the player's heroes.
+**What the baseline is made of.** One muted line under both tables, only when something is missing: that all-time was added up from the eras because its own numbers are incomplete, and which ranks are not fetched yet, in how many eras (`/api/baseline-coverage`).
+
+**Games behind a matchup** (slice 3.4). On the hero page, an enemy hero's name opens the list of the player's games against that enemy on this hero, newest first, each linking to Match detail. It uses the row's own scope, In-lane included, so its length is the row's game count plus its `left_out_games`. The all-heroes grid has no such list, since one of its rows covers several of the player's heroes.
 
 #### Popular items you buy less often (per hero, slice 3.4)
 
@@ -263,14 +270,14 @@ One tab with a three-way segment control sharing one scope bar: **Overall**, **L
 
 Per-hero and overall continuous-metric performance — the "what am I actually doing in the game" companion to win rate. One block per scope row (overall first, then each hero A→Z), each a small table with one row per metric: **net worth per minute** (`net_worth` over `duration_s`), kills, deaths, assists, last hits, denies, player damage, obj damage, healing, and **damage taken** (net, post-mitigation total from the last `stats[]` entry; like deaths, lower is better). Net worth is per-minute; the rest are per-game averages.
 
-Each row reuses the matchups vocabulary — sample size, an interval bar (here a mean with its 95% **t**-interval, drawn on the metric's own scale rather than as a percentage), a baseline column, a raw delta in metric units, and a verdict. The baseline is the **live population mean** for that metric at the same scope — every other player's ingested games, the owner excluded — since there is no stored continuous baseline (data-model.md, "Continuous-metric baselines"). The overall row's baseline is restricted to exactly the heroes you played, mirroring the matchups overall baseline.
+Each row reuses the matchups vocabulary — sample size, an interval bar (here a mean with its 95% **t**-interval, drawn on the metric's own scale rather than as a percentage), a baseline column, a raw delta in metric units, and a verdict. The baseline is the **live population mean** for that metric at the same scope — every other player's ingested games, the owner excluded — since there is no stored continuous baseline (data-model.md, "Continuous-metric baselines"). It is weighted by your own mix of heroes and eras, so playing a hero more than the field does never counts as a strength or weakness. Games on a hero nobody else played are left out of both sides, and a line under the block says how many.
 
 Two honesty notes specific to this view:
 
 - **Verdict is good/bad, not above/below.** For a metric where lower is better (deaths), beating the field reads as a *strength*. The statistics layer stays value-neutral; the assembly layer flips the tier (data-model.md), so the frontend still just renders the verdict it's given.
 - **No baseline, no comparison.** A metric nobody else has data for — a hero only you have played, or an all-NULL column — shows personal-only and reads **No comparison** rather than comparing against nothing.
 - **Thin samples name a number.** Below `VERDICT_FLOOR` a metric's badge says how many games there are and how many are needed, exactly as in the Heroes detail. Laning shares this rule.
-- **Thin baseline, no verdict.** A population of fewer than `BASELINE_FLOOR` player-games (but more than zero) is shown with its mean and game count, but the metric gets no verdict: `verdict_reason: "thin_baseline"`, a **Too few baseline games** badge, and a tooltip that names the count and suggests what can still be widened (scenario 30). Laning shares this rule.
+- **Thin baseline, no verdict.** A population of fewer than `BASELINE_FLOOR` player-games (but more than zero) is shown with its mean and game count, but the metric gets no verdict: `verdict_reason: "thin_baseline"`, a **Too few baseline games** badge, and a tooltip that names the count and suggests what can still be widened (scenario 30). The same goes for a baseline that is worth fewer than 10 equal players (`"few_players"`, **Too few other players**). Laning shares this rule.
 
 #### Laning (early game)
 
@@ -285,7 +292,7 @@ Two differences from the Overall view:
 
 Win rate and the same continuous metrics as a chronological series (`/api/trends`) — "am I getting better," the project's namesake question. Two view modes, toggled in the UI: a **rolling average** over the last N games (window size adjustable, default 20) or **calendar buckets** (week or month). The toggles are view state, not scope — they live in component state, deliberately not in the URL, which the scope bar owns.
 
-Each metric renders as a sparkline against a single gold reference line: the account's overall in-scope win rate for `win_rate`, the live population mean for a continuous metric (absent when there is no baseline). The honesty floor carries into time: a window or bucket under `VERDICT_FLOOR` games reads *not enough data* — a greyed hollow dot that breaks the trend line — so a lucky 3-game week never looks like a real swing. The headline number of each card is the latest point with a value; its color and badge are that point's `verdict` from the API (win rate against your own record, a metric against the population, withheld on a thin baseline exactly as in Overall). The page never colors a number for merely sitting above or below the line. The window field keeps what is being typed as a draft and commits on blur or Enter, clamped to 2–200. The response carries the `provisional` flag (see below).
+Each metric renders as a sparkline against a gold reference line. For `win_rate` it is flat, at the account's overall in-scope win rate. For a continuous metric each point has its own `baseline`, the live population mean weighted by the heroes and eras of that window's games, so the line moves when the player's heroes do (absent when there is no baseline). The honesty floor carries into time: a window or bucket under `VERDICT_FLOOR` games reads *not enough data* — a greyed hollow dot that breaks the trend line — so a lucky 3-game week never looks like a real swing. The headline number of each card is the latest point with a value; its color and badge are that point's `verdict` from the API (win rate against your own record, a metric against the population, withheld on a thin baseline exactly as in Overall). The page never colors a number for merely sitting above or below the line. The window field keeps what is being typed as a draft and commits on blur or Enter, clamped to 2–200. The response carries the `provisional` flag (see below).
 
 ### 4. Insights
 
@@ -297,7 +304,7 @@ Aggregates the per-kill `kill_events` table (and the `damage_taken_sources` tabl
 
 - **Who kills you.** A ranking of enemy heroes by how often they were the one that killed you, with the games you faced each for context. These are **raw counts with no verdict** — there is no stored per-matchup death baseline, so, exactly like the match-detail trades, the screen never fabricates one. Deaths off fewer than `VERDICT_FLOOR` games faced are muted (a count off one game means little). Tower/creep deaths (NULL killer) belong to no hero and are excluded from this ranking.
 - **Who damages you.** Beside the kill ranking, the enemy heroes that deal you the most damage, as **average gross damage per game** you faced them (from `damage_matrix`, materialized into `damage_taken_sources`; data-model.md, "Damage taken"). Also **raw, no verdict and no baseline** — this is pre-mitigation damage that doesn't reconcile with the net damage-taken total, so it's an honest *relative* ranking only. Environment/non-roster damage (NULL source) and your own damage are excluded, the same way the kill ranking drops tower/creep deaths.
-- **When you die.** Your deaths bucketed into game-minute bins (`stats::deaths`, the long tail folded into a trailing `30m+` bin), shown as a small bar chart of **deaths per game** in each minute against the **live population baseline** for that minute (everyone else at this scope, computed straight from `kill_events` — see data-model.md, "Continuous-metric baselines"). Fewer deaths is better, so the assembly layer flips the verdict tier (like the `deaths` metric on Performance): a minute clearly below the field reads as a *strength*, clearly above as a *weakness*. A minute with no population to compare against stays neutral (*not enough data*). When the field's games at this scope are fewer than `BASELINE_FLOOR`, every minute carries `verdict_reason: "thin_baseline"`, the bars stay neutral, and one line under the chart says the baseline is only N games and suggests what can still be widened (scenario 30). Untimed deaths can't be placed on the timeline and are dropped from it (they still count in the by-hero ranking).
+- **When you die.** Your deaths bucketed into game-minute bins (`stats::deaths`, the long tail folded into a trailing `30m+` bin), shown as a small bar chart of **deaths per game** in each minute against the **live population baseline** for that minute (everyone else at this scope, computed straight from `kill_events` — see data-model.md, "Continuous-metric baselines"). Fewer deaths is better, so the assembly layer flips the verdict tier (like the `deaths` metric on Performance): a minute clearly below the field reads as a *strength*, clearly above as a *weakness*. A minute with no population to compare against stays neutral (*not enough data*). When the field's games at this scope are fewer than `BASELINE_FLOOR`, every minute carries `verdict_reason: "thin_baseline"`, the bars stay neutral, and one line under the chart says the baseline is only N games and suggests what can still be widened (scenario 30). The field is weighted by the player's own heroes; games on a hero nobody else played are left out, and a line says so. A minute in which you never died can earn a verdict from the number of clean games alone (data-model.md, "The one exception"). Untimed deaths can't be placed on the timeline and are dropped from it (they still count in the by-hero ranking).
 
 #### Do you tilt? (sessions)
 
@@ -321,11 +328,13 @@ Both reuse the matchups columns minus the hero icon — sample size, Wilson inte
 
 The screen the whole project exists for. Not a table of everything, but a short ranked digest across matchups, items and per-hero habits. Matchups and items each fill the same three lists:
 
-- **Confirmed weaknesses**: significant negative deltas, largest first.
-- **Confirmed strengths**: significant positive deltas (knowing what to lean on is coaching too).
-- **Watch list**: large raw deltas whose intervals don't yet exclude the global rate, shown with "n games, need more data" so it's clear why they're not confirmed.
+- **Confirmed weaknesses**: negative deltas that hold up among everything the digest compared, largest first.
+- **Confirmed strengths**: the same for positive deltas (knowing what to lean on is coaching too).
+- **Watch list**: gaps that lean one way but don't reach that bar.
 
-Each entry renders as a sentence, not a row: "Against Haze (12 games) you win 25% vs. a global 51% [CI 9–53%]. Confirmed weakness." This is the screen to show friends first.
+A 95% interval that excludes the baseline is enough for the Matchup and Item tables, but not here. The digest picks what stands out from hundreds of rows, and some always do by luck, so it corrects for the number of comparisons (data-model.md, "Many verdicts at once"). A row can therefore be a Weakness in its table and only a possible one here. A line above the lists says how many comparisons were made and about how many chance alone would put on the watch lists.
+
+Each entry renders as a sentence, not a row: "Against Haze (120 games) you win 32% vs. a global 51% [CI 24–40%]. Weakness." With 12 games and 25% the interval is 9–53%. It holds the 51%, so that is at most a possible weakness on the watch list. This is the screen to show friends first.
 
 **Across all your heroes.** A player who spreads a few games over many heroes has no hero with enough games to judge, but the games together do say something. While no hero has `VERDICT_FLOOR` games in scope (counting provisional ones), Improvement opens with a block pooled over every hero played, and Overview shows the same block above Focus areas. The server decides whether it exists (`across_heroes` in the API contract).
 
@@ -336,19 +345,21 @@ Each entry renders as a sentence, not a row: "Against Haze (12 games) you win 25
 
 **The summary comes first.** The screen opens with a short summary: up to three things to work on and up to two strengths, side by side. "What wins your games" and the full lists follow below it, complete. The Overview's Focus areas strip shows the same summary. The server chooses the entries (`summary` in the API contract):
 
-- **Confirmed before leaning.** Each side takes its confirmed entries first, then watch-list entries that lean the same way. The watch list holds both directions, so a leaning strength is never offered as something to work on.
+- **Confirmed before leaning.** Each side takes its confirmed entries first. Open places go to watch-list entries that lean the same way, but only those whose own 95% interval excludes the baseline: a weaker lean turns up in three rows out of ten with nothing behind it. The rest are only counted. The watch list holds both directions, so a leaning strength is never offered as something to work on.
 - **Kinds take turns.** Within each of those two tiers: the best habit, the best matchup, the best item, then the second of each, and so on. Each kind keeps its own order (`priority` for habits, `delta` or the raw gap for the others), because no single number ranks the kinds fairly (data-model.md, "Digest priority"). Habits go first because they are the player's own play.
 - **One stat per hero.** Lane-end and full-game versions of the same stat on the same hero (denies, last hits, deaths, net worth) take one place per side, the better-ranked one.
 - **What is still unproven.** Each side gives its full confirmed and leaning counts, calling leaning ones "possible" to match their badges. A leaning entry is marked unconfirmed, and a side with nothing confirmed says so in words.
 - **Wording.** An entry says how the stat differs from the baseline and how sure we are. It never says or implies that changing it will raise win rate. A win condition is cited only as an association in the player's own games, with both win rates, their intervals and game counts, and which games it covers.
 
-**Habits by hero.** The third entry kind is a per-hero metric from Performance or Laning (deaths, net worth per minute, denies at lane end, …) whose verdict there is clear or leaning. Nothing is recomputed: an entry is that screen's metric row, with the same numbers and the same direction-aware verdict. The baseline is the mean for other players of the same hero, so a support hero is compared with other players of that hero. On a hero played in several roles that mean mixes the roles.
+**Habits by hero.** The third entry kind is a per-hero metric from Performance or Laning (deaths, net worth per minute, denies at lane end, …) whose verdict there is clear or leaning. An entry is that screen's metric row with the same numbers. Only its verdict can differ: a clear one that doesn't survive the digest's correction, or has fewer than `BASELINE_FLOOR` games, becomes leaning. The baseline is the mean for other players of the same hero, so a support hero is compared with other players of that hero. On a hero played in several roles that mean mixes the roles.
 
 - **Its own field, grouped by hero.** Habits arrive in `habits`, one group per hero, each with its own confirmed weaknesses, confirmed strengths and watch list. They never join the matchup and item lists; only the summary mixes the kinds. A hero with no entries has no group, and the pooled overall row is not a habit.
 - **Order.** Entries follow `priority` (data-model.md, "Digest priority"), because deaths per game and net worth per minute share no unit. Heroes with a confirmed weakness come first, ordered by their top one; the rest follow A→Z.
 - **Collapsed.** Each hero is a collapsible card whose header counts its three lists; only the first starts open. The watch list is collapsed again inside it, with a note that many of these fade with more games: on a real account about as many leanings appeared (69 of 238 comparisons) as chance alone would give (about 60).
 - **As a sentence:** "Denies on Infernus (37 games): you average 1.5 vs 4.7 for other Infernus players (140 games) [CI 1–2]." When comparing one bracket above, the group is named: "for Mystic Infernus players".
 - **Not a cause.** Full-game numbers are partly a result of winning and losing, so the section says so. The lane-end ones are less affected, which is why a habit confirmed both at lane end and over the full game shows both.
+
+**What wins your games** lists the lane-end conditions (of three tried) whose two win rates differ by more than chance explains, each with both rates, their intervals and the interval of the gap. Leaning ones are not shown. One with a negative gap sits under its own heading, "Goes with losing", because under the main one it would read as advice.
 
 ### 6. Management (behind the gear)
 
@@ -405,13 +416,14 @@ GET /api/hero-skill-order?hero_id=required   (your opening sequence + first-maxe
 GET /api/performance            (continuous metrics per hero + overall, population-baselined)
 GET /api/laning                 (net worth / last hits / denies at the lane-end mark, population-baselined)
 GET /api/death-patterns         (deaths by enemy hero [raw], + death timing per game-minute vs live population)
-GET /api/trends?hero_id=optional (win rate + metrics over time; own mode/granularity/window_games params, window_games at most 200; provisional-aware; metrics[].tracked=false for a stat the scope's game_mode doesn't report; metrics[].baseline_games is the sample behind `baseline`; metrics[].verdict and verdict_reason judge the latest point that has a value)
+GET /api/trends?hero_id=optional (win rate + metrics over time; own mode/granularity/window_games params, window_games at most 200; provisional-aware; metrics[].tracked=false for a stat the scope's game_mode doesn't report; metrics[].points[].baseline is each point's own baseline, and metrics[].baseline with its baseline_games that of the latest point that has a value; metrics[].verdict and verdict_reason judge the latest point that has a value)
 GET /api/tilt                  (session-index + loss-streak buckets, self-baselined; provisional-aware)
 GET /api/improvement?hero_id=optional (the digest: matchup + item lists, per-hero habits[], win_conditions[], the short summary, and across_heroes for a player with few games on every hero)
 GET /api/recurring-players?hero_id=optional   (teammates + opponents, self-baselined)
 GET /api/hero-records          (per-hero games/wins/Wilson/verdict vs own overall; provisional-aware; backs the Heroes list, its most-played default, and the Overview hero cards)
 GET /api/heroes                (light played-hero picker — hero_id, name, image; backs the scope bar)
 GET /api/scope-window          (the resolved date window: date_window, date_from, date_to, reason, gap_days, baseline_all_time, baseline_eras[]; backs the printed scope)
+GET /api/baseline-coverage     (what the stored matchup and item baselines are made of at the scope)
 GET /api/scope-comparison      (the resolved comparison group: compare_to, reason, current_rank, bracket, local_games, local_newest_match_at, local_bracket_name; backs the printed scope)
 GET /api/ranks                 (rank tiers for the rank selector and printed scope, named for the eras the scope covers)
 GET /api/matches/{match_id}    (match detail drill-in; optional account_id sets the "you" perspective)
@@ -442,18 +454,27 @@ Example response row for /api/matchups:
   "ci_high": 0.532,
   "global_rate": 0.514,
   "global_matches": 48211,
-  "adjusted_rate": 0.368,
-  "delta": -0.146,
-  "verdict": "weakness",
+  "left_out_games": 0,
+  "adjusted_rate": 0.37,
+  "delta": -0.144,
+  "verdict": "leaning_weakness",
   "verdict_reason": null
 }
 ```
 
-`verdict_reason` (additive, slice 0.5) is `"thin_baseline"` when the row's population baseline has more than zero but fewer than `BASELINE_FLOOR` games, and `null` otherwise. It is carried on matchup and item rows, on every Performance and Laning metric entry, on every `/api/trends` metric, and on every Deaths timeline bin. Self-baselined rows (Tilt, Recurring players, hero records) carry it too, always `null`. A thin-baseline row's verdict is always `not_enough_data`.
+The interval holds the global rate, so this is a possible weakness, not a confirmed one. `global_matches` is what the weighted baseline is worth in games (data-model.md, "How big a weighted baseline is"), not a plain count.
+
+An item row has the same fields without `left_out_games`. Its `global_rate` is the expected rate, and it also carries what that comes from: `hero_games`, `hero_winrate`, `field_winrate` and `field_winrate_without` (the last three `null` when unknown). Every Performance and Laning metric entry, `early_deaths` and every `/api/trends` metric carries `left_out_games` and `baseline_players`, the baseline's worth in equal players (`null` when there is none). `/api/death-patterns` has `timeline_left_out_games`.
+
+`/api/baseline-coverage` returns `{matchups, items}`, each `{all_time_from_eras, since, eras, missing}`. `all_time_from_eras` is true when all-time was asked for and is the sum of the eras, starting at `since`. `eras` is how many eras are read, and `missing` lists the rank brackets with a gap, each `{badge_min, badge_max, name, earlier_name, renamed_at, eras}` where `eras` is in how many of them it is missing. The tables are bare lists, so they can't carry it themselves.
+
+`verdict_reason` (additive, slice 0.5) is `"thin_baseline"` when the row's population baseline has more than zero but fewer than `BASELINE_FLOOR` games, `"few_players"` when it is worth fewer than 10 equal players, and on item rows also `"always_bought"` or `"no_hero_baseline"` (data-model.md, "What an item is compared with"). Otherwise it is `null`. It is carried on matchup and item rows, on every Performance and Laning metric entry, on every `/api/trends` metric, and on every Deaths timeline bin. Self-baselined rows (Tilt, Recurring players, hero records) carry it too, always `null`. The verdict of a row with a reason is always `not_enough_data`.
 
 With `compare_to=bracket-above`, a population-baselined row with **zero** baseline games carries `verdict_reason: "no_comparison"`, whether there is no bracket above or that bracket has no games for the row. Its badge reads **No comparison**. At the default setting such a row keeps `null`.
 
 `/api/scope-comparison` returns `reason: null` when the comparison is on, or `"top_bracket"`, `"no_rank"` or `"street_brawl"` when there is no bracket to compare with. `current_rank` is the rank timeline's current rank (also present when it is unusable), and `bracket` is `{tier, name, badge_min, badge_max}` in the current rank system, or `null`. `local_games` counts the player-games behind the live baselines across all heroes, `local_newest_match_at` is the newest one's start time, and `local_bracket_name` is what the bracket was called in that match's rank system, or `null` when that is the current system. All three are `null` without a bracket. With no `compare_to`, every field is `null`. An unknown `compare_to` is a 422 on every endpoint.
+
+`/api/improvement` also carries `comparisons`, `{total, watch_by_chance}`: how many rows could have earned a verdict, and about how many of them chance alone would put on the watch lists. Each `win_conditions` entry is `{key, label, description, met, not_met, gap, gap_low, gap_high}`, sorted by `gap`, largest first. The interval of the gap never holds 0.
 
 `/api/improvement` carries `habits` (additive, slice 2.1): a list of `{hero_id, hero_name, hero_image_url, provisional, confirmed_weaknesses, confirmed_strengths, watch_list}`. Each entry is a Performance or Laning metric entry plus `kind: "habit"`, `report` (`"performance"` or `"laning"`, since both have a `denies` and a `last_hits`) and the hero fields. The list is empty when nothing qualifies.
 
@@ -468,9 +489,9 @@ With `compare_to=bracket-above`, a population-baselined row with **zero** baseli
 
 - `games` and `heroes` count the games in scope and the heroes they cover. `provisional` is true iff any of those games is a summary.
 - `metrics` holds the `deaths` and `net_worth_per_min` entries of `/api/performance`'s overall row, unchanged.
-- `early_deaths` is `{games, games_with, rate, ci_low, ci_high, baseline_rate, baseline_games, verdict, verdict_reason, games_needed}`. `games` counts only the games that can be judged, and `games_with` those with an early death. It is `null` when no game can be judged.
+- `early_deaths` is `{games, games_with, rate, ci_low, ci_high, baseline_rate, baseline_games, baseline_players, left_out_games, verdict, verdict_reason, games_needed}`. `games` counts only the games that can be judged, and `games_with` those with an early death. It is `null` when no game can be judged.
 
-`games_needed` (additive, slice 2.3) is on every Performance and Laning metric entry (so on every habit), every Deaths timeline bin, every `/api/hero-records` row and `early_deaths`. It is the number of games still missing before a verdict is possible: 0 once the floor is met, and `null` when the baseline is missing or thin, since more games would not help.
+`games_needed` (additive, slice 2.3) is on every Performance and Laning metric entry (so on every habit), every Deaths timeline bin, every `/api/hero-records` row and `early_deaths`. It is the number of games still missing before a verdict is possible: 0 once the floor is met, and `null` when the baseline is missing, thin or made by too few players, since more games would not help.
 
 `priority` (additive, slice 2.1) is on every Performance and Laning metric entry and every Deaths timeline bin, and so on every habit. It is a sort key, not a number to display, and is `null` when it can't be computed (no baseline, fewer than two games, or identical values in every game).
 
@@ -508,7 +529,7 @@ Note the response carries everything the UI needs pre-computed, including the ve
 ## Presentation rules (the honesty contract)
 
 1. **No bare percentages.** Every personal rate renders with its interval. Small samples get visibly huge whiskers, and that's the feature working.
-2. **Color means significance, not magnitude.** A 20-point delta on 4 games stays gray; a 6-point delta on 80 games can be red. Color is reserved for "the interval excludes the baseline."
+2. **Color means significance, not magnitude.** A 20-point delta on 4 games stays gray; a 6-point delta on 80 games can be red. Color is reserved for "the interval excludes the baseline." Where a screen picks what stands out from many rows (the digest), a row must also hold up among all of them to count as confirmed.
 3. **Sample sizes are always visible**, on personal rows and on the global baselines alike.
 4. **Scope is always printed** next to any number it produced.
 5. **Empty states explain themselves.** A new user sees "3 matches ingested, 47 queued, come back in an hour," not a blank table.
@@ -674,26 +695,26 @@ Carried over from earlier discussion, the things the first hour of implementatio
 35. When a window starts partway through era A and runs into era B, personal numbers count only matches inside the window. Matchup, item, Performance, Laning, Over time and Deaths baselines cover all of A and B and nothing earlier. The scope names both eras and their full dates. A window starting exactly on B's boundary does not include A.
 36. With a window and selected eras, personal matches satisfy both, and baselines use only selected eras the window overlaps. If none overlap, every screen shows its empty state, not an error, and the scope says the selected eras and dates don't overlap.
 37. Choosing a preset prints its name and resolved dates on every tab, for example "Last 30 days (Nov 23 to Dec 23, 2026)". The preset survives tab changes, other scope changes and reload. With no window the URL, requests and numbers are unchanged. An unknown `date_window` is a 422 from the API and is ignored by the frontend.
-38. For an account whose current rank is badge 46, `compare_to=bracket-above` returns the same personal numbers as no `compare_to` on Matchups, Items, Performance, Laning, Over time and Deaths, while every population baseline covers only badges 50-59. On Improvement, every entry's personal numbers match its Matchups or Items row, and "What wins your games" is identical.
+38. For an account whose current rank is badge 46, `compare_to=bracket-above` returns the same personal numbers as no `compare_to` on Matchups, Items, Performance, Laning, Over time and Deaths, while every population baseline covers only badges 50-59. An item's interval may differ, since it belongs to the comparison. On Improvement, every entry's numbers match its Matchups or Items row, and "What wins your games" is identical.
 39. For an account in the top bracket (badge 110 or above), `bracket-above` returns the personal numbers with no baseline, `not_enough_data` and `verdict_reason: "no_comparison"`. The scope bar says "You're already in the top bracket, so there is no bracket above to compare with."
 40. An account with no rank, or whose latest rank is from an earlier rank system, behaves as in 39. The scope bar says "No current rank is known for this account, so there is no bracket above to compare with."
 41. Under Street Brawl, `bracket-above` behaves as in 39 on Over time. The scope bar says "Street Brawl has no ranks, so there is no bracket above to compare with."
 42. When the bracket above has 1 to `BASELINE_FLOOR − 1` games for a row, the row keeps its baseline value and count and carries `verdict_reason: "thin_baseline"`. With zero games it carries `"no_comparison"`.
 43. The scope label names the comparison group on every tab, for example "vs Mystic (one bracket above Sentinel)". A line under it gives the locally recorded game count and newest match date, and the bracket's old name when those matches predate the current ladder. Every baseline number shows the group's name and its own game count.
 44. The setting survives tab changes, other scope changes and reload. At the default, the URL and requests are unchanged. An unknown `compare_to` is a 422 from the API and is ignored by the frontend.
-45. A hero metric whose 95% interval clears that hero's population mean on the bad side appears in that hero's `confirmed_weaknesses` with `kind: "habit"` and the same numbers as its Performance or Laning row. Its sentence names the hero, games, mean, baseline mean with its game count, and interval.
+45. A hero metric with at least `BASELINE_FLOOR` games that is on the bad side of that hero's population mean by more than the digest's corrected level appears in that hero's `confirmed_weaknesses` with `kind: "habit"` and the same numbers as its Performance or Laning row. Its sentence names the hero, games, mean, baseline mean with its game count, and interval.
 46. Deaths confidently below the hero's population mean appear under `confirmed_strengths`, never as a weakness.
-47. A habit whose 70% interval clears the baseline but whose 95% interval does not appears only in `watch_list`. One with fewer than `VERDICT_FLOOR` or `min_games` games, or with a thin baseline, appears nowhere.
+47. A habit whose 70% interval clears the baseline, but not at the digest's corrected level, appears only in `watch_list` as leaning, even when its row on Performance is clear. One with fewer than `VERDICT_FLOOR` or `min_games` games, or with a thin baseline or one of too few players, appears nowhere.
 48. With `hero_id`, only that hero's habit group is returned. Without it, each hero with at least one entry has a group, and the pooled "overall" row never appears.
-49. Habits are ordered by `priority`, nulls last. Matchup and item entries keep their values and order.
+49. Habits are ordered by `priority`, nulls last. Matchup and item entries keep the values and order of their tables; only a clear verdict may become leaning.
 50. With more than three confirmed weaknesses and more than two confirmed strengths, `summary` holds exactly three and two, all confirmed, and its counts give the full totals. The full lists and habit groups are unchanged and complete.
-51. Each side of the summary lists confirmed entries before leaning ones, and within a tier takes the best habit, matchup and item in turn. A leaning strength never appears under `work_on`, nor a leaning weakness under `strengths`. One stat on one hero appears at most once per side.
+51. Each side of the summary lists confirmed entries before leaning ones, shows a leaning one only when its own 95% interval excludes the baseline, and within a tier takes the best habit, matchup and item in turn. A leaning strength never appears under `work_on`, nor a leaning weakness under `strengths`. One stat on one hero appears at most once per side.
 52. For a player with only strengths, `work_on.entries` is empty and the screen says "No confirmed or possible weakness at this scope." The strengths still show.
 53. With nothing confirmed, leaning entries are marked unconfirmed, and the summary says how many are possible and that more games could confirm or erase them. With none leaning either, it says no stat is clearly different yet, which doesn't prove they match the baseline. When there are no win conditions either, the screen's empty state (scenario 6) takes its place.
 54. A lane-end habit whose matching win condition is surfaced with a positive gap carries it as `association`. The text gives both win rates, intervals and game counts, names the games covered, and calls it an association. Otherwise `association` is `null`.
 55. Improvement opens with the summary, above "What wins your games" and the full lists. Overview shows the same entries. Both render them in server order, without filtering or slicing.
 56. A player with 6 games across 4 heroes, none with `VERDICT_FLOOR` games, gets `across_heroes` with 6 games and 4 heroes. Its deaths and net worth per minute equal Performance's overall row, and `early_deaths` carries its own game count, Wilson interval and baseline. Overview shows the block above Focus areas and Improvement shows it above everything else, each number with its sample and interval.
-57. A game counts once toward the early-death share however many early deaths it has. A death at `LANE_END_S` counts; one second later does not. The baseline is the same share over other players' games on the same heroes at the same scope. A share clearly below it is a strength, and a baseline under `BASELINE_FLOOR` games gives no verdict.
+57. A game counts once toward the early-death share however many early deaths it has. A death at `LANE_END_S` counts; one second later does not. The baseline is the same share over other players' games on the same heroes at the same scope, weighted by the player's own mix. A share clearly below it is a strength, and a baseline under `BASELINE_FLOOR` games gives no verdict.
 58. For a thin player whose games are all provisional summaries, `early_deaths` is `null` and the screen says it needs analyzed matches, never 0%. With some games analyzed, it covers only those and shows that smaller count.
 59. A game that ended before the lane-end mark, or whose death records are incomplete with no known early death, is left out of the share on both sides.
 60. Once any hero has `VERDICT_FLOOR` games, `across_heroes` is `null`, and Overview and Improvement open with the same content as before.
@@ -754,3 +775,11 @@ Carried over from earlier discussion, the things the first hour of implementatio
 115. The name a user gives while adding an account is never returned to another user who adds it. A name has at most 64 characters (400) and a user at most 1,000 names (409).
 116. A Steam callback opened in a browser that did not start that login returns 400, creates no session, and never contacts Steam. A callback works once.
 117. When every request slot stays taken for 10 seconds, a request gets 503 with `Retry-After`. A write that the browser marks as coming from another site gets 403.
+118. A player who does exactly as well as the field on every hero, but plays a hero mix of their own, has a baseline equal to their own average on every pooled row: Performance, Laning, Over time, Deaths and the early-death share. The field's hero mix does not move it.
+119. Games on a hero (or a matchup pair) that nobody else played are in neither the player's number nor the baseline, and their count is on the row and on the screen.
+120. A baseline of 200 games by two other players gives no verdict and `verdict_reason: "few_players"`. The badge reads "Too few other players".
+121. When the all-time matchup or item rows are incomplete, all-time baselines are the sum of the current eras, never both added together, and a line under the table says so and names the ranks not fetched yet.
+122. A player who wins 60% on a hero and 62% with an item that also helps the field gets no verdict for it. The item's tooltip gives the hero record and the field's rates with and without the item.
+123. Every entry on the confirmed lists holds up among all the comparisons of the digest. The screen says how many there were and how many chance alone would put on the watch lists.
+124. A win condition is listed only when the interval of its gap leaves out 0, and one with a negative gap only under "Goes with losing".
+125. A minute with no deaths in 50 games is a strength against a field at 0.10 deaths a game, and no clear verdict against one at 0.06. The `30m+` bin never gets a verdict this way.

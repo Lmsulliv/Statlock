@@ -9,7 +9,7 @@ use serde_json::json as j;
 use stats::{Verdict, mean_verdict};
 
 use crate::habits::{WHEN, add_hero, own_account};
-use crate::world::{World, json};
+use crate::world::{World, json, one_of_many};
 
 const ME: i64 = 1;
 const POP: i64 = 2;
@@ -62,7 +62,7 @@ fn seeded() -> World {
             if copy == 0 {
                 add_player(&world, id, ME, WRAITH, OWNER_NW[i], OWNER_DEATHS[i], Some(OWNER_DMG_TAKEN[i]));
             }
-            add_player(&world, id, POP, WRAITH, POP_NW[i], POP_DEATHS[i], Some(POP_DMG_TAKEN[i]));
+            add_player(&world, id, one_of_many(POP, id), WRAITH, POP_NW[i], POP_DEATHS[i], Some(POP_DMG_TAKEN[i]));
         }
     }
     for i in 0..5 {
@@ -107,6 +107,7 @@ fn the_overall_row_names_no_hero_and_every_metric_entry_is_complete() {
     let expected = [
         "baseline_games",
         "baseline_mean",
+        "baseline_players",
         "ci_high",
         "ci_low",
         "delta",
@@ -115,6 +116,7 @@ fn the_overall_row_names_no_hero_and_every_metric_entry_is_complete() {
         "higher_is_better",
         "key",
         "label",
+        "left_out_games",
         "mean",
         "priority",
         "verdict",

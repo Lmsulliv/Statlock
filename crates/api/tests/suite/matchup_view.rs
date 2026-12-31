@@ -6,6 +6,7 @@
 //! - C (era 2): won against heroes 2 and 3, beside a stranger on hero 6.
 
 use rusqlite::params;
+use stats::mix::Cell;
 
 use crate::world::World;
 use api::queries::matchups::{PersonalMatchup, personal_matchups};
@@ -105,5 +106,5 @@ fn matchups_count_anonymized_opponents() {
     }
     let scope = Scope { account_id: Some(1), ..Default::default() };
     let rows = personal_matchups(&world.db, &scope, None).unwrap();
-    assert_eq!(rows, [PersonalMatchup { my_hero: 7, enemy_hero: 15, games: 3, wins: 3 }]);
+    assert_eq!(rows, [PersonalMatchup { cell: Cell { group: (7, 15), era_id: None }, games: 3, wins: 3 }]);
 }

@@ -18,7 +18,17 @@ export type Verdict =
 // stay valid.
 // 'no_comparison' (slice 1.3): comparing with the bracket above, which has no
 // games for this row (or doesn't exist).
-export type VerdictReason = 'thin_baseline' | 'no_comparison' | null
+// Why a row has no verdict when more of the player's own games would not fix it:
+// - few_players: one or two other players make up most of the baseline
+// - no_hero_baseline: an item without the field's record on the hero to judge it by
+// - always_bought: an item with too few games without it
+export type VerdictReason =
+  | 'thin_baseline'
+  | 'few_players'
+  | 'no_comparison'
+  | 'no_hero_baseline'
+  | 'always_bought'
+  | null
 
 // How many more games before a verdict is possible: 0 once there are enough, null when
 // more games would not help (the baseline is missing or thin).
@@ -42,10 +52,13 @@ export interface MatchupRow extends StatFields {
   enemy_hero_id: number
   enemy_hero_name: string
   enemy_hero_image_url: string | null
+  // The games that can be compared, and the wins in them. `left_out_games` more were on
+  // heroes that have no baseline against this enemy.
   games: number
   wins: number
+  left_out_games?: number
   // Raw kill counts vs this enemy hero across the games faced (not a rate, no
-  // confidence interval). Totals over the same scope as `games`.
+  // confidence interval). Totals over every game, left out or not.
   kills_by_them_on_you: number
   kills_by_you_on_them: number
 }
@@ -78,7 +91,11 @@ export interface MetricField {
   ci_low: number | null // 95% t-interval lower bound
   ci_high: number | null
   baseline_mean: number | null // population mean, null when no baseline
-  baseline_games: number // population sample size for this metric's hero
+// The baseline is weighted to the player's own heroes and eras, and this is what that is
+  // worth in games.
+  baseline_games: number
+  baseline_players?: number | null // the same in equal players; null when not known
+  left_out_games?: number // games on heroes nobody else played, in neither mean
   delta: number | null // mean - baseline_mean, in metric units
   verdict: Verdict
   verdict_reason?: VerdictReason
@@ -162,6 +179,7 @@ export interface DeathPatternsResponse {
   by_enemy_hero: DeathByEnemyHero[]
   by_damage_source: DamageByEnemyHero[]
   timeline: DeathTimelineBin[]
+  timeline_left_out_games?: number // games on heroes nobody else played, not in the timeline
   total_deaths: number // timed deaths placed on the timeline (untimed excluded)
   games: number
 }
@@ -179,6 +197,7 @@ export interface TrendPoint {
   value: number | null
   ci_low: number | null
   ci_high: number | null
+  baseline?: number | null // what this point's own games are compared with
   enough_data: boolean
 }
 
@@ -192,8 +211,9 @@ export interface TrendMetric {
   // False when the scope's game mode never measures this stat (Street Brawl's
   // denies): the card says "not tracked" instead of showing a number or a dash.
   tracked: boolean
-  baseline: number | null
+  baseline: number | null // of the latest point that has a value
   baseline_games: number // the sample behind `baseline`
+  left_out_games?: number // games on heroes nobody else played, which no point counts
   // The server's call on the latest point that has a value.
   verdict: Verdict
   verdict_reason: VerdictReason
@@ -370,6 +390,12 @@ export interface ItemRow extends StatFields {
   avg_purchase_s: number | null
   global_avg_purchase_s: number | null
   purchase_timing_delta_s: number | null
+  // What `global_rate` is worked out from. It is the win rate the player would have with the
+  // item if it helped them exactly as much as it helps the field.
+  hero_games?: number
+  hero_winrate?: number | null
+  field_winrate?: number | null
+  field_winrate_without?: number | null
 }
 
 // The item page (api/service.item_page and item_use).
@@ -418,6 +444,19 @@ export interface CoverageEra {
   ended_at: string | null
   used: CoverageBracket[]
   missing: MissingBracket[]
+}
+
+// What the stored matchup and item baselines are made of (GET /api/baseline-coverage).
+export interface StoredCoverage {
+  all_time_from_eras: boolean // all-time has gaps of its own, so it is the sum of the eras
+  since: string | null // where that sum starts
+  eras: number // how many eras are added up
+  missing: (CoverageBracket & { eras: number })[] // ranks, and in how many eras
+}
+
+export interface BaselineCoverage {
+  matchups: StoredCoverage
+  items: StoredCoverage
 }
 
 export interface PopulationCoverage {
@@ -690,9 +729,9 @@ export interface WinConditionSide {
   ci_high: number // Wilson 95% upper bound
 }
 
-// A surfaced win condition: both sides cleared VERDICT_FLOOR and the intervals
-// separate. `gap` = met.rate - not_met.rate (the lever); `tier` is how cleanly
-// the two intervals split.
+// A surfaced win condition: both sides cleared VERDICT_FLOOR and their win rates
+// differ by more than chance explains. `gap` = met.rate - not_met.rate (the lever), with
+// its own interval, which never includes 0. A negative gap goes with losing.
 export interface WinCondition {
   key: string
   label: string
@@ -700,7 +739,8 @@ export interface WinCondition {
   met: WinConditionSide
   not_met: WinConditionSide
   gap: number
-  tier: 'clear' | 'leaning'
+  gap_low: number
+  gap_high: number
 }
 
 // A per-hero metric that earned a verdict on Performance or Laning, as the digest
@@ -731,6 +771,9 @@ export interface Improvement {
   confirmed_weaknesses: ImprovementEntry[]
   confirmed_strengths: ImprovementEntry[]
   watch_list: ImprovementEntry[]
+  // How many comparisons the lists were picked from, and about how many of them chance
+  // alone would put on the watch list.
+  comparisons?: { total: number; watch_by_chance: number }
   win_conditions: WinCondition[]
   habits?: HabitGroup[] // absent from responses older than slice 2.1
   summary?: DigestSummary // absent from responses older than slice 2.2
@@ -747,6 +790,8 @@ export interface EarlyDeaths {
   ci_high: number
   baseline_rate: number | null
   baseline_games: number
+  baseline_players?: number | null
+  left_out_games?: number
   verdict: Verdict
   verdict_reason: VerdictReason
   games_needed: GamesNeeded

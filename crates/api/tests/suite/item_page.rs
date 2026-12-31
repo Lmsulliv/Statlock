@@ -31,6 +31,7 @@ fn item_world() -> World {
     let world = World::seeded();
     // The seeded one-bracket (0-116) item rows would sit beside the decade brackets.
     world.exec("DELETE FROM baseline_hero_item_stats WHERE badge_min = 0", []);
+    world.exec("DELETE FROM baseline_hero_totals", []);
     let items = [
         (POPULAR, "Extra Spirit", 1, 800, 0, 0, Some(details())),
         (STATS_ONLY, "Colossus", 5, 9999, 1, 0, Some(stats_only_details())),

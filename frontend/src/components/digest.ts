@@ -22,6 +22,12 @@ export function versus(e: DigestEntry, baselineName?: string): string {
       `vs ${fmtNum(e.baseline_mean)} for ${baselineName ?? 'other'} ${e.hero_name} players` +
       ` (${e.baseline_games.toLocaleString()} games)`
     )
+  // An item's baseline already allows for how good the player is at the hero.
+  if (e.kind === 'item')
+    return (
+      `vs ${fmtPct(e.global_rate)} expected${baselineName ? ` next to ${baselineName} players` : ''}` +
+      ` (${e.global_matches.toLocaleString()} games)`
+    )
   return `vs ${baselineName ?? 'a global'} ${fmtPct(e.global_rate)} (${e.global_matches.toLocaleString()} games)`
 }
 

@@ -10,7 +10,7 @@ mod win_conditions;
 use serde::Serialize;
 
 pub use across_heroes::{AcrossHeroes, EarlyDeathShare, cached_baseline_early_deaths};
-pub use digest::{Digest, DigestEntry, DigestLists, ItemEntry, MatchupEntry, improvement};
+pub use digest::{Comparisons, Digest, DigestEntry, DigestLists, ItemEntry, MatchupEntry, improvement};
 pub use habits::{HabitEntry, HabitGroup, Report};
 pub use summary::{Summary, SummaryEntry, SummaryItem, SummarySide};
 pub use win_conditions::{ConditionSide, WinCondition, win_conditions};

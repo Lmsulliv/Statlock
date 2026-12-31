@@ -3,7 +3,8 @@
 use std::cmp::Ordering;
 
 use serde::Serialize;
-use stats::Verdict;
+use stats::family::{Family, expected_by_chance};
+use stats::{VERDICT_FLOOR, Verdict};
 
 use super::habits::{HabitGroup, habits};
 use super::win_conditions::{WinCondition, win_conditions};
@@ -15,8 +16,8 @@ use crate::service::matchups::{MatchupRow, matchups};
 use crate::service::scoping::resolved;
 use crate::{Ctx, Result};
 
-/// Where entries go by verdict. Only a clear one is confirmed; a leaning one never
-/// leaves the watch list.
+/// Where entries go by verdict. In a digest a clear verdict has held up against every other
+/// comparison of its kind; a leaning one never leaves the watch list.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DigestLists<T> {
     pub confirmed_weaknesses: Vec<T>,
@@ -84,6 +85,19 @@ impl DigestEntry {
         }
     }
 
+    fn stats_mut(&mut self) -> &mut StatFields {
+        match self {
+            DigestEntry::Matchup(entry) => &mut entry.row.stats,
+            DigestEntry::Item(entry) => &mut entry.row.stats,
+        }
+    }
+
+    /// Whether there was a verdict to be had.
+    fn is_tested(&self) -> bool {
+        let stats = self.stats();
+        self.games() >= VERDICT_FLOOR && stats.comparison.is_some() && stats.verdict_reason.is_none()
+    }
+
     fn delta(&self) -> f64 {
         self.stats().delta.unwrap_or(0.0)
     }
@@ -95,10 +109,34 @@ impl DigestEntry {
     }
 }
 
+/// The kinds of entry, which share the digest's error.
+const KINDS: i64 = 3;
+
+/// The correction for one kind of entry, of which `tested` were compared.
+pub(super) fn family(tested: usize) -> Family {
+    Family::one_of(KINDS, tested as i64)
+}
+
+/// How many comparisons the digest looked at to find its entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Comparisons {
+    pub total: i64,
+    /// About how many of the watch list's entries chance alone would put there, if nothing
+    /// at all were behind them.
+    pub watch_by_chance: i64,
+}
+
+impl Comparisons {
+    fn new(total: usize) -> Self {
+        Comparisons { total: total as i64, watch_by_chance: expected_by_chance(total as i64) }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Digest {
     #[serde(flatten)]
     pub lists: DigestLists<DigestEntry>,
+    pub comparisons: Comparisons,
     pub win_conditions: Vec<WinCondition>,
     pub habits: Vec<HabitGroup>,
 }
@@ -128,14 +166,29 @@ pub fn improvement(ctx: &Ctx<'_>, scope: &Scope, hero_id: Option<i64>) -> Result
         );
     }
 
-    let mut lists = DigestLists::default();
     // The tables show thin rows too; here min_games really filters.
-    for entry in entries.into_iter().filter(|entry| entry.games() >= scope.min_games) {
+    entries.retain(|entry| entry.games() >= scope.min_games && entry.is_tested());
+    let matchup_count = entries.iter().filter(|entry| matches!(entry, DigestEntry::Matchup(_))).count();
+    let (of_matchups, of_items) = (family(matchup_count), family(entries.len() - matchup_count));
+    let mut lists = DigestLists::default();
+    let compared = entries.len();
+    for mut entry in entries {
+        let family = if matches!(entry, DigestEntry::Matchup(_)) { of_matchups } else { of_items };
+        let stats = entry.stats_mut();
+        if !stats.comparison.is_some_and(|comparison| family.confirms_rate(&comparison)) {
+            stats.verdict = stats.verdict.unconfirmed();
+        }
         lists.add(entry.stats().verdict, entry);
     }
     lists.confirmed_weaknesses.sort_by(|a, b| ascending(a.delta(), b.delta()));
     lists.confirmed_strengths.sort_by(|a, b| ascending(b.delta(), a.delta()));
     lists.watch_list.sort_by(|a, b| ascending(b.raw_gap(), a.raw_gap()));
 
-    Ok(Digest { lists, win_conditions: win_conditions(ctx, &scope, hero_id)?, habits: habits(ctx, &scope, hero_id)? })
+    let (habits, habits_compared) = habits(ctx, &scope, hero_id)?;
+    Ok(Digest {
+        lists,
+        comparisons: Comparisons::new(compared + habits_compared),
+        win_conditions: win_conditions(ctx, &scope, hero_id)?,
+        habits,
+    })
 }

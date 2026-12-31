@@ -13,6 +13,7 @@ mod comparison;
 mod coverage;
 mod date_window;
 mod death_patterns;
+mod fair_baselines;
 mod habits;
 mod hero_page;
 mod hero_skill_order;

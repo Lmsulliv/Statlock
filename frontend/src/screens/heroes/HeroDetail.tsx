@@ -7,6 +7,7 @@ import {
   usePerformance,
 } from '../../api/queries'
 import type { HeroRecord, HeroSkillOrder, PerformanceRow, SkillFacts } from '../../api/types'
+import { BaselineCoverageNote } from '../../components/BaselineCoverageNote'
 import { HeroIcon } from '../../components/HeroIcon'
 import { InfoTip } from '../../components/InfoTip'
 import { IntervalBar } from '../../components/IntervalBar'
@@ -258,11 +259,14 @@ function MatchupsBody({ scope, heroId }: HeroCtx) {
         rows.length === 0 ? (
           <p className="muted">No matchups on this hero in the current scope.</p>
         ) : (
-          <MatchupTable
-            rows={rows}
-            baselineName={name}
-            renderGames={(row) => <MatchupGames scope={{ ...scope, heroId }} row={row} />}
-          />
+          <>
+            <MatchupTable
+              rows={rows}
+              baselineName={name}
+              renderGames={(row) => <MatchupGames scope={{ ...scope, heroId }} row={row} />}
+            />
+            <BaselineCoverageNote scope={scope} kind="matchups" />
+          </>
         )
       }
     </QueryBoundary>
@@ -278,7 +282,10 @@ function ItemsBody({ scope, heroId }: HeroCtx) {
         rows.length === 0 ? (
           <p className="muted">No items on this hero in the current scope.</p>
         ) : (
-          <ItemTable rows={rows} baselineName={name} />
+          <>
+            <ItemTable rows={rows} baselineName={name} />
+            <BaselineCoverageNote scope={scope} kind="items" />
+          </>
         )
       }
     </QueryBoundary>

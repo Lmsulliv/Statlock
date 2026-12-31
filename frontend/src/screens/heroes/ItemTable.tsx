@@ -8,7 +8,7 @@ import { SampleSize } from '../../components/SampleSize'
 import { VERDICT_ORDER } from '../../components/verdict'
 import { SortableTh, type Sort } from '../../components/SortableTh'
 import { VerdictBadge } from '../../components/VerdictBadge'
-import { fmtTiming } from '../../format'
+import { fmtPct, fmtPctExact, fmtTiming } from '../../format'
 
 type SortKey = 'name' | 'games' | 'winrate' | 'global' | 'raw_delta' | 'delta' | 'timing' | 'verdict'
 
@@ -39,8 +39,9 @@ const COLUMNS: Column[] = [
   },
   {
     key: 'global',
-    label: 'Global baseline',
-    title: 'The baseline win rate with this item across all tracked games at this scope.',
+    label: 'Expected',
+    title:
+      'The win rate you would have with this item if it helped you exactly as much as it helps other players on this hero, given how often you win on the hero anyway.',
   },
   {
     key: 'timing',
@@ -52,15 +53,21 @@ const COLUMNS: Column[] = [
     key: 'verdict',
     label: 'Verdict',
     title:
-      'Weighs sample size and confidence, so a gap earns a verdict only when there are enough games behind it.',
+      'Whether the item does more or less for you than for other players. Being good at the hero is already in the expected rate, so it doesn’t count for the item.',
   },
 ]
 
-// The plain global delta no longer has a column, so the bar's tooltip states it.
-const rawDeltaTip = (raw: number | null, baselineName: string) =>
-  raw === null
-    ? 'No baseline at this scope, so there is no plain difference to state.'
-    : `${baselineName} Δ ${raw > 0 ? '+' : ''}${Math.round(raw * 100)} pts (your rate minus the baseline, unadjusted).`
+// What the expected rate is worked out from, for the bar's tooltip.
+function expectedTip(r: ItemRow, baselineName: string): string {
+  if (r.global_rate === null || r.raw_delta === null) return 'Nothing to compare with at this scope.'
+  const { field_winrate = null, field_winrate_without = null, hero_winrate = null, hero_games = 0 } = r
+  const others = baselineName === 'Global' ? 'Other players' : `${baselineName} players`
+  return (
+    `You win ${fmtPct(hero_winrate)} of your ${hero_games} games on this hero. ${others} win ` +
+    `${fmtPctExact(field_winrate)} with this item and ${fmtPctExact(field_winrate_without)} without it, so ` +
+    `${fmtPctExact(r.global_rate)} is expected of you with it. The interval is about that comparison.`
+  )
+}
 
 function sortValue(r: ItemRow, key: SortKey): number | string | null {
   switch (key) {
@@ -135,7 +142,7 @@ export function ItemTable({
           {COLUMNS.map((c) => (
             <SortableTh
               key={c.key}
-              column={c.key === 'global' ? { ...c, label: `${baselineName} baseline` } : c}
+              column={c}
               also={c.also && { ...c.also, label: `· ${c.also.label}` }}
               sort={sort}
               onSort={onHeader}
@@ -170,7 +177,7 @@ export function ItemTable({
                     <DeltaCell value={r.delta} games={r.games} />
                   </>
                 }
-                extraTip={rawDeltaTip(r.raw_delta, baselineName)}
+                extraTip={expectedTip(r, baselineName)}
               />
             </td>
             <td>

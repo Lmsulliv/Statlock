@@ -14,10 +14,8 @@ use tracker::reference::load_ranks;
 use tracker::testing::load_fixture;
 
 use crate::http::Server;
-use crate::scope_world::{
-    ENEMY_HERO, FIELD, Game, ITEM, ME, MY_HERO, NOW, digest_entries, entry, play, scope_world, screen,
-};
-use crate::world::World;
+use crate::scope_world::{ENEMY_HERO, FIELD, Game, ME, MY_HERO, NOW, digest_entries, entry, play, scope_world, screen};
+use crate::world::{World, add_hero_totals};
 
 /// Before the ranked launch of July 30.
 const LEGACY: &str = "2026-07-01T12:00:00+00:00";
@@ -42,6 +40,7 @@ const STORED: [(i64, i64); 4] = [(40, STORED_40), (50, STORED_50), (60, 60_000),
 /// launch.
 const MINE: [(i64, bool); 3] = [(0, false), (45, false), (45, true)];
 const MY_GAMES: i64 = 18;
+const LOSING_ITEM: i64 = 901;
 
 const GAME: Game<'static> = Game {
     start: LEGACY,
@@ -72,6 +71,13 @@ fn world() -> World {
             play(&world, Game { account: ME, badge, won, lane_worth: if won { 8000 } else { 1000 }, ..GAME });
         }
     }
+    // A second item, only in my losses: without other games there is nothing to judge it by.
+    world.exec("INSERT INTO items(item_id, name, fetched_at) VALUES (?, 'Lost cause', ?)", params![LOSING_ITEM, NOW]);
+    world.exec(
+        "INSERT INTO match_item_purchases(match_id, player_slot, account_id, item_id, purchase_time_s)
+         SELECT match_id, player_slot, account_id, ?, 600 FROM match_players WHERE account_id = ? AND won = 0",
+        [LOSING_ITEM, ME],
+    );
     set_rank(&world, Some((46, SEASON_2)));
     world
 }
@@ -101,8 +107,10 @@ fn store_baselines(world: &World, bracket: i64, matches: i64, same_lane: bool) {
         "INSERT OR REPLACE INTO baseline_hero_item_stats(snapshot_id, hero_id, item_id, era_id, badge_min,
                                                          badge_max, wins, matches, avg_purchase_s, fetched_at)
          VALUES (1, ?, ?, 0, ?, ?, ?, ?, 500, ?)",
-        params![MY_HERO, ITEM, bracket, top, wins, matches, NOW],
+        params![MY_HERO, LOSING_ITEM, bracket, top, wins, matches, NOW],
     );
+    // As many games without the item, and won as often.
+    add_hero_totals(world, MY_HERO, 0, (bracket, top), 2 * wins, 2 * matches);
 }
 
 // ── Scopes ───────────────────────────────────────────────────────────────────
@@ -145,7 +153,8 @@ const ROWS: [Row; 6] = [
     Row {
         name: "items",
         read: item,
-        personal: &["games", "wins", "winrate", "ci_low", "ci_high", "avg_purchase_s"],
+        // The interval is not here: it is about the gap to the field's gain from the item.
+        personal: &["games", "wins", "winrate", "avg_purchase_s", "hero_games", "hero_winrate"],
         baseline_games: "global_matches",
     },
     Row {
@@ -190,7 +199,7 @@ fn matchup(world: &World, scope: &Scope) -> Value {
 }
 
 fn item(world: &World, scope: &Scope) -> Value {
-    screen(world, "items", scope)[0].clone()
+    entry(&screen(world, "items", scope), "item_name", "Lost cause").clone()
 }
 
 fn kills(world: &World, scope: &Scope) -> Value {
@@ -206,7 +215,11 @@ fn trend(world: &World, key: &str, scope: &Scope) -> Value {
 }
 
 fn kills_trend(world: &World, scope: &Scope) -> Value {
-    trend(world, "kills", scope)
+    let mut body = trend(world, "kills", scope);
+    for point in body["points"].as_array_mut().unwrap() {
+        point.as_object_mut().unwrap().remove("baseline"); // the rest of a point is mine
+    }
+    body
 }
 
 fn first_minute_deaths(world: &World, scope: &Scope) -> Value {
@@ -267,8 +280,7 @@ fn every_baseline_covers_exactly_the_bracket_above() {
     let trend = kills_trend(&world, &scope);
     assert_eq!(trend["baseline_games"], FIELD_GAMES_50);
     assert_eq!(trend["baseline"], FIELD_KILLS_50 as f64);
-    // Deaths compares with every other player, so each match's opponent counts too.
-    assert_eq!(first_minute_deaths(&world, &scope)["baseline_games"], 2 * FIELD_GAMES_50);
+    assert_eq!(first_minute_deaths(&world, &scope)["baseline_games"], FIELD_GAMES_50);
 }
 
 #[test]
@@ -476,14 +488,10 @@ fn a_sparse_bracket_above_reads_as_a_thin_baseline() {
         let world = world();
         set_rank(&world, Some((66, SEASON_2))); // 70-79: empty until this test fills it
         store_baselines(&world, 70, games, false);
-        let ids: Vec<i64> = (0..games).map(|_| play(&world, Game { badge: 75, ..GAME })).collect();
+        for _ in 0..games {
+            play(&world, Game { badge: 75, ..GAME });
+        }
         for row in verdict_rows() {
-            // Deaths counts every player, so leave one per match. It is the last row.
-            if row.name == "deaths" {
-                for id in &ids {
-                    world.exec("DELETE FROM match_players WHERE match_id = ? AND player_slot = 2", [id]);
-                }
-            }
             let context = format!("{} at {games} games", row.name);
             let body = (row.read)(&world, &above(default()));
             assert_eq!(body["verdict_reason"], reason, "{context}");

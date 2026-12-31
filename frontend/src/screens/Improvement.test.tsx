@@ -129,7 +129,7 @@ const wonLane: WinCondition = {
   key: 'won_lane', label: 'Won the lane', description: 'Net worth at lane end',
   met: { n: 20, wins: 13, rate: 0.65, ci_low: 0.43, ci_high: 0.82 },
   not_met: { n: 30, wins: 12, rate: 0.4, ci_low: 0.25, ci_high: 0.58 },
-  gap: 0.25, tier: 'leaning',
+  gap: 0.25, gap_low: 0.05, gap_high: 0.9,
 }
 
 const nothing: SummarySide = { entries: [], confirmed: 0, leaning: 0 }
@@ -240,8 +240,7 @@ describe('Digest summary', () => {
     const extra = { habits: [], win_conditions: [wonLane] }
     const improvement = openSummary(<Improvement />, empty, extra)
     expect(await screen.findByText(/That doesn’t prove yours match/)).toBeInTheDocument()
-    // The win condition's leaning tier uses the verdict badges' word (slice 2.4).
-    expect(screen.getByText('Possible')).toBeInTheDocument()
+    expect(screen.getByText(/swing \(between \+5% and \+90%\)/)).toBeInTheDocument()
     improvement.unmount()
     vi.unstubAllGlobals()
     openSummary(<Overview />, empty, extra)
@@ -261,7 +260,7 @@ describe('Digest summary', () => {
     const text = summaryText(container)
     expect(text).toContain(
       `An association ${games}you won 65% [CI 43%–82%, 20 games] with “Won the lane” and` +
-        ' 40% [CI 25%–58%, 30 games] without (a possible split, not a clear one).')
+        ' 40% [CI 25%–58%, 30 games] without.')
     expect(text!.match(/An association/g)).toHaveLength(1)
   })
 
@@ -278,5 +277,21 @@ describe('Digest summary', () => {
     openSummary(<Overview />, early)
     const strip = (await screen.findByText('Focus areas')).closest('section')!
     expect(within(strip).queryByText(/early results/)).not.toBeInTheDocument()
+  })
+
+  // Under "What wins your games" it would read as advice.
+  it('lists a condition that goes with losing apart from the ones that win', async () => {
+    const late = { ...wonLane, key: 'late', label: 'Bought late', gap: -0.3, gap_low: -0.5, gap_high: -0.1 }
+    openSummary(<Improvement />, full, { win_conditions: [wonLane, late] })
+    const losing = await screen.findByText('Goes with losing')
+    expect(losing.compareDocumentPosition(screen.getByText('Bought late'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(losing.compareDocumentPosition(screen.getByText('Won the lane'))).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING)
+  })
+
+  it('says how many comparisons the lists were picked from', async () => {
+    openSummary(<Improvement />, full, { comparisons: { total: 1200, watch_by_chance: 360 } })
+    expect(await screen.findByText(/Picked from 1,200 comparisons.*about 360 would still be/)).toBeInTheDocument()
   })
 })

@@ -8,7 +8,7 @@ use serde_json::json as j;
 use stats::Verdict;
 
 use crate::habits::{WHEN, own_account};
-use crate::world::{World, json, set_eras};
+use crate::world::{World, json, one_of_many, set_eras};
 
 const SELF: i64 = 100;
 const H_SELF: i64 = 1;
@@ -139,7 +139,7 @@ fn damage_is_averaged_over_the_games_faced_hardest_hitter_first() {
 const POP_COPIES: i64 = 17;
 
 /// Era 1: six matches where I die once in minute 10 and the only opponent once in minute
-/// 2, plus one untimed death of mine, plus matches with only the opponent. Era 2: five
+/// 2, plus one untimed death of mine, plus matches of others on my hero. Era 2: five
 /// matches with nobody else in them, where I die in minute 5.
 fn timeline_world() -> World {
     let world = world_with_heroes();
@@ -156,7 +156,7 @@ fn timeline_world() -> World {
     add_kill(&world, 10, Some(2), 1, None);
     for i in 0..6 * (POP_COPIES - 1) {
         add_match(&world, 1000 + i, Some(1));
-        add_player(&world, 1000 + i, 2, 200, E1);
+        add_player(&world, 1000 + i, 2, one_of_many(200, i), H_SELF);
         add_kill(&world, 1000 + i, None, 2, Some(130));
     }
     for id in 20..25 {
@@ -193,15 +193,23 @@ fn dying_more_than_the_field_is_a_weakness() {
     assert_eq!(minute10.fields.verdict, Verdict::ClearWeakness);
 }
 
-/// Six games that all went the same way don't say how much they vary.
+/// Six games that each had one death don't say how much they vary.
 #[test]
 fn a_minute_where_every_game_was_alike_has_no_verdict() {
     let result = patterns(&timeline_world(), Some(1));
-    for (minute, mean) in [(2, 0.0), (10, 1.0)] {
-        let fields = &bin(&result, minute).fields;
-        assert_eq!((fields.mean, fields.ci_low, fields.ci_high), (Some(mean), None, None), "minute {minute}");
-        assert_eq!(fields.verdict, Verdict::NotEnoughData, "minute {minute}");
-    }
+    let fields = &bin(&result, 10).fields;
+    assert_eq!((fields.mean, fields.ci_low, fields.ci_high), (Some(1.0), None, None));
+    assert_eq!(fields.verdict, Verdict::NotEnoughData);
+}
+
+/// Six games without a death rule out more than 3.69 / 6 = 0.61 of them per game, and the
+/// field has 1.
+#[test]
+fn a_minute_without_a_single_death_is_evidence() {
+    let result = patterns(&timeline_world(), Some(1));
+    let fields = &bin(&result, 2).fields;
+    assert_eq!((fields.mean, fields.ci_low, fields.ci_high), (Some(0.0), Some(0.0), Some(0.61)));
+    assert_eq!((fields.baseline_mean, fields.verdict), (Some(1.0), Verdict::ClearStrength));
 }
 
 #[test]
@@ -224,6 +232,7 @@ fn a_timeline_without_a_population_has_no_verdict() {
 fn an_account_without_games_gets_an_empty_response() {
     let world = world_with_heroes();
     own_account(&world, SELF);
-    let empty = j!({"by_enemy_hero": [], "by_damage_source": [], "timeline": [], "total_deaths": 0, "games": 0});
+    let empty = j!({"by_enemy_hero": [], "by_damage_source": [], "timeline": [], "total_deaths": 0, "games": 0,
+                    "timeline_left_out_games": 0});
     assert_eq!(json(patterns(&world, None)), empty);
 }

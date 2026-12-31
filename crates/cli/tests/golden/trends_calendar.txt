@@ -6,23 +6,23 @@ Apr 2026         3     33.3%  (thin)
 May 2026         6     50.0%
 Jun 2026         6     83.3%
 
-== Net worth / min (baseline 314.08) ==
+== Net worth / min (baseline 314.08, 3 without a baseline left out) ==
 Bucket           n     Value
 Apr 2026         3    322.83  (thin)
 May 2026         6    312.94
-Jun 2026         6    318.27
+Jun 2026         3    313.70  (thin)
 
-== Kills (baseline 20.21) ==
+== Kills (baseline 20.21, 3 without a baseline left out) ==
 Bucket           n     Value
 Apr 2026         3      5.00  (thin)
 May 2026         6      4.50
-Jun 2026         6      6.50
+Jun 2026         3      4.00  (thin)
 
-== Deaths (baseline 2.00) ==
+== Deaths (baseline 2.00, 3 without a baseline left out) ==
 Bucket           n     Value
 Apr 2026         3      2.00  (thin)
 May 2026         6      2.00
-Jun 2026         6      2.00
+Jun 2026         3      2.00  (thin)
 
 == Assists (baseline no baseline) ==
 Bucket           n     Value
@@ -42,11 +42,11 @@ Apr 2026         0            (thin)
 May 2026         0            (thin)
 Jun 2026         0            (thin)
 
-== Player damage (baseline 25484.80) ==
+== Player damage (baseline 25484.80, 3 without a baseline left out) ==
 Bucket           n     Value
 Apr 2026         3  20110.00  (thin)
 May 2026         6  20105.50
-Jun 2026         6  20151.00
+Jun 2026         3  20101.00  (thin)
 
 == Obj damage (baseline no baseline) ==
 Bucket           n     Value

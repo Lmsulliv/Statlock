@@ -8,6 +8,7 @@ import { useBaselineGroup } from '../scope/comparison'
 import { searchWithout } from '../scope/search'
 import { useScope } from '../scope/useScope'
 import { IntervalBar } from './IntervalBar'
+import { LeftOutNote, mostLeftOut } from './LeftOutNote'
 import { domainFor } from './MetricScopeBlock'
 import { ProvisionalBadge } from './ProvisionalBadge'
 import { VerdictBadge } from './VerdictBadge'
@@ -47,6 +48,9 @@ export function AcrossHeroes() {
         ))}
         <EarlyDeathsCard share={block.early_deaths} baselineName={name} />
       </div>
+      <LeftOutNote
+        games={mostLeftOut([...block.metrics, ...(block.early_deaths ? [block.early_deaths] : [])])}
+      />
       {block.provisional && <ProvisionalBadge show />}
     </section>
   )

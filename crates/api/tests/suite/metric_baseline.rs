@@ -1,10 +1,12 @@
-//! The live baselines are loaded as sums per hero and averaged afterwards. That must give
-//! the numbers SQL gives when it averages the pooled rows itself.
+//! The live baselines are loaded as sums per hero, era and account. Added up, they must give
+//! the numbers SQL gives when it averages the rows itself.
 
-use api::queries::deaths::{PopulationDeaths, population_death_timeline};
+use std::collections::BTreeMap;
+
+use api::queries::deaths::population_death_timeline;
+use api::queries::field::MetricBaseline;
 use api::queries::metrics::{
-    LANING_METRICS, MetricBaseline, MetricDef, PERF_METRICS, baseline_early_deaths, baseline_laning,
-    baseline_performance,
+    LANING_METRICS, MetricDef, PERF_METRICS, baseline_early_deaths, baseline_laning, baseline_performance,
 };
 use api::queries::population_size;
 use api::scope::Scope;
@@ -94,17 +96,15 @@ fn averages(world: &World, metrics: &[MetricDef], rows: &str, heroes: &str) -> V
 }
 
 fn assert_same_averages(world: &World, metrics: &[MetricDef], rows: &str, baseline: &MetricBaseline) {
-    for heroes in [&[7][..], &[8], &[9], &[7, 9], &[7, 8, 9], &[7, 404], &[404]] {
-        let list = heroes.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-        let expected = averages(world, metrics, rows, &list);
+    for hero in [7, 8, 9, 404] {
+        let expected = averages(world, metrics, rows, &hero.to_string());
         for (i, (mean, games)) in expected.into_iter().enumerate() {
-            let sum = baseline.pooled(heroes, i);
-            assert_eq!(sum.games, games, "{} on {heroes:?}", metrics[i].key);
-            let same = match (sum.mean(), mean) {
-                (Some(ours), Some(sql)) => (ours - sql).abs() <= sql.abs() * 1e-12,
-                (ours, sql) => ours == sql,
-            };
-            assert!(same, "{} on {heroes:?}: {:?} is not {mean:?}", metrics[i].key, sum.mean());
+            let cells = baseline.cells.iter().filter(|(cell, _)| cell.group == hero);
+            let sums: Vec<_> = cells.map(|(_, field)| field.data[i]).collect();
+            assert_eq!(sums.iter().map(|sum| sum.games).sum::<i64>(), games, "{} on {hero}", metrics[i].key);
+            let total: f64 = sums.iter().map(|sum| sum.total).sum();
+            let mean = mean.unwrap_or(0.0);
+            assert!((total - mean * games as f64).abs() <= total.abs() * 1e-12, "{} on {hero}", metrics[i].key);
         }
     }
 }
@@ -133,8 +133,11 @@ fn a_metrics_baseline_games_are_the_ones_that_know_it() {
         let metric = report.rows[0].metrics.iter().find(|metric| metric.key == key).unwrap();
         metric.fields.baseline_games
     };
-    assert_eq!((shown("kills"), shown("denies")), (known("kills"), known("denies")));
-    assert!(shown("denies") < shown("kills"));
+    // The size is worth a little less than the plain count when the field's mix isn't mine.
+    for key in ["kills", "denies"] {
+        assert!((known(key) - 2..=known(key)).contains(&shown(key)), "{key}");
+    }
+    assert!(shown("denies") < shown("kills") - 50);
 }
 
 /// The same check for the two counts: every hero together is the whole population.
@@ -142,21 +145,26 @@ fn a_metrics_baseline_games_are_the_ones_that_know_it() {
 fn early_deaths_and_the_death_timeline_add_up_over_the_heroes() {
     let world = uneven_world();
     let early = baseline_early_deaths(&world.db, &account(ME)).unwrap();
-    let early: api::queries::metrics::EarlyDeaths = early.into_values().sum();
+    let sums: Vec<_> = early.cells.values().map(|field| field.data[0]).collect();
+    let (games, games_with) = (sums.iter().map(|s| s.games).sum::<i64>(), sums.iter().map(|s| s.total).sum::<f64>());
     let died_early = "SELECT COUNT(DISTINCT match_id * 100 + victim_slot) FROM kill_events
                        WHERE victim_slot != 1 AND game_time_s <= 600";
-    assert_eq!((early.games, early.games_with), (MATCHES * 5, world.db.count(died_early)));
+    assert_eq!((games, games_with), (MATCHES * 5, world.db.count(died_early) as f64));
 
     let by_hero = population_death_timeline(&world.db, &account(ME)).unwrap();
     assert_eq!(by_hero.len(), HEROES.len());
-    let all = PopulationDeaths::pooled(&by_hero);
-    assert_eq!(all.games, population_size(&world.db, &account(ME)).unwrap().games);
-    for (minute, deaths) in &all.by_minute {
+    let games: i64 = by_hero.values().map(|field| field.games()).sum();
+    assert_eq!(games, population_size(&world.db, &account(ME)).unwrap().games);
+    let mut by_minute: BTreeMap<i64, i64> = BTreeMap::new();
+    for (minute, deaths) in by_hero.values().flat_map(|field| &field.data) {
+        *by_minute.entry(*minute).or_default() += deaths;
+    }
+    for (minute, deaths) in &by_minute {
         let sql = format!("SELECT COUNT(*) FROM kill_events WHERE victim_slot != 1 AND game_time_s / 60 = {minute}");
         assert_eq!(*deaths, world.db.count(&sql), "minute {minute}");
     }
     assert_eq!(
-        all.by_minute.values().sum::<i64>(),
+        by_minute.values().sum::<i64>(),
         world.db.count("SELECT COUNT(*) FROM kill_events WHERE victim_slot != 1")
     );
 }

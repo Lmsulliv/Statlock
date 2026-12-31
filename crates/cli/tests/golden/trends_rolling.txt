@@ -18,7 +18,7 @@ Jun 18           4    100.0%  (thin)
 Jun 19           4     75.0%  (thin)
 Jun 20           4     75.0%  (thin)
 
-== Net worth / min (baseline 314.08) ==
+== Net worth / min (baseline 314.08, 3 without a baseline left out) ==
 Bucket           n     Value
 Apr 1            1    327.40  (thin)
 Apr 11           2    325.12  (thin)
@@ -29,14 +29,14 @@ May 11           4    311.42  (thin)
 May 29           4    306.85  (thin)
 May 30           4    310.27  (thin)
 May 31           4    313.70  (thin)
-Jun 15           4    319.41  (thin)
-Jun 16           4    325.12  (thin)
-Jun 17           4    322.83  (thin)
-Jun 18           4    321.69  (thin)
-Jun 19           4    318.27  (thin)
-Jun 20           4    314.84  (thin)
+Jun 15           3    316.74  (thin)
+Jun 16           2    325.12  (thin)
+Jun 17           1    322.83  (thin)
+Jun 18           1    318.27  (thin)
+Jun 19           2    315.98  (thin)
+Jun 20           3    313.70  (thin)
 
-== Kills (baseline 20.21) ==
+== Kills (baseline 20.21, 3 without a baseline left out) ==
 Bucket           n     Value
 Apr 1            1      6.00  (thin)
 Apr 11           2      5.50  (thin)
@@ -47,14 +47,14 @@ May 11           4      4.50  (thin)
 May 29           4      4.50  (thin)
 May 30           4      4.50  (thin)
 May 31           4      4.50  (thin)
-Jun 15           4      5.50  (thin)
-Jun 16           4      6.75  (thin)
-Jun 17           4      8.25  (thin)
-Jun 18           4      8.00  (thin)
-Jun 19           4      6.75  (thin)
-Jun 20           4      5.25  (thin)
+Jun 15           3      4.33  (thin)
+Jun 16           2      4.50  (thin)
+Jun 17           1      6.00  (thin)
+Jun 18           1      5.00  (thin)
+Jun 19           2      4.50  (thin)
+Jun 20           3      4.00  (thin)
 
-== Deaths (baseline 2.00) ==
+== Deaths (baseline 2.00, 3 without a baseline left out) ==
 Bucket           n     Value
 Apr 1            1      2.00  (thin)
 Apr 11           2      2.00  (thin)
@@ -65,12 +65,12 @@ May 11           4      2.00  (thin)
 May 29           4      2.00  (thin)
 May 30           4      2.00  (thin)
 May 31           4      2.00  (thin)
-Jun 15           4      2.00  (thin)
-Jun 16           4      2.00  (thin)
-Jun 17           4      2.00  (thin)
-Jun 18           4      2.00  (thin)
-Jun 19           4      2.00  (thin)
-Jun 20           4      2.00  (thin)
+Jun 15           3      2.00  (thin)
+Jun 16           2      2.00  (thin)
+Jun 17           1      2.00  (thin)
+Jun 18           1      2.00  (thin)
+Jun 19           2      2.00  (thin)
+Jun 20           3      2.00  (thin)
 
 == Assists (baseline no baseline) ==
 Bucket           n     Value
@@ -126,7 +126,7 @@ Jun 18           0            (thin)
 Jun 19           0            (thin)
 Jun 20           0            (thin)
 
-== Player damage (baseline 25484.80) ==
+== Player damage (baseline 25484.80, 3 without a baseline left out) ==
 Bucket           n     Value
 Apr 1            1  20111.00  (thin)
 Apr 11           2  20110.50  (thin)
@@ -137,12 +137,12 @@ May 11           4  20107.50  (thin)
 May 29           4  20106.50  (thin)
 May 30           4  20105.50  (thin)
 May 31           4  20104.50  (thin)
-Jun 15           4  20128.50  (thin)
-Jun 16           4  20152.50  (thin)
-Jun 17           4  20176.50  (thin)
-Jun 18           4  20176.25  (thin)
-Jun 19           4  20151.00  (thin)
-Jun 20           4  20125.75  (thin)
+Jun 15           3  20104.00  (thin)
+Jun 16           2  20103.50  (thin)
+Jun 17           1  20103.00  (thin)
+Jun 18           1  20102.00  (thin)
+Jun 19           2  20101.50  (thin)
+Jun 20           3  20101.00  (thin)
 
 == Obj damage (baseline no baseline) ==
 Bucket           n     Value

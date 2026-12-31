@@ -6,8 +6,10 @@
 pub mod ability_order;
 pub mod bought_against;
 pub mod deaths;
+pub mod family;
 pub mod items;
 pub mod laning;
+pub mod mix;
 pub mod num;
 pub mod recurring;
 pub mod sessions;
@@ -15,6 +17,7 @@ pub mod trends;
 
 use serde::Serialize;
 
+use mix::BaselineSize;
 use num::{fmean, stdev};
 
 /// The confidence-aware verdict. A row is only "clear" when the 95% interval excludes
@@ -40,6 +43,15 @@ impl Verdict {
         matches!(self, Verdict::LeaningStrength | Verdict::LeaningWeakness)
     }
 
+    /// A clear call that didn't hold up among many (`family`).
+    pub fn unconfirmed(self) -> Self {
+        match self {
+            Verdict::ClearStrength => Verdict::LeaningStrength,
+            Verdict::ClearWeakness => Verdict::LeaningWeakness,
+            other => other,
+        }
+    }
+
     /// The same evidence for a metric where lower is better.
     pub fn flipped(self) -> Self {
         match self {
@@ -57,6 +69,13 @@ impl Verdict {
 #[serde(rename_all = "snake_case")]
 pub enum VerdictReason {
     ThinBaseline,
+    /// The baseline has the games, but one or two players supplied too many of them.
+    FewPlayers,
+    /// An item has its record in the field, but the hero has none to set it against.
+    NoHeroBaseline,
+    /// The player buys the item in nearly every game, so there are no games without it to
+    /// compare with.
+    AlwaysBought,
     /// The chosen comparison group (the bracket above) has no games for the row.
     NoComparison,
 }
@@ -85,20 +104,81 @@ pub const SHRINKAGE_K: f64 = 10.0;
 /// Wilson score interval for a win rate of `wins` out of `n`, as (low, high).
 /// With no games there is no information, so it is the whole of [0, 1].
 pub fn wilson_interval(wins: i64, n: i64, z: f64) -> (f64, f64) {
-    if n == 0 {
-        return (0.0, 1.0);
+    RateComparison::plain(wins, n, 0.0).interval(z)
+}
+
+/// A win rate and the rate it is compared with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RateComparison {
+    pub rate: f64,
+    pub baseline: f64,
+    games: i64,
+    /// How many games `rate` is worth in this comparison: `games`, unless the baseline
+    /// moves with it (`items::compare_item`).
+    weight: f64,
+}
+
+impl RateComparison {
+    /// Against a baseline that has nothing to do with these games.
+    pub fn plain(wins: i64, n: i64, baseline: f64) -> Self {
+        let rate = if n == 0 { 0.0 } else { wins as f64 / n as f64 };
+        RateComparison { rate, baseline, games: n, weight: n as f64 }
     }
-    let games = n as f64;
-    let p_hat = wins as f64 / games;
-    let z2 = z * z;
-    let denominator = 1.0 + z2 / games;
-    let center = (p_hat + z2 / (2.0 * games)) / denominator;
-    let halfwidth = (z / denominator) * (p_hat * (1.0 - p_hat) / games + z2 / (4.0 * games * games)).sqrt();
-    // With no wins the exact lower bound is 0, and with only wins the upper is 1, but
-    // float rounding lands a hair off. Pin them so callers can trust them.
-    let low = if wins == 0 { 0.0 } else { (center - halfwidth).max(0.0) };
-    let high = if wins == n { 1.0 } else { (center + halfwidth).min(1.0) };
-    (low, high)
+
+    /// The Wilson interval of the rate.
+    pub fn interval(&self, z: f64) -> (f64, f64) {
+        if self.weight == 0.0 {
+            return (0.0, 1.0);
+        }
+        let (rate, games, z2) = (self.rate, self.weight, z * z);
+        let denominator = 1.0 + z2 / games;
+        let center = (rate + z2 / (2.0 * games)) / denominator;
+        let halfwidth = (z / denominator) * (rate * (1.0 - rate) / games + z2 / (4.0 * games * games)).sqrt();
+        // With no wins the exact lower bound is 0, and with only wins the upper is 1, but
+        // float rounding lands a hair off. Pin them so callers can trust them.
+        let low = if rate == 0.0 { 0.0 } else { (center - halfwidth).max(0.0) };
+        let high = if rate == 1.0 { 1.0 } else { (center + halfwidth).min(1.0) };
+        (low, high)
+    }
+
+    /// Which side of the baseline the whole interval lies on: 1 above, -1 below, 0 neither.
+    fn side(&self, z: f64) -> i8 {
+        let (low, high) = self.interval(z);
+        i8::from(low > self.baseline) - i8::from(high < self.baseline)
+    }
+
+    /// Whether the rate differs from its baseline at confidence level `z`.
+    pub fn differs(&self, z: f64) -> bool {
+        self.side(z) != 0
+    }
+
+    /// Confidence-aware call. `population` is None when the baseline is not a sample of
+    /// other players, so its floor does not apply.
+    ///
+    /// - Below `VERDICT_FLOOR` games, or a population baseline that isn't solid
+    ///   (`BaselineSize`): not enough data.
+    /// - Clear when the 95% interval excludes the baseline.
+    /// - Leaning when only the 70% band excludes it.
+    ///
+    /// The shrunk rate needs no separate look: it lies between the rate and the baseline, so
+    /// it always agrees on the direction.
+    pub fn verdict(&self, population: Option<BaselineSize>) -> Verdict {
+        if self.games < VERDICT_FLOOR || baseline_too_small(population) {
+            return Verdict::NotEnoughData;
+        }
+        verdict_of(self.side(Z_CLEAR), self.side(Z_LEAN))
+    }
+}
+
+/// The verdict, given the side of the baseline that the 95% and the 70% interval lie on.
+fn verdict_of(clear: i8, leaning: i8) -> Verdict {
+    match (clear, leaning) {
+        (1, _) => Verdict::ClearStrength,
+        (-1, _) => Verdict::ClearWeakness,
+        (_, 1) => Verdict::LeaningStrength,
+        (_, -1) => Verdict::LeaningWeakness,
+        _ => Verdict::NotEnoughData,
+    }
 }
 
 /// Win rate shrunk toward the global rate: a Beta prior worth `k` games. The spec's
@@ -113,75 +193,53 @@ pub fn games_to_floor(n: i64) -> i64 {
     (VERDICT_FLOOR - n).max(0)
 }
 
-/// True when a population baseline exists but is below the floor. Zero games is "no
-/// baseline", not a thin one.
-pub fn baseline_is_thin(baseline_n: i64) -> bool {
-    0 < baseline_n && baseline_n < BASELINE_FLOOR
-}
-
-/// The floor check both verdicts share. None means the baseline is not a population
+/// The floor check all verdicts share. None means the baseline is not a population
 /// sample, so the floor does not apply.
-fn baseline_too_small(baseline_n: Option<i64>) -> bool {
-    baseline_n.is_some_and(|n| n < BASELINE_FLOOR)
+fn baseline_too_small(baseline: Option<BaselineSize>) -> bool {
+    baseline.is_some_and(|size| !size.is_solid())
 }
 
-/// Confidence-aware call for a win rate against a baseline rate.
+/// `RateComparison::verdict` for a plain win rate.
+pub fn verdict(wins: i64, n: i64, global_rate: f64, population: Option<BaselineSize>) -> Verdict {
+    RateComparison::plain(wins, n, global_rate).verdict(population)
+}
+
+/// The gap between two win rates, with its interval.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RateGap {
+    pub gap: f64,
+    pub low: f64,
+    pub high: f64,
+}
+
+impl RateGap {
+    /// Whether the two rates differ, whichever is higher.
+    pub fn is_clear(&self) -> bool {
+        self.low > 0.0 || self.high < 0.0
+    }
+}
+
+/// Win rate a minus win rate b, in two separate groups of games. None when either is below
+/// the floor.
 ///
-/// - Below `VERDICT_FLOOR` games, or a population baseline below `BASELINE_FLOOR`:
-///   not enough data.
-/// - Clear when the 95% Wilson interval excludes the baseline.
-/// - Leaning when only the 70% band excludes it AND the shrunk rate agrees on the
-///   direction, so a sample that shrinks back to the baseline stays muted.
-pub fn verdict(wins: i64, n: i64, global_rate: f64, baseline_n: Option<i64>) -> Verdict {
-    if n < VERDICT_FLOOR || baseline_too_small(baseline_n) {
-        return Verdict::NotEnoughData;
-    }
-    let (low, high) = wilson_interval(wins, n, Z_CLEAR);
-    if low > global_rate {
-        return Verdict::ClearStrength;
-    }
-    if high < global_rate {
-        return Verdict::ClearWeakness;
-    }
-    let (lean_low, lean_high) = wilson_interval(wins, n, Z_LEAN);
-    let adjusted = shrunk_rate(wins, n, global_rate, SHRINKAGE_K);
-    if lean_low > global_rate && adjusted > global_rate {
-        return Verdict::LeaningStrength;
-    }
-    if lean_high < global_rate && adjusted < global_rate {
-        return Verdict::LeaningWeakness;
-    }
-    Verdict::NotEnoughData
-}
-
-/// How cleanly two groups of games separate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SplitTier {
-    Clear,
-    Leaning,
-}
-
-/// Tier a two-group win-rate split: the interval-against-interval analogue of
-/// `verdict`, which compares an interval with a point. Clear when the 95% bands are
-/// disjoint, leaning when only the 70% bands are, None when they overlap or either
-/// side is below the floor. Which side is higher is the caller's to read.
-pub fn split_tier(wins_met: i64, n_met: i64, wins_notmet: i64, n_notmet: i64) -> Option<SplitTier> {
-    if n_met.min(n_notmet) < VERDICT_FLOOR {
+/// The interval is Newcombe's: each side contributes the distance from its rate to the
+/// Wilson bound facing the other, and the two are added as squares, as independent errors
+/// are. Asking instead that the two Wilson intervals don't touch adds them plainly, which
+/// is far too strict at 95% (it fires on 0.5% of splits with nothing behind them) and says
+/// nothing definite at 70%.
+pub fn rate_gap(wins_a: i64, n_a: i64, wins_b: i64, n_b: i64, z: f64) -> Option<RateGap> {
+    if n_a.min(n_b) < VERDICT_FLOOR {
         return None;
     }
-    let disjoint = |z| {
-        let (low_a, high_a) = wilson_interval(wins_met, n_met, z);
-        let (low_b, high_b) = wilson_interval(wins_notmet, n_notmet, z);
-        low_a >= high_b || low_b >= high_a
-    };
-    if disjoint(Z_CLEAR) {
-        Some(SplitTier::Clear)
-    } else if disjoint(Z_LEAN) {
-        Some(SplitTier::Leaning)
-    } else {
-        None
-    }
+    let (rate_a, rate_b) = (wins_a as f64 / n_a as f64, wins_b as f64 / n_b as f64);
+    let (low_a, high_a) = wilson_interval(wins_a, n_a, z);
+    let (low_b, high_b) = wilson_interval(wins_b, n_b, z);
+    let gap = rate_a - rate_b;
+    Some(RateGap {
+        gap,
+        low: gap - (rate_a - low_a).hypot(high_b - rate_b),
+        high: gap + (high_a - rate_a).hypot(rate_b - low_b),
+    })
 }
 
 // ── Continuous metrics ───────────────────────────────────────────────────────
@@ -258,8 +316,8 @@ pub fn mean_interval(values: &[f64], confidence: Confidence) -> Option<MeanInter
 ///
 /// There is no shrinkage check: pulling a mean toward the baseline always leaves it on
 /// the same side, so "shrinkage agrees on the direction" would change no verdict.
-pub fn mean_verdict(values: &[f64], baseline_mean: f64, baseline_n: Option<i64>) -> Verdict {
-    if (values.len() as i64) < VERDICT_FLOOR || baseline_too_small(baseline_n) {
+pub fn mean_verdict(values: &[f64], baseline_mean: f64, baseline: Option<BaselineSize>) -> Verdict {
+    if (values.len() as i64) < VERDICT_FLOOR || baseline_too_small(baseline) {
         return Verdict::NotEnoughData;
     }
     let side = |confidence| {
@@ -273,13 +331,13 @@ pub fn mean_verdict(values: &[f64], baseline_mean: f64, baseline_n: Option<i64>)
             }
         })
     };
-    match (side(Confidence::P95), side(Confidence::P70)) {
-        (1, _) => Verdict::ClearStrength,
-        (-1, _) => Verdict::ClearWeakness,
-        (_, 1) => Verdict::LeaningStrength,
-        (_, -1) => Verdict::LeaningWeakness,
-        _ => Verdict::NotEnoughData,
-    }
+    verdict_of(side(Confidence::P95), side(Confidence::P70))
+}
+
+/// How many standard errors a sample mean lies from its baseline. None without any spread.
+pub fn mean_t(values: &[f64], baseline_mean: f64) -> Option<f64> {
+    let spread = stdev(values).filter(|s| *s > 0.0)?;
+    Some((fmean(values)? - baseline_mean) * (values.len() as f64).sqrt() / spread)
 }
 
 // ── Digest priority ──────────────────────────────────────────────────────────

@@ -4,12 +4,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use serde::Serialize;
+use stats::mix::BaselineSize;
 use stats::num::round_to;
 use stats::{Confidence, Verdict, VerdictReason};
 
-use super::common::{METRIC_DP, empty_reason, games_needed, round_rate, thin_reason};
+use super::common::{METRIC_DP, empty_reason, games_needed, round_rate};
 use super::scoping::resolved;
-use crate::queries::metrics::{LANING_METRICS, MetricBaseline, MetricDef, MetricRow, MetricSum, PERF_METRICS};
+use crate::queries::field::{HeroCell, Matched, MetricBaseline, MetricField, count_cells};
+use crate::queries::metrics::{LANING_METRICS, MetricDef, MetricRow, PERF_METRICS};
 use crate::scope::Scope;
 use crate::{Ctx, Result, queries};
 
@@ -30,8 +32,11 @@ pub struct MetricFields {
     /// None as well when the interval is infinite, with a single game.
     pub ci_low: Option<f64>,
     pub ci_high: Option<f64>,
+    /// The field's mean, weighted to the player's own heroes and eras (`stats::mix`).
     pub baseline_mean: Option<f64>,
+    /// What that baseline is worth in games, and in equal players.
     pub baseline_games: i64,
+    pub baseline_players: Option<i64>,
     pub delta: Option<f64>,
     /// Good or bad, not above or below: it already accounts for the direction.
     pub verdict: Verdict,
@@ -39,6 +44,12 @@ pub struct MetricFields {
     /// The improvement digest's sort key.
     pub priority: Option<f64>,
     pub games_needed: Option<i64>,
+    /// Games on heroes that nobody else played here. They have nothing to be compared with,
+    /// so they are in neither mean.
+    pub left_out_games: i64,
+    /// For judging the metric again among many others (`stats::family`).
+    #[serde(skip)]
+    pub t: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -72,13 +83,12 @@ pub fn round_bound(bound: f64) -> Option<f64> {
     bound.is_finite().then(|| round_to(bound, METRIC_DP))
 }
 
-/// The continuous counterpart of `stat_fields`. `baseline_mean` over `baseline_games` is
-/// always a population sample, so a thin one withholds the verdict. Without one the
-/// fields are personal-only, with `empty_reason` saying why.
+/// The continuous counterpart of `StatFields`. The baseline is always a population sample,
+/// so a thin one withholds the verdict. Without one the fields are personal-only, with
+/// `empty_reason` saying why.
 pub fn metric_fields(
     values: &[f64],
-    baseline_mean: Option<f64>,
-    baseline_games: i64,
+    baseline: Option<(f64, BaselineSize)>,
     higher_is_better: bool,
     empty_reason: Option<VerdictReason>,
 ) -> MetricFields {
@@ -90,29 +100,57 @@ pub fn metric_fields(
         ci_high: interval.and_then(|i| round_bound(i.high)),
         baseline_mean: None,
         baseline_games: 0,
+        baseline_players: None,
         delta: None,
         verdict: Verdict::NotEnoughData,
         verdict_reason: empty_reason,
         priority: None,
         games_needed: None,
+        left_out_games: 0,
+        t: None,
     };
-    let Some(baseline_mean) = baseline_mean.filter(|_| baseline_games > 0) else { return fields };
+    let Some((baseline_mean, size)) = baseline else { return fields };
 
-    let verdict = stats::mean_verdict(values, baseline_mean, Some(baseline_games));
+    let verdict = stats::mean_verdict(values, baseline_mean, Some(size));
     fields.baseline_mean = Some(round_to(baseline_mean, METRIC_DP));
-    fields.baseline_games = baseline_games;
+    fields.baseline_games = size.games;
+    fields.baseline_players = size.players;
     fields.delta = interval.map(|i| round_to(i.mean - baseline_mean, METRIC_DP));
     fields.verdict = if higher_is_better { verdict } else { verdict.flipped() };
-    fields.verdict_reason = thin_reason(baseline_games);
+    fields.verdict_reason = size.thin_reason();
     fields.priority = stats::mean_priority(values, baseline_mean).map(round_rate);
-    fields.games_needed = games_needed(fields.games, baseline_games);
+    fields.games_needed = games_needed(fields.games, size);
+    fields.t = stats::mean_t(values, baseline_mean);
     fields
+}
+
+/// The games on both sides of one comparison: the player's values and the baseline matched
+/// to them. Values on heroes without a baseline are dropped, unless that is all of them.
+pub struct MatchedSample {
+    pub values: Vec<f64>,
+    pub matched: Option<Matched>,
+    pub left_out: i64,
+}
+
+impl MatchedSample {
+    pub fn new(known: &[(HeroCell, f64)], field: &MetricField<'_>) -> Self {
+        let matched = field.matched(&count_cells(known.iter().map(|(cell, _)| *cell)));
+        let compared = |cell: &HeroCell| matched.as_ref().is_none_or(|matched| matched.covers(cell.group));
+        let values: Vec<f64> = known.iter().filter(|(cell, _)| compared(cell)).map(|(_, value)| *value).collect();
+        MatchedSample { left_out: (known.len() - values.len()) as i64, values, matched }
+    }
+
+    pub fn fields(&self, higher_is_better: bool, empty_reason: Option<VerdictReason>) -> MetricFields {
+        let baseline = self.matched.as_ref().map(|matched| (matched.mean, matched.size));
+        let fields = metric_fields(&self.values, baseline, higher_is_better, empty_reason);
+        MetricFields { left_out_games: self.left_out, ..fields }
+    }
 }
 
 /// The matches of one row: how many, and each metric's known values.
 struct Sample {
     games: i64,
-    values: Vec<Vec<f64>>,
+    values: Vec<Vec<(HeroCell, f64)>>,
 }
 
 impl Sample {
@@ -123,26 +161,23 @@ impl Sample {
     fn add(&mut self, row: &MetricRow) {
         self.games += 1;
         for (known, value) in self.values.iter_mut().zip(&row.values) {
-            known.extend(value);
+            known.extend(value.map(|value| (row.cell, value)));
         }
     }
 
     fn into_row(
         self,
         metrics: &[MetricDef],
+        fields: &[MetricField<'_>],
         scope: RowScope,
         hero: HeroRef,
-        baseline: impl Fn(usize) -> MetricSum,
         empty_reason: Option<VerdictReason>,
     ) -> MetricsRow {
-        let entries = metrics.iter().zip(&self.values).enumerate().map(|(i, (metric, values))| {
-            let field = baseline(i);
-            MetricEntry {
-                key: metric.key,
-                label: metric.label,
-                higher_is_better: metric.higher_is_better,
-                fields: metric_fields(values, field.mean(), field.games, metric.higher_is_better, empty_reason),
-            }
+        let entries = metrics.iter().zip(fields).zip(&self.values).map(|((metric, field), known)| MetricEntry {
+            key: metric.key,
+            label: metric.label,
+            higher_is_better: metric.higher_is_better,
+            fields: MatchedSample::new(known, field).fields(metric.higher_is_better, empty_reason),
         });
         MetricsRow { scope, hero, games: self.games, metrics: entries.collect() }
     }
@@ -161,15 +196,14 @@ fn continuous_rows(
     let mut by_hero: BTreeMap<i64, Sample> = BTreeMap::new();
     for row in personal {
         overall.add(row);
-        by_hero.entry(row.hero_id).or_insert_with(|| Sample::new(metrics.len())).add(row);
+        by_hero.entry(row.cell.group).or_insert_with(|| Sample::new(metrics.len())).add(row);
     }
-    let played: Vec<i64> = by_hero.keys().copied().collect();
+    let fields: Vec<MetricField<'_>> = (0..metrics.len()).map(|metric| baseline.metric(metric)).collect();
     let empty = empty_reason(scope);
 
     let mut rows = Vec::new();
     if overall.games > 0 {
-        let field = |metric| baseline.pooled(&played, metric);
-        rows.push(overall.into_row(metrics, RowScope::Overall, HeroRef::default(), field, empty));
+        rows.push(overall.into_row(metrics, &fields, RowScope::Overall, HeroRef::default(), empty));
     }
     let names = queries::hero_names(ctx.conn)?;
     let images = queries::hero_images(ctx.conn)?;
@@ -178,8 +212,7 @@ fn continuous_rows(
     heroes.sort_by_cached_key(|(name, ..)| name.to_lowercase());
     for (name, id, sample) in heroes {
         let hero = HeroRef { hero_id: Some(id), hero_name: Some(name), hero_image_url: image_of(&images, id) };
-        let field = |metric| baseline.pooled(&[id], metric);
-        rows.push(sample.into_row(metrics, RowScope::Hero, hero, field, empty));
+        rows.push(sample.into_row(metrics, &fields, RowScope::Hero, hero, empty));
     }
     Ok(rows)
 }

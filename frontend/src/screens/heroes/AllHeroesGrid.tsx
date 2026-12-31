@@ -1,4 +1,5 @@
 import { useMatchups } from '../../api/queries'
+import { BaselineCoverageNote } from '../../components/BaselineCoverageNote'
 import { NoDataYet } from '../../components/NoDataYet'
 import { QueryBoundary } from '../../components/QueryBoundary'
 import { useBaselineGroup } from '../../scope/comparison'
@@ -30,6 +31,7 @@ export function AllHeroesGrid({
       <QueryBoundary query={matchups}>
         {(rows) => (rows.length === 0 ? <MatchupsEmpty /> : <MatchupTable rows={rows} baselineName={name} />)}
       </QueryBoundary>
+      <BaselineCoverageNote scope={scope} kind="matchups" />
     </div>
   )
 }

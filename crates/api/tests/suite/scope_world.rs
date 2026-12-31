@@ -18,7 +18,7 @@ use serde_json::Value;
 use stats::trends::TRENDS_WINDOW_DEFAULT;
 
 use crate::habits::{add_hero, own_account};
-use crate::world::{World, json};
+use crate::world::{World, json, one_of_many};
 
 pub const ME: i64 = 1;
 /// The opponent in every match.
@@ -65,6 +65,7 @@ pub fn next_match_id(world: &World) -> i64 {
 
 pub fn play(world: &World, game: Game<'_>) -> i64 {
     let id = next_match_id(world);
+    let player = if game.account == FIELD { one_of_many(FIELD, id) } else { game.account };
     let transaction = world.db.unchecked_transaction().unwrap();
     world.exec(
         "INSERT INTO matches(match_id, start_time, duration_s, game_mode, winning_team, era_id,
@@ -72,7 +73,7 @@ pub fn play(world: &World, game: Game<'_>) -> i64 {
          VALUES (?, ?, 1800, ?, ?, ?, ?, ?, '{}', ?)",
         params![id, game.start, game.mode, i64::from(!game.won), game.era, game.badge, game.badge, game.start],
     );
-    for (slot, account, hero, won) in [(1, game.account, MY_HERO, game.won), (2, ENEMY, ENEMY_HERO, !game.won)] {
+    for (slot, account, hero, won) in [(1, player, MY_HERO, game.won), (2, ENEMY, ENEMY_HERO, !game.won)] {
         world.exec(
             "INSERT INTO match_players(match_id, player_slot, account_id, hero_id, team, lane, kills, deaths,
                                        net_worth, won)
@@ -88,7 +89,7 @@ pub fn play(world: &World, game: Game<'_>) -> i64 {
     world.exec(
         "INSERT INTO match_item_purchases(match_id, player_slot, account_id, item_id, purchase_time_s)
          VALUES (?, 1, ?, ?, 600)",
-        params![id, game.account, ITEM],
+        params![id, player, ITEM],
     );
     world.exec("INSERT INTO kill_events(match_id, game_time_s, victim_slot, killer_slot) VALUES (?, 90, 1, 2)", [id]);
     transaction.commit().unwrap();

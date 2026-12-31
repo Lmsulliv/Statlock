@@ -32,10 +32,23 @@ export function verdictLabel(
   gamesNeeded?: number | null,
 ): string {
   if (reason === 'thin_baseline') return 'Too few baseline games'
+  if (reason === 'few_players') return 'Too few other players'
+  if (reason === 'always_bought') return 'Too few games without it'
+  if (reason === 'no_hero_baseline') return 'No comparison yet'
   if (reason === 'no_comparison' || gamesNeeded === null) return 'No comparison'
   if (verdict === 'not_enough_data' && games < VERDICT_FLOOR)
     return `Not enough games yet: ${games} of ${VERDICT_FLOOR}`
   return VERDICT_LABEL[verdict]
+}
+
+// The reasons a wider scope or more games with it would not obviously fix.
+export const REASON_TIP = {
+  few_players:
+    'Most of the baseline here comes from a handful of other players, so it says more about them than about the field.',
+  always_bought:
+    'To see what an item adds, we compare your games with it and without it. You have fewer than 5 without it at this scope.',
+  no_hero_baseline:
+    'We don’t have the other players’ overall record on this hero yet, so we can’t tell what the item adds for them.',
 }
 
 // For a row with no baseline games at all. When that is because there is no bracket
@@ -73,13 +86,15 @@ export const INTERVAL_TIP = `${GLOSSARY.interval.meaning} The dashed line marks 
 // `games` defaults to Infinity so a caller without a sample count still gets a
 // sensible sentence and never claims "too few games". A thin or missing baseline is
 // explained by thinBaselineNote or NO_COMPARISON_TIP instead. `gamesNeeded` is the
-// server's count, for rows that have one, and `sample` says which games count ("on
+// server's count, for rows that have one, `amongMany` marks the digest, whose entries were
+// picked from hundreds of comparisons, and `sample` says which games count ("on
 // Haze", "against Lash").
 export function verdictTip(
   verdict: Verdict,
   games: number = Infinity,
   gamesNeeded?: number | null,
   sample?: string,
+  amongMany = false,
 ): string {
   switch (verdict) {
     case 'clear_strength':
@@ -87,6 +102,8 @@ export function verdictTip(
       return 'The whole range sits on one side of the baseline, so luck alone is unlikely to explain the gap.'
     case 'leaning_strength':
     case 'leaning_weakness':
+      if (amongMany)
+        return 'Your number is off the baseline, but not by enough to rule out luck across everything this page compares: a hint, not a firm call.'
       return 'Your number is off the baseline, but the range still touches it: a hint, not a firm call.'
     default:
       if (games < VERDICT_FLOOR)

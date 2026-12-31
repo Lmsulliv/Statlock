@@ -5,12 +5,12 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use serde::Serialize;
-use stats::Verdict;
+use stats::{VERDICT_FLOOR, Verdict};
 
-use super::digest::{DigestLists, ascending};
+use super::digest::{DigestLists, ascending, family};
 use crate::queries::metrics::personal_performance;
 use crate::scope::Scope;
-use crate::service::metrics::{HeroRef, MetricEntry, MetricsRow, laning, performance};
+use crate::service::metrics::{HeroRef, MetricEntry, MetricFields, MetricsRow, laning, performance};
 use crate::{Ctx, Result};
 
 /// The screen a habit comes from. Both have a `denies` and a `last_hits`.
@@ -73,34 +73,40 @@ fn group_of<'a>(groups: &'a mut Vec<HabitGroup>, hero: &HeroRef) -> &'a mut Habi
 }
 
 /// One group per hero with at least one entry. The rows pooled over heroes are left out:
-/// a habit is always about one hero.
-pub(super) fn habits(ctx: &Ctx<'_>, scope: &Scope, hero_id: Option<i64>) -> Result<Vec<HabitGroup>> {
+/// a habit is always about one hero. Also how many metrics were compared to find them.
+pub(super) fn habits(ctx: &Ctx<'_>, scope: &Scope, hero_id: Option<i64>) -> Result<(Vec<HabitGroup>, usize)> {
     let performance = performance(ctx, scope)?;
     let mut summary_heroes: HashSet<i64> = HashSet::new();
     if performance.provisional {
         let matches = personal_performance(ctx.conn, scope)?;
-        summary_heroes.extend(matches.iter().filter(|row| row.provisional).map(|row| row.hero_id));
+        summary_heroes.extend(matches.iter().filter(|row| row.provisional).map(|row| row.cell.group));
     }
 
-    let mut groups: Vec<HabitGroup> = Vec::new();
-    let mut collect = |report: Report, rows: Vec<MetricsRow>| {
-        for row in rows {
-            let Some(row_hero) = row.hero.hero_id.filter(|id| hero_id.is_none_or(|wanted| wanted == *id)) else {
-                continue;
-            };
-            for metric in row.metrics {
-                let verdict = metric.fields.verdict;
-                if verdict == Verdict::NotEnoughData || metric.fields.games < scope.min_games {
-                    continue;
-                }
-                let group = group_of(&mut groups, &row.hero);
-                group.provisional |= report == Report::Performance && summary_heroes.contains(&row_hero);
-                group.lists.add(verdict, HabitEntry { metric, report, hero: row.hero.clone() });
-            }
+    let mut tested: Vec<HabitEntry> = Vec::new();
+    for (report, rows) in [(Report::Performance, performance.rows), (Report::Laning, laning(ctx, scope)?)] {
+        let of_hero = |row: &MetricsRow| row.hero.hero_id.is_some_and(|id| hero_id.is_none_or(|wanted| wanted == id));
+        for row in rows.into_iter().filter(of_hero) {
+            let metrics = row.metrics.into_iter().filter(|metric| is_tested(&metric.fields, scope));
+            tested.extend(metrics.map(|metric| HabitEntry { metric, report, hero: row.hero.clone() }));
         }
-    };
-    collect(Report::Performance, performance.rows);
-    collect(Report::Laning, laning(ctx, scope)?);
+    }
+
+    let (compared, family) = (tested.len(), family(tested.len()));
+    let mut groups: Vec<HabitGroup> = Vec::new();
+    for mut habit in tested {
+        let fields = &mut habit.metric.fields;
+        if !fields.t.is_some_and(|t| family.confirms_mean(t, fields.games)) {
+            fields.verdict = fields.verdict.unconfirmed();
+        }
+        let verdict = fields.verdict;
+        if verdict == Verdict::NotEnoughData {
+            continue;
+        }
+        let group = group_of(&mut groups, &habit.hero);
+        group.provisional |= habit.report == Report::Performance
+            && habit.hero.hero_id.is_some_and(|hero_id| summary_heroes.contains(&hero_id));
+        group.lists.add(verdict, habit);
+    }
 
     for group in &mut groups {
         group.lists.confirmed_weaknesses.sort_by(by_priority);
@@ -108,5 +114,10 @@ pub(super) fn habits(ctx: &Ctx<'_>, scope: &Scope, hero_id: Option<i64>) -> Resu
         group.lists.watch_list.sort_by(by_priority);
     }
     groups.sort_by(by_top_weakness);
-    Ok(groups)
+    Ok((groups, compared))
+}
+
+/// Whether there was a verdict to be had, in a sample the digest accepts.
+fn is_tested(fields: &MetricFields, scope: &Scope) -> bool {
+    fields.games >= VERDICT_FLOOR.max(scope.min_games) && fields.t.is_some() && fields.verdict_reason.is_none()
 }

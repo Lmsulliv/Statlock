@@ -1569,6 +1569,7 @@ a.btn {
 /* Gold dashed reference, matching the Performance baseline marker (never a
    verdict color, so it reads as a reference rather than a good/bad signal). */
 .sparkline-baseline {
+  fill: none;
   stroke: var(--baseline);
   stroke-width: 1;
   stroke-dasharray: 3 3;

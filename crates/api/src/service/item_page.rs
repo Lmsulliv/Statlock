@@ -12,12 +12,13 @@ use tracker::time::parse_instant;
 use super::common::round_rate;
 use super::items::{
     BuyRateFields, Coverage, EmptyReason, ItemNames, ItemRow, RankBracket, buy_rate_fields, cached_baseline_item_stats,
-    comparison_reason, coverage, decades, item_row, no_population_reason, population_rate, rank_bracket, round_time,
-    tier_names_when,
+    cached_buy_rate_brackets, comparison_reason, coverage, decades, item_row, no_population_reason, population_rate,
+    rank_bracket, round_time, tier_names_when,
 };
 use super::ranks::{seasons_of_eras, tier_names};
 use super::scoping::{EraSpan, drop_account_settings, eras_with_ends, resolve_scope, resolved, with_window};
 use crate::queries::items::{BuyCount, Component, ItemPopulation, ItemReference, Played};
+use crate::queries::stored::StoredEras;
 use crate::scope::{GAME_MODE_NORMAL, NoComparison, Scope, is_full_range};
 use crate::{Ctx, Error, Result, item_notes, queries};
 
@@ -161,10 +162,11 @@ pub fn cached_baseline_item_population(
     snapshot_id: i64,
     item_id: i64,
 ) -> Result<Arc<ItemPopulation>> {
-    let key =
-        format!("{:?}", ("item_population", snapshot_id, item_id, scope.baseline_era_ids(), scope.baseline_badges()));
+    let eras = StoredEras::of(ctx.conn, scope)?;
+    let key = format!("{:?}", ("item_population", snapshot_id, item_id, &eras, scope.baseline_badges()));
     ctx.caches.snapshot.get_or_load(ctx.conn, key, || {
-        Ok(queries::items::baseline_item_population(ctx.conn, scope, snapshot_id, item_id)?)
+        let brackets = (*cached_buy_rate_brackets(ctx, scope, snapshot_id)?).clone();
+        Ok(queries::items::baseline_item_population(ctx.conn, brackets, snapshot_id, item_id)?)
     })
 }
 
@@ -443,20 +445,20 @@ pub fn item_use(ctx: &Ctx<'_>, scope: &Scope, item_id: i64) -> Result<Option<Ite
         let count = population.counts.heroes.get(&played.hero_id).copied().unwrap_or(unknown);
         let item = if played.item.games > 0 {
             let baseline = cached_baseline_item_stats(ctx, &scope, played.hero_id, snapshot)?;
-            Some(item_row(&scope, &played.item, baseline.get(&item_id), &names))
+            Some(item_row(&scope, &played.item, played.hero, &baseline, &names))
         } else {
             None
         };
         rows.push(HeroUse {
             hero: heroes.get(played.hero_id),
-            hero_games: played.hero_games,
-            mine: buy_rate_fields(played.item.games, played.hero_games),
+            hero_games: played.hero.games,
+            mine: buy_rate_fields(played.item.games, played.hero.games),
             population_buy_rate: population_rate(count).map(round_rate),
             population_games: count.games,
             item,
         });
     }
-    let games = personal.iter().map(|played| played.hero_games).sum();
+    let games = personal.iter().map(|played| played.hero.games).sum();
     let buyers = personal.iter().map(|played| played.item.games).sum();
     Ok(Some(ItemUse { reason: None, mine: buy_rate_fields(buyers, games), games, heroes: rows }))
 }

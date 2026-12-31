@@ -59,11 +59,6 @@ pub fn baseline_time_clause(scope: &Scope, alias: &str) -> Sql {
     id_in(scope.baseline_era_ids(), &format!("{alias}.era_id"))
 }
 
-/// The eras to sum on the STORED baseline side. All-time is its own stored row, era 0.
-pub fn stored_baseline_era_ids(scope: &Scope) -> Vec<i64> {
-    scope.baseline_era_ids().map_or_else(|| vec![0], <[i64]>::to_vec)
-}
-
 /// The personal badge filter. `team_column` is the player's team and `badge_table` the
 /// alias with average_badge_team0/1. Summary rows in v_account_matches have no badge, so
 /// a narrowed range leaves them out.

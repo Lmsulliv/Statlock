@@ -4,6 +4,7 @@ import type { TrendMetric, TrendPoint } from '../../api/types'
 import { NumberField } from '../../components/NumberField'
 import { ProvisionalBadge } from '../../components/ProvisionalBadge'
 import { dotIndexes } from '../../components/chartDots'
+import { LeftOutNote, mostLeftOut } from '../../components/LeftOutNote'
 import { NoDataYet } from '../../components/NoDataYet'
 import { QueryBoundary } from '../../components/QueryBoundary'
 import { VerdictBadge } from '../../components/VerdictBadge'
@@ -37,7 +38,8 @@ export function TrendsSection({ scope }: { scope: Scope }) {
         same stats as the Overall view but tracked match by match. Toggle a rolling
         average over your last N games to smooth the noise, or calendar buckets to
         compare week against week. The gold dashed line is the reference — your
-        overall win rate, or the field's average for a metric. Thin windows can't
+        overall win rate, or the field's average on the heroes you played at that point,
+        so it moves when your heroes do. Thin windows can't
         say much, so they grey out rather than swing the line on luck.
       </p>
 
@@ -57,6 +59,7 @@ export function TrendsSection({ scope }: { scope: Scope }) {
                   <MetricCard key={m.key} metric={m} baselineName={name} />
                 ))}
               </div>
+              <LeftOutNote games={mostLeftOut(data.metrics)} />
             </>
           )
         }
@@ -128,14 +131,15 @@ function TrendsControls({
   )
 }
 
+const baselineAt = (m: TrendMetric, p: TrendPoint) => p.baseline ?? m.baseline
+
 // Linear y-axis for a metric's sparkline, from its finite point values and the
 // baseline. Pure layout (the API owns the statistics). Confidence bounds are left
 // out on purpose: a wide t-interval would squash the trend the sparkline exists
 // to show. Padded, with a unit-window fallback when everything collapses.
 function domainFor(m: TrendMetric): { min: number; max: number } {
   const xs = m.points
-    .map((p) => p.value)
-    .concat(m.baseline)
+    .flatMap((p) => [p.value, baselineAt(m, p)])
     .filter((x): x is number => x !== null && Number.isFinite(x))
   if (xs.length === 0) return { min: 0, max: 1 }
   const min = Math.min(...xs)
@@ -241,12 +245,23 @@ function Sparkline({ metric }: { metric: TrendMetric }) {
   })
   if (run.length > 0) segments.push(run.join(' '))
 
-  const baseY = metric.baseline !== null && Number.isFinite(metric.baseline) ? y(metric.baseline) : null
+  // Each point has its own reference, so this line can move too. With one point it spans
+  // the chart, or there would be nothing to see.
+  const reference = points.flatMap((p, i) => {
+    const value = baselineAt(metric, p)
+    return value === null ? [] : [{ x: x(i), y: y(value) }]
+  })
+  const drawn = reference.length === 1
+    ? [PAD_X, W - PAD_X].map((edge) => ({ x: edge, y: reference[0].y }))
+    : reference
 
   return (
     <svg className="sparkline" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${metric.label} over time`}>
-      {baseY !== null && (
-        <line className="sparkline-baseline" x1={PAD_X} y1={baseY} x2={W - PAD_X} y2={baseY} />
+      {drawn.length > 0 && (
+        <polyline
+          className="sparkline-baseline"
+          points={drawn.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+        />
       )}
       {segments.map((pts, i) => (
         <polyline key={i} className="sparkline-line" points={pts} />

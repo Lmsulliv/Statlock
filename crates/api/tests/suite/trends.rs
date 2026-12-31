@@ -9,7 +9,7 @@ use stats::trends::TRENDS_WINDOW_DEFAULT;
 use stats::{VERDICT_FLOOR, Verdict, VerdictReason};
 
 use crate::habits::{add_hero, own_account};
-use crate::world::{World, json};
+use crate::world::{World, json, one_of_many};
 
 const ME: i64 = 1;
 const POP: i64 = 2;
@@ -38,7 +38,7 @@ fn seeded() -> World {
                     "INSERT INTO match_players(match_id, player_slot, account_id, hero_id, team, won, net_worth,
                                                deaths)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    params![id, slot, account, WRAITH, slot - 1, won, net_worth, deaths],
+                    params![id, slot, one_of_many(account, id), WRAITH, slot - 1, won, net_worth, deaths],
                 );
             }
         }
@@ -146,7 +146,7 @@ fn add_field_games(world: &World, games: i64) {
         world.exec(
             "INSERT INTO match_players(match_id, player_slot, account_id, hero_id, team, won, net_worth, deaths)
              VALUES (?, 1, ?, ?, 0, 1, 2000, 6)",
-            [id, POP, WRAITH],
+            [id, one_of_many(POP, id), WRAITH],
         );
     }
 }

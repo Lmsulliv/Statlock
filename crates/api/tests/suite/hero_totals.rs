@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use crate::world::World;
-use api::queries::items::{Bracket, BuyCount, ItemBuyCounts, baseline_buy_counts};
+use api::queries::items::{Bracket, BuyCount, ItemBuyCounts, baseline_buy_counts, buy_rate_brackets};
+use api::queries::stored::StoredEras;
 use api::scope::Scope;
 use stats::BASELINE_FLOOR;
 use stats::items::{RankStatus, buy_rate, coverage_share, rank_status};
@@ -37,7 +38,9 @@ fn add_buyers(world: &World, item: i64, era: i64, badge_min: i64, buyers: i64) {
 }
 
 fn buy_counts(world: &World, scope: Scope) -> ItemBuyCounts {
-    baseline_buy_counts(&world.db, &scope, 1, ITEM).unwrap()
+    let eras = StoredEras::of(&world.db, &scope).unwrap();
+    let brackets = buy_rate_brackets(&world.db, &scope, &eras, 1).unwrap();
+    baseline_buy_counts(&world.db, brackets, 1, ITEM).unwrap()
 }
 
 fn bracket(era_id: i64, badge_min: i64) -> Bracket {

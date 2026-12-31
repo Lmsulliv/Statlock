@@ -139,3 +139,25 @@ describe('not enough games on matchup and item rows', () => {
     expect(screen.queryByText(/Not enough games/)).toBeNull()
   })
 })
+
+describe('what a row is compared with', () => {
+  it('explains the rate expected with an item', async () => {
+    render(<MemoryRouter><ItemTable rows={[item({
+      hero_games: 80, hero_winrate: 0.6, field_winrate: 0.55, field_winrate_without: 0.5, global_rate: 0.62,
+    })]} /></MemoryRouter>)
+    await userEvent.hover(within(bodyRow()).getByText('60%'))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'You win 60% of your 80 games on this hero. Other players win 55.0% with this item and ' +
+        '50.0% without it, so 62.0% is expected of you with it.')
+  })
+
+  it('names the games a matchup leaves out', () => {
+    render(<MatchupTable rows={[matchup({ left_out_games: 3 })]} />)
+    expect(screen.getByText(/are left out: Lash 3\./)).toBeInTheDocument()
+  })
+
+  it('says nothing when every game counts', () => {
+    render(<MatchupTable rows={[matchup({ left_out_games: 0 })]} />)
+    expect(screen.queryByText(/left out/)).not.toBeInTheDocument()
+  })
+})

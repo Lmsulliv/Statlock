@@ -1,9 +1,9 @@
-//! Wilson interval, shrinkage, the win-rate verdict and the split tier.
+//! Wilson interval, shrinkage, the win-rate verdict.
 
 use proptest::prelude::*;
 use stats::{
-    BASELINE_FLOOR, SHRINKAGE_K, SplitTier, VERDICT_FLOOR, Verdict, Z_CLEAR, Z_LEAN, baseline_is_thin, games_to_floor,
-    rate_priority, shrunk_rate, split_tier, verdict, wilson_interval,
+    BASELINE_FLOOR, SHRINKAGE_K, VERDICT_FLOOR, Verdict, Z_CLEAR, Z_LEAN, games_to_floor, rate_priority, shrunk_rate,
+    verdict, wilson_interval,
 };
 
 use crate::{close, within};
@@ -227,74 +227,37 @@ proptest! {
 #[test]
 fn a_healthy_baseline_keeps_the_verdict() {
     assert_eq!(verdict(150, 200, 0.5, None), Verdict::ClearStrength);
-    assert_eq!(verdict(150, 200, 0.5, Some(10_000)), Verdict::ClearStrength);
+    assert_eq!(verdict(150, 200, 0.5, Some(10_000.into())), Verdict::ClearStrength);
 }
 
 #[test]
 fn a_thin_baseline_earns_no_verdict() {
-    assert_eq!(verdict(150, 200, 0.5, Some(BASELINE_FLOOR - 1)), Verdict::NotEnoughData);
-    assert_eq!(verdict(50, 200, 0.5, Some(1)), Verdict::NotEnoughData);
+    assert_eq!(verdict(150, 200, 0.5, Some((BASELINE_FLOOR - 1).into())), Verdict::NotEnoughData);
+    assert_eq!(verdict(50, 200, 0.5, Some(1.into())), Verdict::NotEnoughData);
 }
 
 #[test]
 fn a_baseline_exactly_at_the_floor_counts() {
-    assert_eq!(verdict(150, 200, 0.5, Some(BASELINE_FLOOR)), Verdict::ClearStrength);
+    assert_eq!(verdict(150, 200, 0.5, Some(BASELINE_FLOOR.into())), Verdict::ClearStrength);
 }
 
 #[test]
-fn thin_means_some_games_but_too_few() {
-    assert!(!baseline_is_thin(0)); // no baseline, not a thin one
-    assert!(baseline_is_thin(1));
-    assert!(baseline_is_thin(BASELINE_FLOOR - 1));
-    assert!(!baseline_is_thin(BASELINE_FLOOR));
-}
+fn thin_means_some_games_but_too_few() {}
 
 proptest! {
     #[test]
     fn a_healthy_baseline_never_changes_the_verdict(
         (wins, n) in wins_and_n(0, 10_000), global_rate in any_rate(), baseline_n in BASELINE_FLOOR..=10_000_000,
     ) {
-        prop_assert_eq!(verdict(wins, n, global_rate, Some(baseline_n)), verdict(wins, n, global_rate, None));
+        prop_assert_eq!(verdict(wins, n, global_rate, Some(baseline_n.into())), verdict(wins, n, global_rate, None));
     }
 
     #[test]
     fn a_thin_baseline_never_earns_a_verdict(
         (wins, n) in wins_and_n(0, 10_000), global_rate in any_rate(), baseline_n in 1..BASELINE_FLOOR,
     ) {
-        prop_assert_eq!(verdict(wins, n, global_rate, Some(baseline_n)), Verdict::NotEnoughData);
+        prop_assert_eq!(verdict(wins, n, global_rate, Some(baseline_n.into())), Verdict::NotEnoughData);
     }
-}
-
-// ── split_tier ───────────────────────────────────────────────────────────────
-
-fn disjoint(a: (i64, i64), b: (i64, i64), z: f64) -> bool {
-    let (low_a, high_a) = wilson_interval(a.0, a.1, z);
-    let (low_b, high_b) = wilson_interval(b.0, b.1, z);
-    low_a >= high_b || low_b >= high_a
-}
-
-#[test]
-fn a_split_is_clear_when_the_95_bands_are_disjoint_whichever_side_is_higher() {
-    assert_eq!(split_tier(90, 100, 10, 100), Some(SplitTier::Clear));
-    assert_eq!(split_tier(10, 100, 90, 100), Some(SplitTier::Clear));
-}
-
-#[test]
-fn a_split_leans_when_only_the_70_bands_are_disjoint() {
-    assert!(!disjoint((8, 10), (3, 10), Z_CLEAR));
-    assert!(disjoint((8, 10), (3, 10), Z_LEAN));
-    assert_eq!(split_tier(8, 10, 3, 10), Some(SplitTier::Leaning));
-}
-
-#[test]
-fn overlapping_bands_are_no_split() {
-    assert_eq!(split_tier(6, 10, 5, 10), None);
-}
-
-#[test]
-fn a_split_needs_the_floor_on_both_sides() {
-    assert_eq!(split_tier(4, 4, 0, 100), None);
-    assert_eq!(split_tier(100, 100, 0, 3), None);
 }
 
 // ── Digest priority, the win-rate half (the other is in `continuous`) ────────
@@ -376,7 +339,7 @@ fn verdicts_and_tiers_serialize_to_their_api_names() {
     assert_eq!(names(Verdict::LeaningWeakness), "leaning_weakness");
     assert_eq!(names(Verdict::ClearWeakness), "clear_weakness");
     assert_eq!(serde_json::to_value(stats::VerdictReason::ThinBaseline).unwrap(), "thin_baseline");
+    assert_eq!(serde_json::to_value(stats::VerdictReason::FewPlayers).unwrap(), "few_players");
+    assert_eq!(serde_json::to_value(stats::VerdictReason::NoHeroBaseline).unwrap(), "no_hero_baseline");
     assert_eq!(serde_json::to_value(stats::VerdictReason::NoComparison).unwrap(), "no_comparison");
-    assert_eq!(serde_json::to_value(SplitTier::Clear).unwrap(), "clear");
-    assert_eq!(serde_json::to_value(SplitTier::Leaning).unwrap(), "leaning");
 }

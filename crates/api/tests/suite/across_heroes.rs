@@ -71,6 +71,13 @@ fn field_games(w: &SmallWorld, hero: i64, early: i64, late: i64) {
     });
 }
 
+/// The field on the two heroes I play besides Haze and Ivy: always dead early on Wraith and
+/// never on Abrams, ten games each.
+fn field_on_wraith_and_abrams(w: &SmallWorld) {
+    field_games(w, WRAITH, 10, 0);
+    field_games(w, ABRAMS, 0, 10);
+}
+
 fn unanalyzed_game(w: &SmallWorld, id: i64, hero: i64) {
     w.summary_game(id, hero, Some(4), Some(30_000), 1800);
 }
@@ -116,6 +123,7 @@ fn six_games_on_four_heroes_are_pooled() {
     let w = four_hero_world();
     field_games(&w, HAZE, 20, 10);
     field_games(&w, IVY, 10, 10);
+    field_on_wraith_and_abrams(&w);
     six_games_on_four_heroes(&w);
 
     let got = block(&w).unwrap();
@@ -124,8 +132,10 @@ fn six_games_on_four_heroes_are_pooled() {
     let rows = performance_rows(&w);
     let expected = ["deaths", "net_worth_per_min"].map(|key| metric(&rows, None, key).clone());
     assert_eq!(got.metrics, expected);
+    // Haze is half of my games and the others a sixth each, so the field's 30, 20, 10 and 10
+    // games are worth 1 / (1/4/30 + 1/36/20 + 1/36/10 + 1/36/10) = 65.
     for metric in &got.metrics {
-        assert_eq!((metric.fields.games, metric.fields.baseline_games), (6, 50));
+        assert_eq!((metric.fields.games, metric.fields.baseline_games), (6, 65));
         assert!(metric.fields.ci_low.is_some() && metric.fields.ci_high.is_some());
     }
 
@@ -134,8 +144,25 @@ fn six_games_on_four_heroes_are_pooled() {
     assert_eq!((share.games, share.games_with), (6, 4));
     assert_eq!(share.rate, Some(round_to(4.0 / 6.0, 4)));
     assert_eq!((share.ci_low, share.ci_high), (round_to(low, 4), round_to(high, 4)));
-    assert_eq!((share.baseline_rate, share.baseline_games), (Some(0.6), 50));
-    assert_eq!(share.games_needed, Some(0));
+    assert_eq!((share.baseline_rate, share.baseline_games), (Some(0.5833), 65)); // 3/6 of 2/3, 1/6 each of 1/2, 1 and 0
+    assert_eq!((share.left_out_games, share.games_needed), (0, Some(0)));
+}
+
+/// Nobody else plays Wraith or Abrams here, so those two games are in neither the share nor
+/// the averages, and the count says so.
+#[test]
+fn a_hero_nobody_else_plays_is_left_out_of_both_sides() {
+    let w = four_hero_world();
+    field_games(&w, HAZE, 20, 10);
+    field_games(&w, IVY, 10, 10);
+    six_games_on_four_heroes(&w);
+    let got = block(&w).unwrap();
+    assert_eq!(got.games, 6);
+    let share = got.early_deaths.unwrap();
+    assert_eq!((share.games, share.games_with, share.left_out_games), (4, 3, 2));
+    for metric in &got.metrics {
+        assert_eq!((metric.fields.games, metric.fields.left_out_games), (4, 2));
+    }
 }
 
 #[test]
@@ -193,7 +220,9 @@ fn fewer_early_deaths_than_the_field_is_the_strength() {
     // I never die early and the field nearly always does, then the reverse.
     for (my_death, field_early, verdict) in [(LATE, 27, Verdict::ClearStrength), (EARLY, 3, Verdict::ClearWeakness)] {
         let w = four_hero_world();
-        field_games(&w, HAZE, field_early, BASELINE_FLOOR - field_early);
+        for hero in [HAZE, IVY, WRAITH, ABRAMS] {
+            field_games(&w, hero, field_early, BASELINE_FLOOR - field_early);
+        }
         for hero in SIX_GAMES {
             play(&w, hero, &[my_death]);
         }
@@ -221,6 +250,8 @@ fn a_thin_baseline_gives_no_verdict() {
 fn all_provisional_games_leave_the_share_absent_not_zero() {
     let w = four_hero_world();
     field_games(&w, HAZE, 20, 10);
+    field_games(&w, IVY, 10, 10);
+    field_on_wraith_and_abrams(&w);
     for (id, hero) in (1..).zip(SIX_GAMES) {
         unanalyzed_game(&w, id, hero);
     }
@@ -332,7 +363,7 @@ fn thin_hero_rows_say_how_many_games_are_missing() {
     assert_eq!(needed(Some(HAZE)), Some(VERDICT_FLOOR - 2));
     assert_eq!(needed(Some(IVY)), None);
     assert_eq!(needed(Some(WRAITH)), None);
-    assert_eq!(needed(None), Some(0)); // 6 games pooled
+    assert_eq!(needed(None), Some(VERDICT_FLOOR - 4)); // Wraith has nothing to be compared with
 
     let records = hero_records(&w.world.ctx(), &Scope::default()).unwrap().heroes;
     let mut missing: Vec<_> = records.iter().map(|hero| (hero.hero_id, hero.games_needed)).collect();
@@ -367,6 +398,8 @@ fn laning_rows_carry_the_count_too() {
 fn selecting_a_hero_leaves_the_block_unchanged() {
     let w = four_hero_world();
     field_games(&w, HAZE, 20, 10);
+    field_games(&w, IVY, 10, 10);
+    field_on_wraith_and_abrams(&w);
     six_games_on_four_heroes(&w);
     let narrowed = w.digest_for(&Scope::default(), Some(IVY)).across_heroes;
     assert!(narrowed.is_some());
@@ -377,6 +410,8 @@ fn selecting_a_hero_leaves_the_block_unchanged() {
 fn no_bracket_above_shows_personal_numbers_without_a_baseline() {
     let w = four_hero_world();
     field_games(&w, HAZE, 20, 10);
+    field_games(&w, IVY, 10, 10);
+    field_on_wraith_and_abrams(&w);
     six_games_on_four_heroes(&w);
     let (plain, above) = (block(&w).unwrap(), w.digest_for(&above_me(), None).across_heroes.unwrap());
 
