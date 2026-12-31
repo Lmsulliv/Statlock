@@ -174,19 +174,34 @@ fn bin(result: &DeathPatterns, minute: i64) -> &DeathBin {
 
 #[test]
 fn dying_less_than_the_field_is_a_strength() {
-    let result = patterns(&timeline_world(), Some(1));
+    let world = timeline_world();
+    add_kill(&world, 10, Some(2), 1, Some(130));
+    let result = patterns(&world, Some(1));
     assert_eq!(result.games, 6);
     let minute2 = bin(&result, 2);
-    assert_eq!((minute2.deaths, minute2.fields.mean, minute2.fields.baseline_mean), (0, Some(0.0), Some(1.0)));
+    assert_eq!((minute2.deaths, minute2.fields.mean, minute2.fields.baseline_mean), (1, Some(0.17), Some(1.0)));
     assert_eq!(minute2.fields.verdict, Verdict::ClearStrength);
 }
 
 #[test]
 fn dying_more_than_the_field_is_a_weakness() {
-    let result = patterns(&timeline_world(), Some(1));
+    let world = timeline_world();
+    add_kill(&world, 10, Some(2), 1, Some(650));
+    let result = patterns(&world, Some(1));
     let minute10 = bin(&result, 10);
-    assert_eq!((minute10.deaths, minute10.fields.mean, minute10.fields.baseline_mean), (6, Some(1.0), Some(0.0)));
+    assert_eq!((minute10.deaths, minute10.fields.mean, minute10.fields.baseline_mean), (7, Some(1.17), Some(0.0)));
     assert_eq!(minute10.fields.verdict, Verdict::ClearWeakness);
+}
+
+/// Six games that all went the same way don't say how much they vary.
+#[test]
+fn a_minute_where_every_game_was_alike_has_no_verdict() {
+    let result = patterns(&timeline_world(), Some(1));
+    for (minute, mean) in [(2, 0.0), (10, 1.0)] {
+        let fields = &bin(&result, minute).fields;
+        assert_eq!((fields.mean, fields.ci_low, fields.ci_high), (Some(mean), None, None), "minute {minute}");
+        assert_eq!(fields.verdict, Verdict::NotEnoughData, "minute {minute}");
+    }
 }
 
 #[test]

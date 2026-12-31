@@ -18,6 +18,7 @@ pub struct AccountResult {
     pub won: bool,
     /// Only known from a summary.
     pub provisional: bool,
+    pub in_scope: bool,
 }
 
 impl Timed for AccountResult {
@@ -30,32 +31,48 @@ impl Decided for AccountResult {
     fn won(&self) -> bool {
         self.won
     }
+
+    fn in_scope(&self) -> bool {
+        self.in_scope
+    }
 }
 
-/// The account's scoped results, oldest first, on one hero if given. `full_only` leaves
-/// out summaries, for a caller whose other numbers can't see them. A match with an
-/// unknown result is always dropped, so that it never counts as a loss.
-pub fn account_results(
-    conn: &Connection,
-    scope: &Scope,
-    my_hero_id: Option<i64>,
-    full_only: bool,
-) -> Rows<Vec<AccountResult>> {
+/// ALL the account's results, oldest first and in every game mode, each marked with
+/// whether the scope selects it. Sittings need them all: a filtered list would restart
+/// one at every game it hides. A match with an unknown result is dropped, so that it
+/// never counts as a loss.
+pub fn account_history(conn: &Connection, scope: &Scope) -> Rows<Vec<AccountResult>> {
+    // COALESCE, because a summary has no era or badge to match a narrowed scope with.
     let mut sql = Sql::new(
-        "SELECT mp.start_time, mp.won, mp.source = 'summary' FROM v_account_matches mp \
-         WHERE mp.account_id = ? AND mp.game_mode = ? AND mp.won IS NOT NULL",
+        "SELECT mp.start_time, mp.won, mp.source = 'summary', COALESCE(mp.game_mode = ?",
+        [scope.game_mode.clone().into()],
+    );
+    sql.push(time_clause(scope, "mp")).push(badge_clause(scope, "mp.team", "mp")).push(Sql::new(
+        ", 0) FROM v_account_matches mp WHERE mp.account_id = ? AND mp.won IS NOT NULL \
+         ORDER BY mp.start_time ASC, mp.match_id ASC",
+        [scope.account_id.into()],
+    ));
+    query_all(conn, &sql.text, &sql.params, |row| {
+        Ok(AccountResult {
+            at: get_instant(row, "start_time")?,
+            won: row.get(1)?,
+            provisional: row.get(2)?,
+            in_scope: row.get(3)?,
+        })
+    })
+}
+
+/// Whether each scoped match with full metadata was won, on one hero if given.
+pub fn full_results(conn: &Connection, scope: &Scope, my_hero_id: Option<i64>) -> Rows<Vec<bool>> {
+    let mut sql = Sql::new(
+        "SELECT mp.won FROM v_account_matches mp \
+         WHERE mp.account_id = ? AND mp.game_mode = ? AND mp.won IS NOT NULL AND mp.source = 'full'",
         [scope.account_id.into(), scope.game_mode.clone().into()],
     );
-    if full_only {
-        sql.push_text(" AND mp.source = 'full'");
-    }
     sql.push(time_clause(scope, "mp"))
         .push(badge_clause(scope, "mp.team", "mp"))
-        .push(id_in(my_hero_id.as_ref().map(std::slice::from_ref), "mp.hero_id"))
-        .push_text(" ORDER BY mp.start_time ASC, mp.match_id ASC");
-    query_all(conn, &sql.text, &sql.params, |row| {
-        Ok(AccountResult { at: get_instant(row, "start_time")?, won: row.get(1)?, provisional: row.get(2)? })
-    })
+        .push(id_in(my_hero_id.as_ref().map(std::slice::from_ref), "mp.hero_id"));
+    query_all(conn, &sql.text, &sql.params, |row| row.get(0))
 }
 
 /// The heroes the account played in this game mode, whatever the rest of the scope says.

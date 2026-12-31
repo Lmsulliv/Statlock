@@ -26,3 +26,25 @@ pub fn laning_mark(stats: &[Value]) -> Option<&Value> {
     }
     latest.map(|(_, snapshot)| snapshot)
 }
+
+// ── Splits at lane end ───────────────────────────────────────────────────────
+// Whether a value of mine meets a condition, given the field's mean on that hero. None
+// when it can't be told, and then the match belongs on neither side of the split.
+
+/// The most lane deaths that still count as a clean lane.
+pub const CLEAN_LANE_MAX_DEATHS: u32 = 1;
+
+/// Net worth at or above the field's.
+pub fn won_lane(net_worth: f64, field: Option<f64>) -> Option<bool> {
+    field.map(|field| net_worth >= field)
+}
+
+/// At most `CLEAN_LANE_MAX_DEATHS` lane deaths, whatever the field does.
+pub fn clean_lane(lane_deaths: f64, _field: Option<f64>) -> Option<bool> {
+    Some(lane_deaths <= f64::from(CLEAN_LANE_MAX_DEATHS))
+}
+
+/// More last hits than the field.
+pub fn last_hit_lead(last_hits: f64, field: Option<f64>) -> Option<bool> {
+    field.map(|field| last_hits > field)
+}

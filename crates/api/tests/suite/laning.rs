@@ -6,6 +6,7 @@ use api::scope::Scope;
 use api::service::metrics::{MetricFields, MetricsRow, RowScope, laning};
 use rusqlite::params;
 use stats::Verdict;
+use stats::laning::LANE_END_S;
 
 use crate::habits::{WHEN, add_hero, own_account};
 use crate::world::World;
@@ -112,6 +113,22 @@ fn a_hero_only_i_play_has_no_baseline() {
     let nw = fields(&rows(&seeded()), Some(SOLO), "net_worth");
     assert!(nw.mean.is_some());
     assert_eq!((nw.baseline_mean, nw.verdict), (None, Verdict::NotEnoughData));
+}
+
+/// The last snapshot of a five-minute game is not the end of laning, for me or the field.
+#[test]
+fn a_game_that_ended_before_the_mark_is_left_out() {
+    let world = seeded();
+    for (id, duration) in [(9000, LANE_END_S - 1), (9001, LANE_END_S)] {
+        add_match(&world, id);
+        world.exec("UPDATE matches SET duration_s = ? WHERE match_id = ?", [duration, id]);
+        for (slot, account) in [(1, ME), (2, POP)] {
+            add_player(&world, id, slot, account, WRAITH, slot - 1, None);
+            add_snapshot(&world, id, slot, 1000, 5);
+        }
+    }
+    let nw = fields(&rows(&world), Some(WRAITH), "net_worth");
+    assert_eq!((nw.games, nw.baseline_games), (7, 6 * POP_COPIES + 1));
 }
 
 #[test]

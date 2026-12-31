@@ -13,6 +13,7 @@ const DAY: i64 = 24 * HOUR;
 struct Match {
     at: DateTime<Utc>,
     won: bool,
+    in_scope: bool,
 }
 
 impl Timed for Match {
@@ -25,12 +26,16 @@ impl Decided for Match {
     fn won(&self) -> bool {
         self.won
     }
+
+    fn in_scope(&self) -> bool {
+        self.in_scope
+    }
 }
 
 /// A win this many seconds after noon on 2026-06-15.
 fn at(seconds: i64) -> Match {
     let start = Utc.with_ymd_and_hms(2026, 6, 15, 12, 0, 0).unwrap();
-    Match { at: start + TimeDelta::seconds(seconds), won: true }
+    Match { at: start + TimeDelta::seconds(seconds), won: true, in_scope: true }
 }
 
 /// One sitting from a string of results such as "WLLW".
@@ -126,6 +131,27 @@ fn a_streak_does_not_carry_into_the_next_session() {
 #[test]
 fn no_sessions_give_no_streaks() {
     assert!(by_loss_streak::<Match>(&[], LOSS_STREAK_CAP).is_empty());
+}
+
+// ── Games outside the scope ──────────────────────────────────────────────────
+
+/// A sitting where a lowercase result is a game outside the scope.
+fn mixed_sitting(results: &str) -> Vec<Match> {
+    let one = |c: char| Match { won: c.eq_ignore_ascii_case(&'W'), in_scope: c.is_ascii_uppercase(), ..at(0) };
+    results.chars().map(one).collect()
+}
+
+#[test]
+fn games_outside_the_scope_hold_their_place_but_are_not_counted() {
+    let sitting = mixed_sitting("wLlW");
+    assert_eq!(by_session_index(&[&sitting], SESSION_INDEX_CAP), [bucket(2, 1, 0), bucket(4, 1, 1)]);
+    // The loss outside the scope still adds to the streak before the last game.
+    assert_eq!(by_loss_streak(&[&sitting], LOSS_STREAK_CAP), [bucket(0, 1, 0), bucket(2, 1, 1)]);
+}
+
+#[test]
+fn a_win_outside_the_scope_ends_a_streak() {
+    assert_eq!(by_loss_streak(&[&mixed_sitting("LLwL")], LOSS_STREAK_CAP), [bucket(0, 2, 0), bucket(1, 1, 0)]);
 }
 
 // ── current_run_start: the "Since I came back" window ────────────────────────

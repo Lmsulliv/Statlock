@@ -338,20 +338,19 @@ fn each_hero_is_judged_against_its_own_field() {
 // ── Scenario 49: order, and the other two kinds left alone ───────────────────
 
 #[test]
-fn entries_are_ordered_by_priority_with_nulls_last() {
+fn entries_are_ordered_by_priority() {
     let w = SmallWorld::new();
     w.field(HAZE, &[("kills", 5), ("assists", 5), ("player_damage", 9000)]);
     // Player damage has by far the largest raw gap but the smallest one relative to its
-    // own spread. Kills never vary, so they have no spread to divide by.
+    // own spread. Kills never vary, so they earn no verdict and no entry.
     let damage = [2000, 8000, 3000, 7000, 4000, 6000];
     w.mine(HAZE, &[("kills", &[1; 6]), ("assists", &LOW), ("player_damage", &damage)]);
 
     let habits = w.digest().digest.habits;
     let weak = &habits[0].lists.confirmed_weaknesses;
-    assert_eq!(weak.iter().map(|e| e.metric.key).collect::<Vec<_>>(), ["assists", "player_damage", "kills"]);
+    assert_eq!(weak.iter().map(|e| e.metric.key).collect::<Vec<_>>(), ["assists", "player_damage"]);
     let priority: Vec<Option<f64>> = weak.iter().map(|e| e.metric.fields.priority).collect();
     assert!(priority[0] > priority[1] && priority[1] > Some(0.0), "{priority:?}");
-    assert_eq!(priority[2], None);
 }
 
 #[test]

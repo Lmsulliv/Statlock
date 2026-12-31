@@ -1,7 +1,7 @@
 //! Tilt: win rates by position in a session and by loss streak. The grouping itself is
 //! tested in the stats crate.
 
-use api::scope::Scope;
+use api::scope::{DateWindow, Scope};
 use api::service::tilt::{Tilt, tilt};
 use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use rusqlite::params;
@@ -31,12 +31,16 @@ fn seeded() -> World {
 }
 
 fn add_session(world: &World, first_id: i64, start: DateTime<Utc>, results: &str) {
+    add_session_in(world, "1", first_id, start, results);
+}
+
+fn add_session_in(world: &World, game_mode: &str, first_id: i64, start: DateTime<Utc>, results: &str) {
     for (i, result) in (0..).zip(results.chars()) {
         let (id, at, won) = (first_id + i, to_iso(start + TimeDelta::minutes(6 * i)), result == 'W');
         world.exec(
             "INSERT INTO matches(match_id, start_time, duration_s, game_mode, winning_team, raw_json, ingested_at)
-             VALUES (?, ?, 1800, '1', ?, '{}', ?)",
-            params![id, at, !won, at],
+             VALUES (?, ?, 1800, ?, ?, '{}', ?)",
+            params![id, at, game_mode, !won, at],
         );
         world.exec(
             "INSERT INTO match_players(match_id, player_slot, account_id, hero_id, team, won)
@@ -88,6 +92,40 @@ fn buckets_are_compared_with_the_accounts_own_rate() {
         assert!(row.get(key).is_some(), "{key}");
     }
     assert_eq!((&row["global_rate"], &row["index"], &row["capped"]), (&j!(0.2727), &j!(1), &j!(false)));
+}
+
+/// Three Street Brawl losses, then two Normal games six minutes later: one sitting,
+/// whichever mode is on screen.
+#[test]
+fn games_outside_the_scope_still_make_the_sitting() {
+    let world = World::empty();
+    add_hero(&world, HERO, "Wraith");
+    own_account(&world, ME);
+    let noon = Utc.with_ymd_and_hms(2026, 6, 15, 12, 0, 0).unwrap();
+    add_session_in(&world, "4", 1000, noon, "LLL");
+    add_session(&world, 2000, noon + TimeDelta::minutes(18), "WL");
+    add_session_in(&world, "4", 3000, noon + TimeDelta::days(1), "W"); // a sitting with no Normal game
+
+    let result = tilt_of(&world);
+    let positions: Vec<_> = result.by_session_index.iter().map(|row| (row.index, row.bucket.games)).collect();
+    let streaks: Vec<_> = result.by_loss_streak.iter().map(|row| (row.streak, row.bucket.games)).collect();
+    assert_eq!(positions, [(4, 1), (5, 1)]);
+    assert_eq!(streaks, [(0, 1), (3, 1)]);
+    assert_eq!((result.sessions, result.overall.games, result.overall.wins), (1, 2, 1));
+}
+
+/// A date window that opens in the middle of a sitting doesn't restart it.
+#[test]
+fn a_window_does_not_restart_a_sitting() {
+    let mut world = World::empty();
+    add_hero(&world, HERO, "Wraith");
+    own_account(&world, ME);
+    let late = Utc.with_ymd_and_hms(2026, 6, 14, 23, 50, 0).unwrap();
+    add_session(&world, 1000, late, "LLLL"); // 23:50, 23:56, 00:02, 00:08
+    world.now = Utc.with_ymd_and_hms(2026, 7, 15, 12, 0, 0).unwrap(); // so 30 days start on June 15
+    let scope = Scope { date_window: Some(DateWindow::Last30Days), ..Scope::default() };
+    let result = tilt(&world.ctx(), &scope).unwrap();
+    assert_eq!(result.by_session_index.iter().map(|row| row.index).collect::<Vec<_>>(), [3, 4]);
 }
 
 #[test]

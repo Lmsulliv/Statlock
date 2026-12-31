@@ -29,6 +29,12 @@ impl Timed for DateTime<Utc> {
 /// A match with a result.
 pub trait Decided: Timed {
     fn won(&self) -> bool;
+
+    /// Whether the match is counted. One that isn't still holds its place in the sitting
+    /// and feeds the streak: it was played, whatever the viewer filters on.
+    fn in_scope(&self) -> bool {
+        true
+    }
 }
 
 /// Split matches, ordered oldest first, into sessions. A new one starts whenever the
@@ -74,8 +80,8 @@ pub const LOSS_STREAK_CAP: i64 = 3;
 
 /// Counts by position within a session: 1 is the first game of a sitting.
 pub fn by_session_index<T: Decided>(sessions: &[&[T]], cap: i64) -> Vec<Bucket> {
-    let games = sessions.iter().flat_map(|s| s.iter().zip(1..).map(|(m, position)| (position, m.won())));
-    bucketed(games, cap)
+    let games = sessions.iter().flat_map(|s| s.iter().zip(1..));
+    bucketed(games.filter(|(m, _)| m.in_scope()).map(|(m, position)| (position, m.won())), cap)
 }
 
 /// Counts by the number of losses in a row right before a game, within its session. 0
@@ -85,7 +91,9 @@ pub fn by_loss_streak<T: Decided>(sessions: &[&[T]], cap: i64) -> Vec<Bucket> {
     for session in sessions {
         let mut streak = 0;
         for m in *session {
-            games.push((streak, m.won())); // the streak BEFORE this game's result
+            if m.in_scope() {
+                games.push((streak, m.won())); // the streak BEFORE this game's result
+            }
             streak = if m.won() { 0 } else { streak + 1 };
         }
     }

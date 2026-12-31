@@ -7,7 +7,7 @@ use stats::sessions::{
 
 use super::common::{Baseline, StatFields, round_rate, stat_fields};
 use super::scoping::resolved;
-use crate::queries::results::{AccountResult, account_results};
+use crate::queries::results::account_history;
 use crate::scope::Scope;
 use crate::{Ctx, Result};
 
@@ -20,9 +20,9 @@ pub struct OwnRecord {
 }
 
 impl OwnRecord {
-    pub fn of(results: &[AccountResult]) -> Self {
-        let games = results.len() as i64;
-        let wins = results.iter().filter(|result| result.won).count() as i64;
+    /// From whether each match was won.
+    pub fn of(results: impl IntoIterator<Item = bool>) -> Self {
+        let (games, wins) = results.into_iter().fold((0, 0), |(n, wins), won| (n + 1, wins + i64::from(won)));
         OwnRecord { games, wins, winrate: (games > 0).then(|| round_rate(wins as f64 / games as f64)) }
     }
 
@@ -64,6 +64,7 @@ pub struct Tilt {
     pub by_session_index: Vec<SessionIndexRow>,
     pub by_loss_streak: Vec<LossStreakRow>,
     pub overall: OwnRecord,
+    /// Sittings with at least one scoped match.
     pub sessions: usize,
     pub session_gap_hours: f64,
     pub provisional: bool,
@@ -82,14 +83,16 @@ fn streak_label(bucket: &Bucket) -> String {
 }
 
 /// How the account does later in a sitting, and after losses, against its usual self.
-/// Summaries count: a result and a time are all this needs.
+/// Summaries count: a result and a time are all this needs. Positions and streaks come
+/// from everything the account played; the scope only picks which games are counted.
 pub fn tilt(ctx: &Ctx<'_>, scope: &Scope) -> Result<Tilt> {
-    let results = match resolved(ctx, scope)? {
-        Some(scope) => account_results(ctx.conn, &scope, None, false)?,
+    let history = match resolved(ctx, scope)? {
+        Some(scope) => account_history(ctx.conn, &scope)?,
         None => Vec::new(),
     };
-    let sessions = group_sessions(&results, SESSION_GAP_S);
-    let overall = OwnRecord::of(&results);
+    let sessions = group_sessions(&history, SESSION_GAP_S);
+    let scoped = || history.iter().filter(|result| result.in_scope);
+    let overall = OwnRecord::of(scoped().map(|result| result.won));
     let judged = |bucket: &Bucket, label: String| TiltBucket {
         capped: bucket.capped,
         games: bucket.games,
@@ -106,9 +109,9 @@ pub fn tilt(ctx: &Ctx<'_>, scope: &Scope) -> Result<Tilt> {
             .iter()
             .map(|b| LossStreakRow { streak: b.value, bucket: judged(b, streak_label(b)) })
             .collect(),
-        sessions: sessions.len(),
+        sessions: sessions.iter().filter(|session| session.iter().any(|result| result.in_scope)).count(),
         session_gap_hours: SESSION_GAP_S as f64 / 3600.0,
-        provisional: results.iter().any(|result| result.provisional),
+        provisional: scoped().any(|result| result.provisional),
         overall,
     })
 }

@@ -209,7 +209,8 @@ pub fn baseline_performance(conn: &Connection, scope: &Scope, my_hero_ids: &[i64
 // ── Laning ───────────────────────────────────────────────────────────────────
 
 /// Lane-end snapshots with their player and match. A match without one has no row, so it
-/// drops out instead of counting as 0.
+/// drops out instead of counting as 0. A game shorter than the mark has one, from before
+/// the lane ended, so both readers also ask for `LANE_END_S`, as early deaths do.
 const LANING_FROM: &str = " FROM laning_stats ls \
      JOIN match_players mp ON mp.match_id = ls.match_id AND mp.player_slot = ls.player_slot \
      JOIN matches m ON m.match_id = ls.match_id";
@@ -227,7 +228,7 @@ pub fn personal_laning_outcomes(conn: &Connection, scope: &Scope) -> Rows<Vec<La
     let mut sql = Sql::new(
         format!(
             "SELECT mp.hero_id, mp.won, {}{LANING_FROM} \
-             WHERE mp.account_id = ? AND m.game_mode = ? AND m.duration_s > 0",
+             WHERE mp.account_id = ? AND m.game_mode = ? AND m.duration_s >= {LANE_END_S}",
             select_list(&*LANING_METRICS, "")
         ),
         [scope.account_id.into(), scope.game_mode.clone().into()],
@@ -251,7 +252,7 @@ pub fn personal_laning(conn: &Connection, scope: &Scope) -> Rows<Vec<MetricRow>>
 /// Everyone else's means at the lane-end mark.
 pub fn baseline_laning(conn: &Connection, scope: &Scope, my_hero_ids: &[i64]) -> Rows<MetricBaseline> {
     let mut population = Sql::new(
-        format!("{LANING_FROM} WHERE mp.account_id != ? AND m.game_mode = ? AND m.duration_s > 0"),
+        format!("{LANING_FROM} WHERE mp.account_id != ? AND m.game_mode = ? AND m.duration_s >= {LANE_END_S}"),
         [scope.account_id.into(), scope.game_mode.clone().into()],
     );
     population.push(baseline_time_clause(scope, "m")).push(baseline_badge_clause(scope, "mp.team", "m"));

@@ -197,8 +197,7 @@ pub enum Confidence {
 }
 
 // Two-sided Student-t critical values for 1 to 30 degrees of freedom (n - 1, the
-// number of values free to vary once the mean is fixed). Beyond 30 the normal z is
-// within about 0.05, the textbook crossover.
+// number of values free to vary once the mean is fixed). Beyond 30 they are computed.
 const T_95: [f64; 30] = [
     12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228, 2.201, 2.179, 2.160, 2.145, 2.131, 2.120,
     2.110, 2.101, 2.093, 2.086, 2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042,
@@ -213,7 +212,16 @@ fn t_critical(degrees: usize, confidence: Confidence) -> f64 {
         Confidence::P95 => (&T_95, Z_CLEAR),
         Confidence::P70 => (&T_70, Z_LEAN),
     };
-    table.get(degrees - 1).copied().unwrap_or(z)
+    table.get(degrees - 1).copied().unwrap_or_else(|| t_from_z(z, degrees as f64))
+}
+
+/// The Student-t critical value from the normal one: the first two correction terms of
+/// the standard series (Abramowitz & Stegun 26.7.5). Good to 0.001 above 30 degrees of
+/// freedom, where plain z would still be up to 4% too small.
+fn t_from_z(z: f64, degrees: f64) -> f64 {
+    let first = (z.powi(3) + z) / 4.0;
+    let second = (5.0 * z.powi(5) + 16.0 * z.powi(3) + 3.0 * z) / 96.0;
+    z + first / degrees + second / degrees.powi(2)
 }
 
 /// A sample mean with its confidence interval.
@@ -230,11 +238,12 @@ pub struct MeanInterval {
 /// Theorem gives for these per-match metrics at the sample sizes shown. Not for win
 /// rate: a 0/1 outcome is binomial, so use `wilson_interval`.
 ///
-/// One value says nothing about spread, so its interval is all of (-inf, inf). An
-/// empty sample has no mean and gives None.
+/// One value says nothing about spread, so its interval is all of (-inf, inf). Neither do
+/// equal values: five games without a death would otherwise give a zero-width interval,
+/// certainty from the least informative sample. An empty sample has no mean and gives None.
 pub fn mean_interval(values: &[f64], confidence: Confidence) -> Option<MeanInterval> {
     let mean = fmean(values)?;
-    let Some(spread) = stdev(values) else {
+    let Some(spread) = stdev(values).filter(|spread| *spread != 0.0) else {
         return Some(MeanInterval { mean, low: f64::NEG_INFINITY, high: f64::INFINITY });
     };
     let n = values.len();
@@ -244,7 +253,8 @@ pub fn mean_interval(values: &[f64], confidence: Confidence) -> Option<MeanInter
 
 /// Confidence-aware call for a continuous mean against a baseline mean: `verdict`'s
 /// tiers with t-intervals. "Strength" means ABOVE the baseline; whether higher is good
-/// is the caller's call (`Verdict::flipped`).
+/// is the caller's call (`Verdict::flipped`). A sample without any spread has an unbounded
+/// interval, so it never earns one.
 ///
 /// There is no shrinkage check: pulling a mean toward the baseline always leaves it on
 /// the same side, so "shrinkage agrees on the direction" would change no verdict.

@@ -57,8 +57,9 @@ fn one_value_is_total_ignorance_about_the_spread() {
 }
 
 #[test]
-fn equal_values_collapse_to_a_point() {
-    assert_eq!(interval95(&[7.0; 5]), MeanInterval { mean: 7.0, low: 7.0, high: 7.0 });
+fn equal_values_say_nothing_about_the_spread_either() {
+    let expected = MeanInterval { mean: 7.0, low: f64::NEG_INFINITY, high: f64::INFINITY };
+    assert_eq!(interval95(&[7.0; 5]), expected);
 }
 
 #[test]
@@ -67,21 +68,38 @@ fn the_70_band_is_narrower_than_the_95_band() {
     assert!(width(mean_interval(&values, Confidence::P70).unwrap()) < width(interval95(&values)));
 }
 
+/// The t critical value behind the interval of `n` values.
+fn multiplier(n: usize, confidence: Confidence) -> f64 {
+    let values: Vec<f64> = (0..n).map(|i| (i % 2) as f64).collect();
+    let i = mean_interval(&values, confidence).unwrap();
+    width(i) / 2.0 / (stdev(&values).unwrap() / (n as f64).sqrt())
+}
+
 /// 31 values is the last size with a table entry (30 degrees of freedom); from 32 on
-/// the normal z takes over.
+/// the value is computed. The expected ones are from published t tables.
 #[test]
-fn the_t_table_hands_over_to_z_after_30_degrees_of_freedom() {
-    let multiplier = |n: usize, confidence| {
-        let values: Vec<f64> = (0..n).map(|i| (i % 2) as f64).collect();
-        let i = mean_interval(&values, confidence).unwrap();
-        width(i) / 2.0 / (stdev(&values).unwrap() / (n as f64).sqrt())
-    };
+fn critical_values_match_the_published_ones() {
     assert!(close(multiplier(2, Confidence::P95), 12.706));
     assert!(close(multiplier(31, Confidence::P95), 2.042));
-    assert!(close(multiplier(32, Confidence::P95), Z_CLEAR));
+    for (n, published) in [(32, 2.040), (41, 2.021), (61, 2.000), (121, 1.980)] {
+        assert!(within(multiplier(n, Confidence::P95), published, 6e-4), "n = {n}");
+    }
     assert!(close(multiplier(2, Confidence::P70), 1.963));
     assert!(close(multiplier(31, Confidence::P70), 1.055));
-    assert!(close(multiplier(32, Confidence::P70), stats::Z_LEAN));
+    for (n, published) in [(41, 1.050), (61, 1.045), (121, 1.041)] {
+        assert!(within(multiplier(n, Confidence::P70), published, 6e-4), "n = {n}");
+    }
+}
+
+#[test]
+fn critical_values_only_fall_as_games_are_added() {
+    for confidence in [Confidence::P95, Confidence::P70] {
+        for n in 2..300 {
+            assert!(multiplier(n + 1, confidence) <= multiplier(n, confidence) + 1e-9, "n = {n}");
+        }
+    }
+    assert!(within(multiplier(20_001, Confidence::P95), Z_CLEAR, 1e-3));
+    assert!(within(multiplier(20_001, Confidence::P70), stats::Z_LEAN, 1e-3));
 }
 
 proptest! {
@@ -137,6 +155,17 @@ fn verdict_tiers() {
 fn a_sample_below_the_floor_never_earns_a_verdict() {
     assert_eq!(mean_verdict(&[100.0, 101.0, 99.0, 100.0], 0.0, None), Verdict::NotEnoughData);
     assert_eq!(mean_verdict(&[], 0.0, None), Verdict::NotEnoughData);
+}
+
+/// Five games without a death are not proof of never dying.
+#[test]
+fn a_sample_without_spread_never_earns_a_verdict() {
+    for values in [vec![0.0; 5], vec![3.0; 50]] {
+        for baseline in [-1.0, 0.5, 10.0] {
+            assert_eq!(mean_verdict(&values, baseline, Some(10_000)), Verdict::NotEnoughData, "{values:?}");
+        }
+    }
+    assert_eq!(mean_verdict(&[0.0, 0.0, 0.0, 0.0, 0.1], 5.0, None), Verdict::ClearWeakness);
 }
 
 #[test]

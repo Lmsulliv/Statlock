@@ -83,6 +83,7 @@ fn six_games_on_four_heroes(w: &SmallWorld) {
     play(w, IVY, &[EARLY]);
     play(w, WRAITH, &[EARLY]);
     play(w, ABRAMS, &[]);
+    w.exec("UPDATE match_players SET net_worth = net_worth + 100 * (match_id % 3) WHERE account_id = ?", [ME]);
 }
 
 const SIX_GAMES: [i64; 6] = [HAZE, HAZE, HAZE, IVY, WRAITH, ABRAMS];

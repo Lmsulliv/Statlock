@@ -6,7 +6,7 @@ use stats::recurring::{CoPlayer, MIN_CO_OCCURRENCE, split_recurring};
 use super::common::StatFields;
 use super::scoping::resolved;
 use super::tilt::OwnRecord;
-use crate::queries::results::{account_results, recurring_co_players};
+use crate::queries::results::{full_results, recurring_co_players};
 use crate::scope::Scope;
 use crate::{Ctx, Result, queries};
 
@@ -50,7 +50,7 @@ pub fn recurring_players(
 
     // Never lane-filtered: the in-lane toggle picks which co-players count, not which
     // matches I played. Full metadata only, because summaries don't know co-players.
-    out.overall = OwnRecord::of(&account_results(ctx.conn, &scope, hero_id, true)?);
+    out.overall = OwnRecord::of(full_results(ctx.conn, &scope, hero_id)?);
 
     let split = split_recurring(recurring_co_players(ctx.conn, &scope, hero_id)?, MIN_CO_OCCURRENCE);
     let ids: Vec<i64> = split.teammates.iter().chain(&split.opponents).map(|co| co.account_id).collect();

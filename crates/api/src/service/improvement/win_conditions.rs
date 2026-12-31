@@ -5,6 +5,7 @@
 //! winning, so splitting on them would mostly measure the outcome again.
 
 use serde::Serialize;
+use stats::laning::{CLEAN_LANE_MAX_DEATHS, clean_lane, last_hit_lead, won_lane};
 use stats::{SplitTier, Z_CLEAR};
 
 use super::digest::ascending;
@@ -14,17 +15,13 @@ use crate::service::common::round_rate;
 use crate::service::metrics::cached_baseline_laning;
 use crate::{Ctx, Result};
 
-/// The most lane deaths that still count as a clean lane.
-const CLEAN_LANE_MAX_DEATHS: u32 = 1;
-
 struct Condition {
     key: &'static str,
     /// The `LANING_METRICS` key it splits on.
     metric: &'static str,
     label: &'static str,
     description: String,
-    /// Whether my value meets it, given the field's mean on that hero. None when it can't
-    /// be told, and then the match is left out of the split.
+    /// Whether my value meets it, given the field's mean on that hero (`stats::laning`).
     met: fn(f64, Option<f64>) -> Option<bool>,
 }
 
@@ -35,21 +32,21 @@ fn conditions() -> [Condition; 3] {
             metric: "net_worth",
             label: "Won the lane",
             description: "Net worth at lane end at or above the field baseline".to_string(),
-            met: |mine, field| field.map(|field| mine >= field),
+            met: won_lane,
         },
         Condition {
             key: "clean_laning",
             metric: "lane_deaths",
             label: "Clean laning",
             description: format!("At most {CLEAN_LANE_MAX_DEATHS} lane death(s) before lane end"),
-            met: |mine, _| Some(mine <= f64::from(CLEAN_LANE_MAX_DEATHS)),
+            met: clean_lane,
         },
         Condition {
             key: "last_hit_lead",
             metric: "last_hits",
             label: "Last-hit lead",
             description: "Last hits at lane end above the field baseline".to_string(),
-            met: |mine, field| field.map(|field| mine > field),
+            met: last_hit_lead,
         },
     ]
 }

@@ -276,13 +276,13 @@ Lane outcomes drive Deadlock games, so this view reports the early game directly
 Two differences from the Overall view:
 
 - **Read at a fixed time, not per minute.** Every player's snapshot is taken at the same lane-end mark, so the values are raw cumulative numbers (net worth, last hits, denies), directly comparable without normalizing by duration. The values come from the per-player `stats[]` time series, materialized once into `laning_stats` (data-model.md, "Laning stats") — last hits is the snapshot's `creep_kills`, since the per-snapshot `last_hits` field is null (docs/api-findings.md).
-- **No laning snapshot, no row.** A match that ended before laning closed has no lane-end snapshot and simply drops out (NULL, never a fabricated 0), so it can't distort your mean or the baseline.
+- **No end of laning, no value.** A match shorter than the mark (`duration_s < LANE_END_S`), or without a lane-end snapshot, simply drops out (never a fabricated 0), exactly as it does for early deaths, so it can't distort your mean or the baseline.
 
 #### Over time (trends)
 
 Win rate and the same continuous metrics as a chronological series (`/api/trends`) — "am I getting better," the project's namesake question. Two view modes, toggled in the UI: a **rolling average** over the last N games (window size adjustable, default 20) or **calendar buckets** (week or month). The toggles are view state, not scope — they live in component state, deliberately not in the URL, which the scope bar owns.
 
-Each metric renders as a sparkline against a single gold reference line: the account's overall in-scope win rate for `win_rate`, the live population mean for a continuous metric (absent when there is no baseline). The honesty floor carries into time: a window or bucket under `VERDICT_FLOOR` games reads *not enough data* — a greyed hollow dot that breaks the trend line — so a lucky 3-game week never looks like a real swing. The response carries the `provisional` flag (see below).
+Each metric renders as a sparkline against a single gold reference line: the account's overall in-scope win rate for `win_rate`, the live population mean for a continuous metric (absent when there is no baseline). The honesty floor carries into time: a window or bucket under `VERDICT_FLOOR` games reads *not enough data* — a greyed hollow dot that breaks the trend line — so a lucky 3-game week never looks like a real swing. The headline number of each card is the latest point with a value; its color and badge are that point's `verdict` from the API (win rate against your own record, a metric against the population, withheld on a thin baseline exactly as in Overall). The page never colors a number for merely sitting above or below the line. The window field keeps what is being typed as a draft and commits on blur or Enter, clamped to 2–200. The response carries the `provisional` flag (see below).
 
 ### 4. Insights
 
@@ -298,7 +298,7 @@ Aggregates the per-kill `kill_events` table (and the `damage_taken_sources` tabl
 
 #### Do you tilt? (sessions)
 
-A time-aware view of *when* you play well, not *against whom*. Two tables side by side for the scoped account, each built from play sessions inferred from match-time gaps (see data-model.md, "Session / tilt analysis"):
+A time-aware view of *when* you play well, not *against whom*. Two tables side by side for the scoped account, each built from play sessions inferred from match-time gaps (see data-model.md, "Session / tilt analysis"). Sessions are built from all of the account's matches and only then filtered, so a game's position and streak don't change with the scope:
 
 - **By game number in session** — one row per session position (`1`, `2`, …, `6+`).
 - **By loss streak** — one row per count of consecutive losses immediately before the game, within the session (`0 losses`, `1 loss`, `2 losses`, `3+ losses`).
@@ -402,7 +402,7 @@ GET /api/hero-skill-order?hero_id=required   (your opening sequence + first-maxe
 GET /api/performance            (continuous metrics per hero + overall, population-baselined)
 GET /api/laning                 (net worth / last hits / denies at the lane-end mark, population-baselined)
 GET /api/death-patterns         (deaths by enemy hero [raw], + death timing per game-minute vs live population)
-GET /api/trends?hero_id=optional (win rate + metrics over time; own mode/granularity/window_games params, window_games at most 200; provisional-aware; metrics[].tracked=false for a stat the scope's game_mode doesn't report; metrics[].baseline_games is the sample behind `baseline`)
+GET /api/trends?hero_id=optional (win rate + metrics over time; own mode/granularity/window_games params, window_games at most 200; provisional-aware; metrics[].tracked=false for a stat the scope's game_mode doesn't report; metrics[].baseline_games is the sample behind `baseline`; metrics[].verdict and verdict_reason judge the latest point that has a value)
 GET /api/tilt                  (session-index + loss-streak buckets, self-baselined; provisional-aware)
 GET /api/improvement?hero_id=optional (the digest: matchup + item lists, per-hero habits[], win_conditions[], the short summary, and across_heroes for a player with few games on every hero)
 GET /api/recurring-players?hero_id=optional   (teammates + opponents, self-baselined)
@@ -446,7 +446,7 @@ Example response row for /api/matchups:
 }
 ```
 
-`verdict_reason` (additive, slice 0.5) is `"thin_baseline"` when the row's population baseline has more than zero but fewer than `BASELINE_FLOOR` games, and `null` otherwise. It is carried on matchup and item rows, on every Performance and Laning metric entry, and on every Deaths timeline bin. Self-baselined rows (Tilt, Recurring players, hero records) carry it too, always `null`. A thin-baseline row's verdict is always `not_enough_data`.
+`verdict_reason` (additive, slice 0.5) is `"thin_baseline"` when the row's population baseline has more than zero but fewer than `BASELINE_FLOOR` games, and `null` otherwise. It is carried on matchup and item rows, on every Performance and Laning metric entry, on every `/api/trends` metric, and on every Deaths timeline bin. Self-baselined rows (Tilt, Recurring players, hero records) carry it too, always `null`. A thin-baseline row's verdict is always `not_enough_data`.
 
 With `compare_to=bracket-above`, a population-baselined row with **zero** baseline games carries `verdict_reason: "no_comparison"`, whether there is no bracket above or that bracket has no games for the row. Its badge reads **No comparison**. At the default setting such a row keeps `null`.
 
