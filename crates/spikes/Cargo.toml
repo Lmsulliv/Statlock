@@ -1,0 +1,18 @@
+[package]
+name = "spikes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# No dev-dependencies, above all not `tracker` with `testing`: Cargo builds examples
+# with them, and that feature refuses every address but this machine.
+[dependencies]
+tracker = { version = "1.0.0", path = "../tracker" }
+
+[lib]
+doctest = false
