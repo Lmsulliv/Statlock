@@ -356,7 +356,7 @@ The header gear (visible only to viewers who can manage) opens a small menu with
 
 - **Accounts** (`/accounts`): the account importer (adding a tracked account returns 202 and queues discovery; the onboarding progress card appears on success), a live ingestion-status panel polling `/api/sync-status`, and the tracked-accounts list with inline rename.
 - **Era manager** (`/eras`), the small page backing the patch-notes detection discussed below:
-  - List of eras with start dates and labels; edit and redraw boundaries (matches keep exact `patch_id`s, so re-binning is always safe).
+  - List of eras with start dates and labels, read-only: the way to add one here is to confirm a candidate. Matches are re-binned by their start time, so that is always safe.
   - Pending era candidates with a link to the source patch notes post, change-line count, and Confirm / Dismiss buttons.
   - Confirming a candidate also closes the previous era at the new start date and triggers a baseline fetch for the new era's date range, so the new era has global numbers from day one.
 
@@ -390,7 +390,7 @@ Design stance: **the system proposes, you decide.** Confirming a candidate creat
 
 ## API contract sketch
 
-All endpoints are GET, all take the scope params (`account_id`, `era_ids`, `date_window`, `badge_min`, `badge_max`, `compare_to`, `min_games`). Badges run from 0 to 116; one outside that, or `badge_min` above `badge_max`, is a 422 on every endpoint.
+Reads are GET, and most take the scope params (`account_id`, `era_ids`, `date_window`, `badge_min`, `badge_max`, `compare_to`, `min_games`); the list says where one is scope-free. Badges run from 0 to 116; one outside that, or `badge_min` above `badge_max`, is a 422 on every endpoint. The writes are `POST /api/accounts`, `PUT`/`DELETE /api/accounts/{id}/name`, the privacy, refresh and era-candidate routes, and `POST /api/auth/logout`; signing in uses `GET /api/auth/login`, `callback` and `me`. The route table is `crates/api/src/app/routes.rs`.
 
 ```
 GET /api/overview               (optional nudge=false skips the discovery-request write; last_matches[].analysis_state)

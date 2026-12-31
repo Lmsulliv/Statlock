@@ -566,7 +566,9 @@ Item purchases (`players[].items[]`, ~40 entries/player):
 > order ability level-ups.
 
 Also present and worth knowing about (lives in `raw_json` for later):
-`death_details[]` (timestamps + killer + positions), `stats[]` time series
+`death_details[]` (per death: `game_time_s`, `death_duration_s`,
+`killer_player_slot`, `death_pos`, `killer_pos`, `time_to_kill_s`; checked
+against stored matches 2026-12-30), `stats[]` time series
 (net worth, damage, healing, accuracy every ~3 min), `damage_matrix`,
 `match_paths` (positions), `objectives[]`, `mid_boss[]`, `accolades[]`.
 

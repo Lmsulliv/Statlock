@@ -44,7 +44,8 @@ CREATE TABLE item_components (          -- schema v26; what an item is built fro
 CREATE TABLE patch_eras (
     era_id       INTEGER PRIMARY KEY AUTOINCREMENT,
     label        TEXT NOT NULL,         -- e.g. "Urn rework era"
-    started_at   TEXT NOT NULL
+    started_at   TEXT NOT NULL,         -- era covers [started_at, next era's)
+    UNIQUE (started_at)
 );
 
 CREATE TABLE abilities (               -- schema v21; hero abilities from /v1/assets/items
@@ -73,9 +74,9 @@ CREATE TABLE ranked_seasons (           -- schema v22; seeded by migration
 
 ```
 
-Refresh heroes/items on a schedule (weekly is plenty) and after any patch. `patches` can be seeded manually at first; the match metadata includes a game version you can map to it.
+The worker's nightly maintenance refreshes heroes, items and abilities; `statlock refresh-assets` does it by hand.
 
-**Eras, not builds, are the analytical unit.** Deadlock ships minor builds constantly in early access, and treating each one as a fresh meta would shred your sample sizes for no benefit. An *era* is a manually curated span of builds judged to share the same meta: when a significant gameplay patch lands, add one `patch_eras` row, and every subsequent minor build maps to it. Matches always keep their exact `patch_id` (never throw away precision), so if you later decide a patch mattered more than you thought, you redraw the era boundaries and every stat recomputes correctly. Analytics queries filter and group by `era_id` by default.
+**Eras, not builds, are the analytical unit.** Deadlock ships minor builds constantly in early access, and treating each one as a fresh meta would shred your sample sizes for no benefit. An *era* is a manually curated span of time judged to share the same meta: when a significant gameplay patch lands, add one `patch_eras` row. Match metadata carries no game version (api-findings), so a match gets its era from its `start_time`. Matches keep that time exactly, so if a patch turns out to have mattered more than you thought, you redraw the era boundaries and every stat recomputes. Analytics queries filter and group by `era_id` by default.
 
 **Rank systems and ranked seasons.** A badge (`tier*10 + subtier`) means different
 things before and after the Jul 30 2026 Matchmaking Update. For example, badge 55
@@ -145,8 +146,7 @@ CREATE TABLE matches (
     duration_s      INTEGER NOT NULL,
     game_mode       TEXT,
     winning_team    INTEGER NOT NULL,   -- 0 = Amber, 1 = Sapphire
-    patch_id        TEXT REFERENCES patches(patch_id),
-    era_id          INTEGER REFERENCES patch_eras(era_id)
+    era_id          INTEGER REFERENCES patch_eras(era_id),   -- from start_time
     average_badge_team0   INTEGER,      -- team 0 average rank if provided
     average_badge_team1   INTEGER,      -- team 1 average rank if provided
     raw_json        TEXT NOT NULL,      -- full metadata response, archived (see note)
@@ -210,7 +210,7 @@ CREATE TABLE match_item_purchases (
     account_id      INTEGER NOT NULL,   -- kept for convenience; not part of the key
     item_id         INTEGER NOT NULL REFERENCES items(item_id),
     purchase_time_s INTEGER,            -- seconds into match, NULL if unknown
-    sold            INTEGER DEFAULT 0,
+    sold_time_s     INTEGER DEFAULT 0,  -- seconds into match; 0 = never sold
     PRIMARY KEY (match_id, player_slot, item_id),
     FOREIGN KEY (match_id, player_slot)
         REFERENCES match_players(match_id, player_slot)
@@ -232,11 +232,8 @@ Notes:
 - `won` is technically redundant but it appears in nearly every analytical query, so denormalizing it is worth it.
 - `match_players` holds all 12 players, not just you. That single decision is what makes matchup analysis, lane opponent analysis, and party detection possible without re-fetching anything.
 - Column availability depends on what the match metadata endpoint actually returns for each field. Treat the nullable columns as best-effort and lean on `raw_json` for anything missed at first pass.
-- This document is the design intent; the live schema is in `db/schema.sql` +
-  `db/migrations/`, which is authoritative. Pre-existing drift not touched by the
-  player_slot change is left as-is here: `match_item_purchases.sold` is actually
-  `sold_time_s INTEGER` in the schema [AF#6], and the `patches` table / `patch_id`
-  columns referenced below were dropped in favour of `era_id` [AF#3].
+- The live schema is `db/schema.sql` plus `db/migrations/`. Where this document
+  and those files disagree, the files are right and the document needs fixing.
 
 ## Global baselines (from the Analytics API)
 
@@ -454,6 +451,76 @@ This is what makes the automated, steady-pace pulling you described work. The lo
 2. **Drain.** A worker pulls `pending` rows at a polite fixed rate (e.g. one metadata fetch every few seconds with jitter), writes to the match tables, and marks the row `fetched`. Selection is tiered (priority-1 fair across accounts and newest-first, then priority-0, then `deferred`, then `backfill`); see the ingestion spec's Loop 2.
 3. **Retry with backoff.** Failed rows increment `attempts`; give up after N tries and mark `unavailable`. This handles the exact situation you're in now where old matches aren't fetchable yet because of Valve's match report unlock throttle. A nightly job can flip stale `unavailable` rows back to `pending`, so when you unlock more old reports, the tracker picks them up automatically with zero manual work.
 
+### Worker bookkeeping and other tables
+
+```sql
+CREATE TABLE raw_api_responses (        -- the archive (hard rule 2)
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    url         TEXT NOT NULL,
+    status_code INTEGER NOT NULL,
+    body        TEXT NOT NULL,          -- zlib-compressed; read with tracker::rawstore
+    fetched_at  TEXT NOT NULL
+);
+
+-- v2: progress that is neither per account nor per match, as key/value text.
+CREATE TABLE worker_meta (
+    key    TEXT PRIMARY KEY,
+    value  TEXT
+);
+
+-- v2: patch notes that look like they start a new era, awaiting a decision.
+CREATE TABLE era_candidates (
+    candidate_id  INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_url      TEXT NOT NULL UNIQUE, -- a feed scanned twice adds a post once
+    post_title    TEXT,
+    posted_at     TEXT NOT NULL,
+    change_lines  INTEGER,
+    score         REAL,
+    status        TEXT NOT NULL DEFAULT 'pending'  -- pending | confirmed | dismissed
+);
+
+-- v4: when each era's baselines were last fetched; decides which span is due.
+CREATE TABLE baseline_refresh_state (
+    era_id            INTEGER PRIMARY KEY,   -- patch_eras.era_id, or 0 = all-time
+    last_refreshed_at TEXT NOT NULL
+);
+
+-- v8: Steam display names and avatars, fetched only when STEAM_API_KEY is set.
+CREATE TABLE steam_personas (
+    account_id   INTEGER PRIMARY KEY,
+    persona_name TEXT,                  -- NULL for private / unresolved profiles
+    avatar_url   TEXT,
+    fetched_at   TEXT NOT NULL
+);
+
+-- v9, re-keyed by user in v11: the names a user typed for accounts.
+CREATE TABLE account_labels (
+    user_id      INTEGER NOT NULL DEFAULT 1 REFERENCES users(user_id),
+    account_id   INTEGER NOT NULL,
+    display_name TEXT NOT NULL,
+    updated_at   TEXT,
+    PRIMARY KEY (user_id, account_id)
+);
+
+-- v6: one row per death, from death_details. Heroes and teams are joined from
+-- match_players by slot.
+CREATE TABLE kill_events (
+    event_id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    match_id    INTEGER NOT NULL REFERENCES matches(match_id),
+    game_time_s INTEGER,
+    victim_slot INTEGER NOT NULL,
+    killer_slot INTEGER                 -- NULL when killed by a non-player
+);
+```
+
+The keys in `worker_meta` are `last_maintenance_at`, `last_gave_up_revive_at`,
+`metadata_paused_until`, `steam_quota_paused_until`, `baselines_paused_until`,
+`last_baseline_retry_at` and `last_reprocess_at` (see the ingestion spec and
+"Caching the live baselines").
+
+The other per-match tables have their own sections below: `laning_stats`,
+`damage_taken_sources` and `ability_events`.
+
 ### account_match_summaries (schema v17)
 
 ```sql
@@ -607,7 +674,7 @@ SELECT
     me.account_id,
     me.hero_id        AS my_hero,
     opp.hero_id       AS enemy_hero,
-    p.era_id,
+    m.era_id,
     COUNT(*)          AS games,
     SUM(me.won)       AS wins
 FROM match_players me
@@ -615,9 +682,8 @@ JOIN match_players opp
     ON  opp.match_id = me.match_id
     AND opp.team    != me.team
 JOIN matches m ON m.match_id = me.match_id
-JOIN patches p ON p.patch_id = m.patch_id
 WHERE me.account_id IN (SELECT account_id FROM user_accounts WHERE is_self = 1)
-GROUP BY me.account_id, me.hero_id, opp.hero_id, p.era_id;
+GROUP BY me.account_id, me.hero_id, opp.hero_id, m.era_id;
 
 -- Personal item record per hero
 CREATE VIEW v_my_item_stats AS
@@ -625,7 +691,7 @@ SELECT
     mp.account_id,
     mp.hero_id,
     ip.item_id,
-    p.era_id,
+    m.era_id,
     COUNT(*)                AS games,
     SUM(mp.won)             AS wins,
     AVG(ip.purchase_time_s) AS avg_purchase_s
@@ -633,12 +699,16 @@ FROM match_players mp
 JOIN match_item_purchases ip
     ON ip.match_id = mp.match_id AND ip.player_slot = mp.player_slot
 JOIN matches m ON m.match_id = mp.match_id
-JOIN patches p ON p.patch_id = m.patch_id
-WHERE mp.account_id IN (SELECT account_id FROM tracked_accounts WHERE is_self = 1)
-GROUP BY mp.account_id, mp.hero_id, ip.item_id, p.era_id;
+WHERE mp.account_id IN (SELECT account_id FROM user_accounts WHERE is_self = 1)
+GROUP BY mp.account_id, mp.hero_id, ip.item_id, m.era_id;
 ```
 
-These views group at era granularity; "all time" is a further `SUM` over eras in application code, and rank-range filtering happens by adding a badge predicate before grouping. The point stands either way: scope is something callers choose per query, never something baked into stored data.
+A third view, `v_account_matches` (schema v19), is what most personal reads use:
+one row per account and match, from `match_players` where the match has been
+analyzed (`source = 'full'`), and otherwise from `account_match_summaries`
+(`source = 'summary'`, with era, badges, team, damage and healing NULL).
+
+The first two views group at era granularity; "all time" is a further `SUM` over eras in application code, and rank-range filtering happens by adding a badge predicate before grouping. The point stands either way: scope is something callers choose per query, never something baked into stored data.
 
 ## Statistics layer (application code, not SQL)
 
@@ -846,4 +916,4 @@ Ability paths (`cached_ability_paths`) share it too, one entry per hero, with `a
 
 ## What's deliberately not here yet
 
-Death timestamps and positions, full soul curves over time (we store only the lane-end point today; see "Laning stats" for that slice), and ability builds. All of them slot in as new tables keyed on `(match_id, player_slot)` without touching anything above, and `raw_json` means some can be backfilled without re-fetching. That's the test the schema needed to pass.
+Death positions, and full soul curves over time (we store only the lane-end point today; see "Laning stats" for that slice). Both slot in as new tables keyed on `(match_id, player_slot)` without touching anything above, and `raw_json` means some can be backfilled without re-fetching. That's the test the schema needed to pass.

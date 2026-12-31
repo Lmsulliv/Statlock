@@ -1,5 +1,8 @@
 # Stage 3: item pages, hero pages, ability paths
 
+> **Historical.** These prompts were written before the backend moved to Rust, and
+> their slices are built. The `.py` files they name no longer exist. Kept as a record.
+
 Five slices, one prompt each. Run 3.1 to 3.4 in order. 3.5 does not depend on them, but it edits the same hero page file as 3.4, so don't run the two at once.
 
 The "What I found" notes were checked on 24 December 2026 against the working tree, the docs and the local database.

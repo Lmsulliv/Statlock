@@ -160,22 +160,23 @@ Start very conservative (one request per 5 seconds is only ~17k/day, far more th
 
 ```
 backoff(attempts) = min(base * 2^attempts, cap) + jitter
-e.g. base = 10 min, cap = 24 h
-attempt 1 -> ~10 min, 2 -> ~20 min, 3 -> ~40 min ... capped at a day
+base = 10 min, cap = 24 h, jitter = 0 to 30 s
+attempts 1 -> ~20 min, 2 -> ~40 min, 3 -> ~80 min, 4 -> ~160 min; the 5th gives up
 ```
 
 The intuition: if something failed just now, it'll probably still fail in one second, but it might work in ten minutes. Doubling the wait each time means transient problems resolve quickly while persistent ones stop wasting requests.
 
-### The two failure kinds (this distinction does a lot of work)
+### Whose fault was it? (this distinction does a lot of work)
 
 - **The match's fault** (a 4xx that is not about salts, **bad payload**): increment `attempts`, eventually give up to `unavailable`. These are your throttled old match reports.
 - **Our fault or the world's fault** (429, network blips, 5xx): never count against the match. The match is fine; the conditions weren't. Retrying it later costs nothing.
+- **Nobody's fault yet** (not stored, or Steam's "salts cannot be fetched"): the match is `deferred` and spends no attempt. It is given up 14 days after Steam first said no.
 
 Mixing these up is a classic ingestion bug: a flaky network at 3 a.m. permanently marks 50 perfectly good matches as unavailable.
 
-**Bad payload** is the newest match's-fault kind and the subtlest: an HTTP **200** whose body can't be turned into rows — empty, truncated, or an unexpected shape that makes `json.loads`, the parser, or the insert raise (including a `hero_id` the assets table doesn't know yet, which fails the foreign key). Left unguarded, that exception escapes the drain loop and kills the daemon while the row is still `pending`, so a restart refetches the same match and crashes again — one poison message halts ingestion for everyone. So the success path is wrapped: on any parse/insert failure we roll back the match transaction, archive the raw body into `raw_api_responses` (so nothing is lost for later forensics), record `last_error = 'bad payload: <ExceptionClass>: <message>'`, and spend one attempt exactly like a 404. The daemon logs a warning and moves on to the next row.
+**Bad payload** is the newest match's-fault kind and the subtlest: an HTTP **200** whose body can't be turned into rows — empty, truncated, or an unexpected shape that makes JSON decoding, the parser, or the insert fail (including a `hero_id` the assets table doesn't know yet, which fails the foreign key). Left unguarded, that error ends the drain step while the row is still `pending`, so every later pass refetches the same match and fails again — one poison message halts ingestion for everyone. So the success path is wrapped: on any parse/insert failure we roll back the match transaction, archive the raw body into `raw_api_responses` (so nothing is lost for later forensics), record `last_error = 'bad payload: <message>'`, and spend one attempt exactly like a 404. The daemon logs a warning and moves on to the next row.
 
-> **Where a successful metadata body is archived (deliberate spec change).** Every response is archived raw before parsing (hard rule 2) — with ONE exception for the highest-volume payload. A metadata body runs 1.2–1.6 MB, and a *successful* 200 was being stored twice: once in `matches.raw_json` and once in `raw_api_responses`. So for a metadata 200 that ingests cleanly, `matches.raw_json` IS the raw archive (stored zlib-compressed via `tracker/rawstore`, byte-identical to what was fetched, so any future re-parse or backfill — soul curves, death timing — works unchanged), and the duplicate `raw_api_responses` insert is skipped. The archive-on-failure above is exactly why the skip is safe: a 200 whose parse/insert fails never reaches `matches`, so it still gets archived into `raw_api_responses` (and `reprocess-archive` recovers from there). The only cost is a narrow window — a hard process crash *between* the fetch and the commit loses that in-memory body — but the row is still `pending`, so it's simply refetched: no durable loss. Every non-200 response and every other endpoint archive into `raw_api_responses` as before. Those bodies are stored zlib-compressed as well (`archive_response`), about a fifth of their size and byte for byte recoverable; rows from before that are plain TEXT until `statlock ingest compress-archive` converts them. Read either column only through `tracker::rawstore::load`, which handles both.
+> **Where a successful metadata body is archived (deliberate spec change).** Every response is archived raw before parsing (hard rule 2) — with ONE exception for the highest-volume payload. A metadata body runs 1.2–1.6 MB, and a *successful* 200 was being stored twice: once in `matches.raw_json` and once in `raw_api_responses`. So for a metadata 200 that ingests cleanly, `matches.raw_json` IS the raw archive (stored zlib-compressed via `tracker::rawstore`, byte-identical to what was fetched, so any future re-parse or backfill — soul curves, death timing — works unchanged), and the duplicate `raw_api_responses` insert is skipped. The archive-on-failure above is exactly why the skip is safe: a 200 whose parse/insert fails never reaches `matches`, so it still gets archived into `raw_api_responses` (and `reprocess-archive` recovers from there). The only cost is a narrow window — a hard process crash *between* the fetch and the commit loses that in-memory body — but the row is still `pending`, so it's simply refetched: no durable loss. Every non-200 response and every other endpoint archive into `raw_api_responses` as before. Those bodies are stored zlib-compressed as well (`archive_response`), about a fifth of their size and byte for byte recoverable; rows from before that are plain TEXT until `statlock ingest compress-archive` converts them. Read either column only through `tracker::rawstore::load`, which handles both.
 
 For the unknown-`hero_id` case specifically there's a recovery step before we give up: the drain worker refreshes the assets table **once per run** (a new hero usually just means the nightly asset refresh hasn't happened yet), and if the hero is still unknown it writes a placeholder `heroes` row (`name = 'Unknown hero <id>'`) so the match ingests now and the foreign key holds; the next nightly refresh overwrites the placeholder with the real name.
 
@@ -310,7 +311,7 @@ Three reasonable shapes, in order of complexity:
 
 1. **A script you run when you play** (`statlock ingest run-once`): runs discovery once, drains until the queue is empty, exits. Simplest possible start, and totally fine for week one.
 2. **A scheduled task** (Windows Task Scheduler / cron) running that same script hourly. Set-and-forget without long-running process headaches. Probably the right MVP shape.
-3. **A persistent daemon** with an internal scheduler (e.g. APScheduler) running all three loops. The "real" shape, and what you'd want once a web UI reads the database live.
+3. **A persistent daemon** (`statlock ingest run-daemon`) running all three loops, deciding itself what is due. The "real" shape, what the Compose stacks run, and what you'd want once a web UI reads the database live.
 
 Because all state is in SQLite, these are the *same code* invoked differently. You can graduate from 1 to 3 without rearchitecting, which is the payoff of the crash-safety rules above.
 
@@ -345,7 +346,7 @@ Worth writing down now, because these become your test suite and the acceptance 
 7. A match whose players include a `hero_id` not in the assets table: exactly one asset refresh fires, and the match still ingests — via the refreshed assets, or via a `'Unknown hero <id>'` placeholder row if the refresh didn't learn it. A burst of new-hero matches triggers at most one refresh per daemon run.
 8. Discovery on a malformed / non-list 200 body returns 0, does not count as a sync, and the daemon continues; history/mmr rows without a `match_id` are skipped, not crashed on.
 9. The nightly revive never touches `'not parsed (gave up)'` rows; the monthly pass resets them (including `deferred_since`) exactly once per ~30 days.
-10. An unexpected exception inside one daemon iteration is logged with a traceback and the daemon sleeps 30 s and continues; `KeyboardInterrupt` still exits cleanly.
+10. An unexpected exception inside one daemon iteration is logged with a traceback and the daemon sleeps 30 s and continues; Ctrl-C and SIGTERM still end the daemon cleanly.
 11. The first metadata fetch after a fresh import is that account's NEWEST match; a first import of more than 50 matches queues the newest 50 as priority-1 `pending` and the remainder as `backfill`.
 12. Two simultaneous bulk imports interleave: consecutive fetches alternate accounts (round-robin on `sync_state.last_drained_at`), each account newest first.
 13. `backfill` rows drain only when no `pending` or due-`failed` row is eligible anywhere, and no `deferred` row while Steam can be asked.
