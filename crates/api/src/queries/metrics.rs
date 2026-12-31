@@ -5,10 +5,11 @@
 //! else's rows: only win rates and item timings have a stored baseline.
 
 use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 use chrono::{DateTime, Utc};
-use rusqlite::{Connection, Row};
+use rusqlite::{Connection, Row, params_from_iter};
 use stats::laning::LANE_END_S;
 use stats::mix::Cell;
 use stats::sessions::Timed;
@@ -157,37 +158,31 @@ pub fn performance_series(conn: &Connection, scope: &Scope, my_hero_id: Option<i
 
 /// Sum the metrics over `population` (a FROM and WHERE), per hero, era and player.
 fn baseline_sums(conn: &Connection, metrics: &[MetricDef], era: &str, population: &Sql) -> Rows<MetricBaseline> {
-    let values: Vec<String> = metrics.iter().enumerate().map(|(i, m)| format!("{} AS v{i}", m.expr)).collect();
-    let sums: Vec<String> = (0..metrics.len()).map(|i| format!("SUM(v{i}), COUNT(v{i})")).collect();
-    // MATERIALIZED: otherwise SQLite works out each value again for the SUM and the
-    // COUNT, and lane deaths are a subquery.
-    let sql = format!(
-        "WITH games AS MATERIALIZED (SELECT mp.hero_id AS hero_id, {era} AS era_id, mp.account_id AS account_id, {}{}) \
-         SELECT hero_id, era_id, account_id, COUNT(*), {} FROM games GROUP BY hero_id, era_id, account_id",
-        values.join(", "),
-        population.text,
-        sums.join(", ")
-    );
-    let per_player = query_all(conn, &sql, &population.params, |row| {
-        let sums = (0..metrics.len()).map(|i| {
-            let total: Option<f64> = row.get(4 + 2 * i)?;
-            Ok(MetricSum { total: total.unwrap_or(0.0), games: row.get(5 + 2 * i)? })
-        });
-        Ok((read_cell(row)?, (row.get(2)?, row.get(3)?), sums.collect::<Rows<Vec<_>>>()?))
-    })?;
-    let mut baseline = MetricBaseline::default();
-    for (cell, player, sums) in per_player {
-        let field = baseline
-            .cells
-            .entry(cell)
-            .or_insert_with(|| FieldCell { players: Vec::new(), data: vec![MetricSum::default(); metrics.len()] });
-        field.players.push(player);
-        for (total, sum) in field.data.iter_mut().zip(sums) {
-            total.total += sum.total;
-            total.games += sum.games;
+    let values: Vec<&str> = metrics.iter().map(|metric| metric.expr.as_ref()).collect();
+    // Added up here and not by a GROUP BY: with the account in it, SQLite sorts every row,
+    // which takes longer than reading them.
+    let sql = format!("SELECT mp.hero_id, {era}, mp.account_id, {}{}", values.join(", "), population.text);
+    let mut statement = conn.prepare(&sql)?;
+    let mut rows = statement.query(params_from_iter(&population.params))?;
+    let mut sums: HashMap<HeroCell, Vec<MetricSum>> = HashMap::new();
+    let mut players: BTreeMap<(HeroCell, i64), i64> = BTreeMap::new();
+    while let Some(row) = rows.next()? {
+        let cell = read_cell(row)?;
+        *players.entry((cell, row.get(2)?)).or_default() += 1;
+        let sums = sums.entry(cell).or_insert_with(|| vec![MetricSum::default(); metrics.len()]);
+        for (i, sum) in sums.iter_mut().enumerate() {
+            if let Some(value) = row.get::<_, Option<f64>>(3 + i)? {
+                sum.total += value;
+                sum.games += 1;
+            }
         }
     }
-    Ok(baseline)
+    let mut cells: BTreeMap<_, _> =
+        sums.into_iter().map(|(cell, data)| (cell, FieldCell { players: Vec::new(), data })).collect();
+    for ((cell, account), games) in players {
+        cells.entry(cell).or_default().players.push((account, games));
+    }
+    Ok(MetricBaseline { cells })
 }
 
 /// A hero and an era, from the first two columns.
