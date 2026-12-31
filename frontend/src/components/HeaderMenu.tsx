@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { serverDetail } from '../api/client'
 import { useMe, useSetProfilePrivacy } from '../api/queries'
-import { useCanManage } from '../api/useCanManage'
+import { useCanEditEras, useCanManage } from '../api/useCanManage'
 
 // The management surfaces (Accounts importer, Era manager) live behind this
 // gear so they don't take nav space from the analytics tabs. Rendered only for
@@ -10,6 +10,7 @@ import { useCanManage } from '../api/useCanManage'
 // Popover mechanics mirror RankRange: a fixed backdrop closes on any click.
 export function HeaderMenu() {
   const canManage = useCanManage()
+  const canEditEras = useCanEditEras()
   const { search } = useLocation()
   const [open, setOpen] = useState(false)
   if (!canManage) return null
@@ -39,14 +40,16 @@ export function HeaderMenu() {
             >
               Accounts &amp; sync
             </Link>
-            <Link
-              className="menu-item"
-              role="menuitem"
-              to={{ pathname: '/eras', search }}
-              onClick={() => setOpen(false)}
-            >
-              Era manager
-            </Link>
+            {canEditEras && (
+              <Link
+                className="menu-item"
+                role="menuitem"
+                to={{ pathname: '/eras', search }}
+                onClick={() => setOpen(false)}
+              >
+                Era manager
+              </Link>
+            )}
             <PrivacyToggle />
           </div>
         </>

@@ -29,6 +29,7 @@ describe('App routes', () => {
         account_id: null,
         display_name: null,
         demo_account_id: null,
+        is_admin: false,
       },
       '/api/overview': {
         account_id: null,
@@ -60,6 +61,7 @@ describe('App routes', () => {
         account_id: 1,
         display_name: 'me',
         demo_account_id: null,
+        is_admin: false,
       },
     })
     renderWithProviders(<App />, { route: '/accounts' })
@@ -78,6 +80,7 @@ describe('App routes', () => {
         account_id: null,
         display_name: null,
         demo_account_id: null,
+        is_admin: false,
       },
     })
     renderWithProviders(<App />, { route: '/accounts' })
@@ -150,7 +153,7 @@ describe('App routes', () => {
   // coverage line on every tab, with Refresh for the account's owner.
   const ownerMe = {
     auth_enabled: true, authenticated: true, user_id: 1,
-    account_id: 1, display_name: 'me', demo_account_id: null,
+    account_id: 1, display_name: 'me', demo_account_id: null, is_admin: false,
   }
   it.each(['/', '/heroes', '/performance', '/insights', '/improvement'])(
     'shows the last sync time and the owner Refresh on %s',

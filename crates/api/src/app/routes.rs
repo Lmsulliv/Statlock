@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::{Deserialize, Serialize};
 use stats::trends::TRENDS_WINDOW_DEFAULT;
 
-use super::extract::{CSRF_COOKIE, Call, SESSION_COOKIE};
+use super::extract::{CSRF_COOKIE, Call, LOGIN_COOKIE, SESSION_COOKIE};
 use super::json;
 use crate::scope::Scope;
 use crate::service::accounts::{self, Me};
@@ -36,16 +36,21 @@ pub enum Access {
     Account(fn(&Call<'_>, i64) -> Result<Response>),
     /// A write by the given user.
     Write(fn(&Call<'_>, i64) -> Result<Response>),
+    /// A write to what all users share, by the site's admin.
+    Admin(fn(&Call<'_>, i64) -> Result<Response>),
+    /// Coming back from Steam. It waits for Steam's answer, so it has its own request slots.
+    Login(fn(&Call<'_>) -> Result<Response>),
 }
 
 impl Access {
     pub(super) fn answer(&self, call: &Call<'_>) -> Result<Response> {
         match self {
-            Access::Open(handler) => handler(call),
+            Access::Open(handler) | Access::Login(handler) => handler(call),
             Access::Scoped(handler) => handler(call, &call.visible_scope()?),
             Access::Population(handler) => handler(call, &call.population_scope()?),
             Access::Account(handler) => handler(call, call.visible_account()?),
             Access::Write(handler) => handler(call, call.require_user()?),
+            Access::Admin(handler) => handler(call, call.require_admin()?),
         }
     }
 }
@@ -66,7 +71,7 @@ const fn delete(path: &'static str, access: Access) -> Route {
     Route { method: Method::DELETE, path, access }
 }
 
-use Access::{Account, Open, Population, Scoped, Write};
+use Access::{Account, Admin, Login, Open, Population, Scoped, Write};
 
 pub static ROUTES: &[Route] = &[
     // Matchups and items
@@ -124,19 +129,19 @@ pub static ROUTES: &[Route] = &[
     post("/api/accounts/{account_id}/refresh", Write(refresh)),
     get("/api/players/{account_id}/profile", Account(|c, id| json(accounts::player_profile(&c.ctx, id)?))),
     get("/api/players/{account_id}/coverage", Account(|c, id| json(accounts::account_coverage(&c.ctx, id)?))),
-    // Eras. They are shared by all users, so changing them needs a login but no more.
+    // Eras. All users share them, so only the admin changes them.
     get("/api/eras", Open(|c| json(overview::eras(&c.ctx)?))),
     post(
         "/api/eras/candidates/{candidate_id}/confirm",
-        Write(|c, _| json(overview::confirm_candidate(&c.ctx, c.path_id("candidate_id")?)?)),
+        Admin(|c, _| json(overview::confirm_candidate(&c.ctx, c.path_id("candidate_id")?)?)),
     ),
     post(
         "/api/eras/candidates/{candidate_id}/dismiss",
-        Write(|c, _| json(overview::dismiss_candidate(&c.ctx, c.path_id("candidate_id")?)?)),
+        Admin(|c, _| json(overview::dismiss_candidate(&c.ctx, c.path_id("candidate_id")?)?)),
     ),
     // Login
     get("/api/auth/login", Open(login)),
-    get("/api/auth/callback", Open(login_callback)),
+    get("/api/auth/callback", Login(login_callback)),
     post("/api/auth/logout", Write(logout)),
     get("/api/auth/me", Open(who_am_i)),
 ];
@@ -167,19 +172,19 @@ fn performance_trends(c: &Call<'_>, scope: &Scope) -> Result<Response> {
 }
 
 fn recurring_players(c: &Call<'_>, scope: &Scope) -> Result<Response> {
-    json(recurring::recurring_players(&c.ctx, scope, c.optional_int("hero_id")?, c.viewer()?)?)
+    json(recurring::recurring_players(&c.ctx, scope, c.optional_int("hero_id")?, c.ctx.user_id)?)
 }
 
 /// One match is not about one account: `account_id` only picks whose side is shown, and
 /// the full roster is public by decision (presentation-spec).
 fn match_detail(c: &Call<'_>) -> Result<Response> {
     let (match_id, account_id) = (c.path_id("match_id")?, c.optional_int("account_id")?);
-    let found = matches::match_detail(&c.ctx, match_id, account_id, c.viewer()?)?;
+    let found = matches::match_detail(&c.ctx, match_id, account_id, c.ctx.user_id)?;
     json(found.ok_or_else(|| Error::NotFound("Match not found".into()))?)
 }
 
 fn viewer_accounts(c: &Call<'_>) -> Result<Response> {
-    match c.viewer()? {
+    match c.ctx.user_id {
         Some(user_id) => json(accounts::accounts(&c.ctx, user_id)?),
         None => json([(); 0]),
     }
@@ -244,35 +249,58 @@ fn refresh(c: &Call<'_>, user_id: i64) -> Result<Response> {
 
 // ── Login ────────────────────────────────────────────────────────────────────
 
+/// The only paths that need the login cookie.
+const LOGIN_PATH: &str = "/api/auth";
+
 /// The public address. Without one there is no login, and these routes don't exist.
 fn base_url<'a>(c: &Call<'a>) -> Result<&'a str> {
     c.ctx.config.base_url.as_deref().ok_or_else(|| Error::NotFound("Authentication is not enabled.".into()))
 }
 
+/// Our callback's address for the login with this `state`.
+fn callback_url(base: &str, state: &str) -> String {
+    format!("{base}/api/auth/callback?state={state}")
+}
+
+/// Send the user to Steam, and remember in a cookie that this browser started the login.
 fn login(c: &Call<'_>) -> Result<Response> {
     let base = base_url(c)?;
-    let url = auth::login_redirect_url(&format!("{base}/api/auth/callback"), &format!("{base}/"));
-    Ok(Redirect::temporary(&url).into_response())
+    let state = auth::new_token();
+    let url = auth::login_redirect_url(&callback_url(base, &state), &format!("{base}/"));
+    let mut response = Redirect::temporary(&url).into_response();
+    let max_age = auth::LOGIN_TTL.num_seconds();
+    let secure = secure_attribute(base);
+    let attributes = format!("HttpOnly; Max-Age={max_age}; Path={LOGIN_PATH}; SameSite=lax{secure}");
+    set_cookie(&mut response, &format!("{LOGIN_COOKIE}={state}; {attributes}"))?;
+    Ok(response)
 }
 
 /// Steam sends the user back here. Sets the session cookie, which scripts can't read, and
 /// the CSRF cookie, which the page must read to copy into its writes.
 fn login_callback(c: &Call<'_>) -> Result<Response> {
     let base = base_url(c)?;
+    let state = c.cookie(LOGIN_COOKIE).filter(|state| !state.is_empty()).ok_or_else(|| {
+        Error::BadRequest("This login was not started in this browser, or took too long. Please log in again.".into())
+    })?;
     let params: BTreeMap<String, String> = c.query_pairs().collect();
-    let return_to = format!("{base}/api/auth/callback");
-    let account_id = auth::verify_callback(&params, &return_to, &*c.state.post_to_steam)?
+    let account_id = auth::verify_callback(&params, &callback_url(base, state), &*c.state.post_to_steam)?
         .ok_or_else(|| Error::BadRequest("Steam login could not be verified.".into()))?;
     let user_id = auth::find_or_create_user(c.ctx.conn, account_id, c.ctx.now)?;
     let session = auth::create_session(c.ctx.conn, user_id, c.ctx.now)?;
 
-    let secure = if base.starts_with("https") { "; Secure" } else { "" };
+    let secure = secure_attribute(base);
     let max_age = auth::SESSION_TTL.num_seconds();
     let shared = format!("Max-Age={max_age}; Path=/; SameSite=lax{secure}");
     let mut response = Redirect::to(&format!("{base}/")).into_response();
     set_cookie(&mut response, &format!("{SESSION_COOKIE}={session}; HttpOnly; {shared}"))?;
     set_cookie(&mut response, &format!("{CSRF_COOKIE}={}; {shared}", auth::new_token()))?;
+    set_cookie(&mut response, &format!("{LOGIN_COOKIE}=\"\"; Max-Age=0; Path={LOGIN_PATH}; SameSite=lax"))?;
     Ok(response)
+}
+
+/// Keeps cookies off unencrypted connections. A local test deployment has only those.
+fn secure_attribute(base: &str) -> &'static str {
+    if base.starts_with("https") { "; Secure" } else { "" }
 }
 
 fn set_cookie(response: &mut Response, cookie: &str) -> Result<()> {
@@ -298,16 +326,19 @@ struct Viewer {
     auth_enabled: bool,
     authenticated: bool,
     demo_account_id: Option<i64>,
+    /// Whether the viewer may change the eras.
+    is_admin: bool,
     #[serde(flatten)]
     me: Me,
 }
 
 fn who_am_i(c: &Call<'_>) -> Result<Response> {
-    let viewer = c.viewer()?;
+    let viewer = c.ctx.user_id;
     let auth_enabled = c.ctx.config.auth_enabled();
     let demo = c.ctx.config.demo_account_id;
     // A demo account that went private isn't advertised: its link would lead nowhere.
     let demo_account_id = if privacy::is_hidden(&c.ctx, demo, viewer)? { None } else { demo };
     let me = viewer.map(|user_id| accounts::me(&c.ctx, user_id)).transpose()?.unwrap_or_default();
-    json(Viewer { auth_enabled, authenticated: auth_enabled && viewer.is_some(), demo_account_id, me })
+    let is_admin = accounts::is_admin(&c.ctx)?;
+    json(Viewer { auth_enabled, authenticated: auth_enabled && viewer.is_some(), demo_account_id, is_admin, me })
 }

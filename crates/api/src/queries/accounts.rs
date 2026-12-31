@@ -11,22 +11,19 @@ type Rows<T> = rusqlite::Result<T>;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UserAccount {
     pub account_id: i64,
+    /// Filled in by `service`, because it depends on who is asking.
     pub display_name: Option<String>,
     pub is_self: bool,
 }
 
 fn user_account(row: &Row<'_>) -> Rows<UserAccount> {
-    Ok(UserAccount { account_id: row.get(0)?, display_name: row.get(1)?, is_self: row.get(2)? })
+    Ok(UserAccount { account_id: row.get(0)?, display_name: None, is_self: row.get(1)? })
 }
 
 /// The user's own account first, then by id.
 pub fn list_tracked_accounts(conn: &Connection, user_id: i64) -> Rows<Vec<UserAccount>> {
     conn.prepare_cached(
-        "SELECT ua.account_id, ta.display_name, ua.is_self
-           FROM user_accounts ua
-           JOIN tracked_accounts ta ON ta.account_id = ua.account_id
-          WHERE ua.user_id = ?
-          ORDER BY ua.is_self DESC, ua.account_id",
+        "SELECT account_id, is_self FROM user_accounts WHERE user_id = ? ORDER BY is_self DESC, account_id",
     )?
     .query_map([user_id], user_account)?
     .collect()
@@ -34,10 +31,7 @@ pub fn list_tracked_accounts(conn: &Connection, user_id: i64) -> Rows<Vec<UserAc
 
 pub fn get_tracked_account(conn: &Connection, account_id: i64, user_id: i64) -> Rows<Option<UserAccount>> {
     conn.query_row(
-        "SELECT ua.account_id, ta.display_name, ua.is_self
-           FROM user_accounts ua
-           JOIN tracked_accounts ta ON ta.account_id = ua.account_id
-          WHERE ua.account_id = ? AND ua.user_id = ?",
+        "SELECT account_id, is_self FROM user_accounts WHERE account_id = ? AND user_id = ?",
         [account_id, user_id],
         user_account,
     )
@@ -55,6 +49,13 @@ pub fn owns_account(conn: &Connection, user_id: i64, account_id: i64) -> Rows<bo
         .exists([user_id, account_id])
 }
 
+/// The Steam account the user logs in with. None for the local user, who has no login.
+pub fn steam_account_id(conn: &Connection, user_id: i64) -> Rows<Option<i64>> {
+    conn.query_row("SELECT steam_account_id FROM users WHERE user_id = ?", [user_id], |row| row.get(0))
+        .optional()
+        .map(Option::flatten)
+}
+
 // ── Labels ───────────────────────────────────────────────────────────────────
 
 pub fn set_label(conn: &Connection, user_id: i64, account_id: i64, name: &str, updated_at: &str) -> Rows<()> {
@@ -66,6 +67,15 @@ pub fn set_label(conn: &Connection, user_id: i64, account_id: i64, name: &str, u
         params![user_id, account_id, name, updated_at],
     )?;
     Ok(())
+}
+
+/// How many accounts the user has named, not counting this one.
+pub fn other_label_count(conn: &Connection, user_id: i64, account_id: i64) -> Rows<i64> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM account_labels WHERE user_id = ? AND account_id != ?",
+        [user_id, account_id],
+        |row| row.get(0),
+    )
 }
 
 pub fn delete_label(conn: &Connection, user_id: i64, account_id: i64) -> Rows<()> {

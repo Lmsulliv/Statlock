@@ -14,3 +14,11 @@ export function useCanManage(): boolean {
   if (pin) return false
   return me.data ? (me.data.auth_enabled ? me.data.authenticated : isOwner) : isOwner
 }
+
+// Eras are shared by all users, so the Era manager and its banner are for the site's
+// admin only (ADMIN_ACCOUNT_ID, or whoever may write with login off).
+export function useCanEditEras(): boolean {
+  const canManage = useCanManage()
+  const me = useMe()
+  return canManage && me.data?.is_admin === true
+}

@@ -41,9 +41,10 @@ From 429 bodies archived in `raw_api_responses`. Shape:
   | 163108273, fetched before | 200, the usual body |
   | 7368442, deferred since June | 404 `{"status":404,"error":"Match salts not found in Clickhouse and Steam fallback is disabled"}` |
 
-  Not tested: whether it still answers while the Steam quota is used up (neither call was
-  made in that state), and whether such a 404 leaves the quota untouched. Both are likely,
-  since Steam is not asked.
+  The first worker run (2026-12-31 UTC) settled the rest. It still answers while the Steam
+  quota is used up: over 380 lookups returned 200 in the hour after a per-IP 429. And its
+  404s leave the quota alone: after two of them and two downloads through Steam, the next
+  Steam call's 429 counted `requests: 2`.
 - Metadata calls succeeded while the 65,000 quota was exhausted, and didn't move its counter.
 - **Inferred, not documented:** successful analytics calls cost far more than one
   unit. The window opened as our baseline refresh began, and under 200 of our calls

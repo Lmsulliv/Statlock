@@ -326,6 +326,8 @@ export interface Me {
   // when DEMO_ACCOUNT_ID isn't configured or that account is private (the demo
   // button then never renders).
   demo_account_id: number | null
+  // Whether the viewer may change the eras, which all users share.
+  is_admin: boolean
 }
 
 // PUT /api/accounts/{id}/privacy: the flag as stored.

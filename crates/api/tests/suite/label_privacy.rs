@@ -50,3 +50,15 @@ fn a_label_shows_only_to_its_user_in_match_detail() {
     let path = format!("/api/matches/{MATCH_ID}");
     assert_eq!(names_seen(&server, &path, &["players"]), [LABEL, "900000", "900000"]);
 }
+
+/// The tracking list is shared, so the name the first user typed must not reach the next
+/// one who adds the same account.
+#[test]
+fn a_name_given_while_adding_an_account_shows_only_to_its_user() {
+    let server = Server::with_login();
+    let add = |mut client: Client, body: Value| client.post("/api/accounts", body).json()["display_name"].clone();
+    let named = json!({ "account_id": 4242, "display_name": LABEL });
+    assert_eq!(add(server.signed_in(LABELLER), named), LABEL);
+    assert_eq!(add(server.signed_in(OTHER), json!({ "account_id": 4242 })), "4242");
+    assert_eq!(server.world.db.count("SELECT COUNT(*) FROM tracked_accounts WHERE display_name IS NOT NULL"), 0);
+}

@@ -43,6 +43,20 @@ fn dismissing_a_candidate_takes_it_off_the_list() {
     assert_eq!(server.client().get("/api/eras").ok()["pending_candidates"], json!([]));
 }
 
+/// A second click, or two admins at once, must not undo or repeat the first decision.
+#[test]
+fn a_candidate_is_decided_once() {
+    for (first, second) in [("confirm", "dismiss"), ("dismiss", "confirm"), ("confirm", "confirm")] {
+        let server = Server::local();
+        let id = add_candidate(&server);
+        server.client().post(&format!("/api/eras/candidates/{id}/{first}"), Value::Null).ok();
+        let eras = server.world.db.count("SELECT COUNT(*) FROM patch_eras");
+        let reply = server.client().post(&format!("/api/eras/candidates/{id}/{second}"), Value::Null);
+        assert_eq!((reply.status, reply.detail()), (409, format!("This candidate was already {first}ed.")));
+        assert_eq!(server.world.db.count("SELECT COUNT(*) FROM patch_eras"), eras);
+    }
+}
+
 #[test]
 fn an_unknown_candidate_is_404() {
     for action in ["confirm", "dismiss"] {
@@ -63,6 +77,38 @@ fn reading_eras_is_open() {
 #[test]
 fn confirming_needs_a_login_when_login_is_on() {
     assert_eq!(Server::with_login().client().post("/api/eras/candidates/1/confirm", Value::Null).status, 401);
+}
+
+/// Eras are shared by everyone, so with login on only the admin decides about them.
+#[test]
+fn only_the_admin_may_change_eras() {
+    const ADMIN: i64 = 777;
+    for (admin, viewer, allowed) in [(Some(ADMIN), ADMIN, true), (Some(ADMIN), 555, false), (None, 555, false)] {
+        for action in ["confirm", "dismiss"] {
+            let mut world = World::seeded();
+            world.config.admin_account_id = admin;
+            let server = Server::with_login_on(world);
+            let id = add_candidate(&server);
+            let mut client = server.signed_in(viewer);
+            // Having added the admin's account to one's own list proves nothing.
+            client.post("/api/accounts", json!({ "account_id": ADMIN }));
+            assert_eq!(client.get("/api/auth/me").ok()["is_admin"], allowed);
+            let reply = client.post(&format!("/api/eras/candidates/{id}/{action}"), Value::Null);
+            assert_eq!(reply.status, if allowed { 200 } else { 403 }, "{}", reply.body);
+            let pending = server.world.db.count("SELECT COUNT(*) FROM era_candidates WHERE status = 'pending'");
+            assert_eq!(pending, i64::from(!allowed));
+        }
+    }
+}
+
+#[test]
+fn with_login_off_whoever_may_write_is_the_admin() {
+    for open_writes in [true, false] {
+        let mut world = World::seeded();
+        world.config.open_writes = open_writes;
+        assert_eq!(Server::new(world).client().get("/api/auth/me").ok()["is_admin"], open_writes);
+    }
+    assert_eq!(Server::with_login().client().get("/api/auth/me").ok()["is_admin"], false);
 }
 
 #[test]

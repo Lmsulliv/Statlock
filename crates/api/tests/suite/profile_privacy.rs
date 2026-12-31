@@ -164,15 +164,25 @@ fn an_anonymous_visitor_gets_not_available_everywhere() {
     assert_eq!(requests(&server.world), 0);
 }
 
-/// Without an account_id the read falls back to user 1's own account, which is ME. The
-/// gate must judge the account that would be served, not the parameter.
+/// Without an account_id a read is about the viewer's own account, so nobody but the owner
+/// can reach a private one that way.
 #[test]
 fn leaving_the_account_out_does_not_get_around_the_gate() {
     let server = private_server();
+    let (mut owner, mut linked) = (server.signed_in(ME), linking_non_owner(&server));
     for path in scoped() {
-        server.client().get(&path).assert_not_available(&path);
+        let named = format!("{path}{}account_id={ME}", if path.contains('?') { '&' } else { '?' });
+        let private = owner.get(&named).ok();
+        assert_eq!(owner.get(&path).ok(), private, "{path}");
+        // These bodies differ between accounts in the seeded world. All others must answer.
+        let telling = ["/api/overview", "/api/matchups", "/api/heroes"].contains(&path.as_str());
+        for client in [&mut server.client(), &mut linked] {
+            let body = client.get(&path).ok();
+            assert!(!telling || body != private, "{path}");
+        }
     }
-    assert_eq!(requests(&server.world), 0);
+    assert_eq!(server.client().get("/api/overview").ok()["account_id"], Value::Null);
+    assert_eq!(linked.get("/api/overview").ok()["account_id"], OTHER);
 }
 
 #[test]

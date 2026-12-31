@@ -109,6 +109,8 @@ Minimum production `.env`:
 ```dotenv
 DOMAIN=stats.example.com
 DEADLOCK_BASE_URL=https://stats.example.com   # turns Steam login on (writes protected)
+ADMIN_ACCOUNT_ID=...                          # your Steam account id; only it may change eras
+DEMO_ACCOUNT_ID=...                           # optional; public profile offered to signed-out visitors
 STEAM_API_KEY=...                             # optional; persona display names
 DEADLOCK_API_KEY=...                          # optional; sent to deadlock-api if you have a key
 # DEADLOCK_REQUESTS_PER_SECOND=0.2            # optional; default 1 req/5 s -- raise ONLY with maintainers' blessing

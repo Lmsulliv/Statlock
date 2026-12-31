@@ -2,7 +2,6 @@
 //! which comparison group. Also the two endpoints that print what a scope resolved to.
 
 use chrono::{Days, NaiveDate};
-use ingest::accounts::DEFAULT_USER_ID;
 use serde::Serialize;
 use stats::sessions::{RETURN_GAP_S, current_run_start};
 
@@ -13,12 +12,19 @@ use crate::scope::{
 };
 use crate::{Ctx, Result, queries};
 
-/// The scope with its account, date window and comparison group filled in. None when no
-/// account can be found (an empty database); callers then return their empty state.
+/// The viewer's own account: what a read without `account_id` is about.
+pub fn own_account_id(ctx: &Ctx<'_>) -> Result<Option<i64>> {
+    let Some(user_id) = ctx.user_id else { return Ok(None) };
+    Ok(queries::resolve_self_account_id(ctx.conn, user_id)?)
+}
+
+/// The scope with its account, date window and comparison group filled in. None when there
+/// is no account (nobody is logged in, or the database is empty); callers then return their
+/// empty state.
 pub fn resolved(ctx: &Ctx<'_>, scope: &Scope) -> Result<Option<Scope>> {
     let mut scope = scope.clone();
     if scope.account_id.is_none() {
-        scope.account_id = queries::resolve_self_account_id(ctx.conn, DEFAULT_USER_ID)?;
+        scope.account_id = own_account_id(ctx)?;
         if scope.account_id.is_none() {
             return Ok(None);
         }

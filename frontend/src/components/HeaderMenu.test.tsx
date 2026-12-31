@@ -13,6 +13,7 @@ const ownerMe = (profilePrivate: boolean) => ({
   display_name: 'me',
   profile_private: profilePrivate,
   demo_account_id: null,
+  is_admin: false,
 })
 
 async function openMenu() {
@@ -54,7 +55,8 @@ describe('HeaderMenu privacy toggle', () => {
     renderWithProviders(<HeaderMenu />)
     await openMenu()
 
-    expect(await screen.findByRole('menuitem', { name: 'Era manager' })).toBeInTheDocument()
+    expect(await screen.findByRole('menuitem', { name: 'Accounts & sync' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Era manager' })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitemcheckbox')).not.toBeInTheDocument()
   })
 

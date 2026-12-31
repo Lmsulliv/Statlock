@@ -20,6 +20,7 @@ use api::service::skill_order::{SkillFacts, SkillOrder, hero_skill_order};
 use api::service::trends::{TrendMetric, TrendMode, Trends, trends};
 use api::{Ctx, Result};
 use clap::{Args, Subcommand};
+use ingest::accounts::DEFAULT_USER_ID;
 use stats::Verdict;
 use stats::sessions::RETURN_GAP_S;
 use stats::trends::TRENDS_WINDOW_DEFAULT;
@@ -171,7 +172,7 @@ fn print_report(
     // The report is the only output, so what the migration did is not printed.
     let conn = open_migrated(&mut std::io::sink(), args.db.as_deref().unwrap_or(&config.db_path))?;
     let caches = Caches::default();
-    let ctx = Ctx { conn: &conn, now: clock.now(), caches: &caches, config };
+    let ctx = Ctx { conn: &conn, now: clock.now(), caches: &caches, config, user_id: Some(DEFAULT_USER_ID) };
     let scope = resolve_scope(&ctx, &args.scope()?)?;
     writeln!(out, "{}", render(&ctx, &scope)?)?;
     Ok(())

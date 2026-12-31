@@ -13,7 +13,7 @@ const TWELVE_MIN_AGO = () => new Date(Date.now() - 12 * 60 * 1000).toISOString()
 
 const ownerMe = {
   auth_enabled: true, authenticated: true, user_id: 1,
-  account_id: 1, display_name: 'me', demo_account_id: null,
+  account_id: 1, display_name: 'me', demo_account_id: null, is_admin: false,
 }
 const anonMe = { ...ownerMe, authenticated: false, user_id: null, account_id: null }
 

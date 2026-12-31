@@ -29,6 +29,7 @@ alongside it as a second process sharing the same SQLite file.
 | `DEADLOCK_OPEN_WRITES` | API  | No (unset → writes closed unless `DEADLOCK_BASE_URL` is set) | Set to `1` for a private single-user deploy: writes are open with **no login**, running as one local user. Ignored when `DEADLOCK_BASE_URL` is set (Steam login wins). With **neither** variable set, writes fail closed — every write returns `403` while reads stay open — so a deploy that forgets to configure auth can't expose a shared admin panel. |
 | `STEAM_API_KEY`     | Worker  | No (clean no-op when unset) | Steam Web API key for persona (display-name) enrichment during worker maintenance. Without it, accounts fall back to bare ids. (Not needed for login — Steam OpenID doesn't use it.) |
 | `DEMO_ACCOUNT_ID`   | API     | No (unset → no demo button) | Account id highlighted as a live demo to signed-out visitors. When set, the empty landing shows a "View a live demo profile" button linking to `/player/<id>` (a public, read-only profile), and link previews for `/player/<id>` pages are personalized. Any tracked account (or any account we hold match data for) works. |
+| `ADMIN_ACCOUNT_ID`  | API     | No (unset → nobody) | The one Steam account (as an account id) that may confirm or dismiss era candidates when Steam login is on, because every user shares the eras. Ignored without Steam login. |
 
 All are read from the environment once, when the process starts
 (`crates/tracker/src/config.rs`), so changing one means restarting the service,
@@ -149,7 +150,8 @@ docker compose run --rm worker statlock ingest --db /data/tracker.db \
 The management screens (Accounts importer, Era manager) are hidden in the frontend
 unless it's **built** with `VITE_OWNER=true` — a nav convenience. The runtime gate is
 Steam login (`DEADLOCK_BASE_URL`): with auth on, the writes those screens make
-require a logged-in session; with auth off they're open only when
+require a logged-in session, and the Era manager also needs the account in
+`ADMIN_ACCOUNT_ID`; with auth off they're open only when
 `DEADLOCK_OPEN_WRITES=1` (otherwise every write is `403`).
 
 > The frontend's login/logout UI and its handling of this flag are finished in

@@ -12,6 +12,8 @@ use crate::sessions::Timed;
 
 /// Default width of the moving average, in games.
 pub const TRENDS_WINDOW_DEFAULT: i64 = 20;
+/// The widest one. The work is the number of games times the width.
+pub const TRENDS_WINDOW_MAX: i64 = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Granularity {

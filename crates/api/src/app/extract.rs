@@ -15,10 +15,13 @@ use super::AppState;
 use crate::scope::{
     CompareTo, DEFAULT_MIN_GAMES, DateWindow, FULL_BADGE_MAX, FULL_BADGE_MIN, GAME_MODE_NORMAL, Scope, parse_era_ids,
 };
-use crate::{Ctx, Error, Result, auth, privacy, queries};
+use crate::service::accounts::is_admin;
+use crate::service::scoping::own_account_id;
+use crate::{Ctx, Error, Result, auth, privacy};
 
 pub const SESSION_COOKIE: &str = "session";
 pub const CSRF_COOKIE: &str = "csrf";
+pub const LOGIN_COOKIE: &str = "login_state";
 const CSRF_HEADER: &str = "x-csrf-token";
 
 /// The parts of a request the handlers read.
@@ -142,14 +145,15 @@ impl Call<'_> {
         self.input.headers.get(name)?.to_str().ok()
     }
 
+    /// Each cookie is decoded by itself, so an odd one that another program set for this
+    /// host doesn't hide ours.
     pub fn cookie(&self, name: &str) -> Option<&str> {
         self.input
             .headers
             .get_all(header::COOKIE)
             .iter()
-            .filter_map(|line| line.to_str().ok())
-            .flat_map(|line| line.split(';'))
-            .filter_map(|pair| pair.split_once('='))
+            .flat_map(|line| line.as_bytes().split(|byte| *byte == b';'))
+            .filter_map(|pair| std::str::from_utf8(pair).ok()?.split_once('='))
             .filter(|(key, _)| key.trim() == name)
             .map(|(_, value)| value.trim().trim_matches('"'))
             .next_back()
@@ -159,9 +163,9 @@ impl Call<'_> {
 // ── Who is asking ────────────────────────────────────────────────────────────
 
 impl Call<'_> {
-    /// The viewer's user id, or None when nobody is logged in. With login off everyone is
-    /// the default user.
-    pub fn viewer(&self) -> Result<Option<i64>> {
+    /// The user this request's session belongs to, or None when nobody is logged in. With
+    /// login off everyone is the default user. Handlers read it from `ctx.user_id`.
+    pub fn find_user(&self) -> Result<Option<i64>> {
         if !self.ctx.config.auth_enabled() {
             return Ok(Some(DEFAULT_USER_ID));
         }
@@ -175,6 +179,11 @@ impl Call<'_> {
     /// so a deployment that forgot its settings refuses writes instead of letting every
     /// visitor write as the default user.
     pub fn require_user(&self) -> Result<i64> {
+        // Browsers say where a request comes from. This also covers writes without a body
+        // on a server without login, which no other check protects from another site's form.
+        if self.header("sec-fetch-site").is_some_and(|site| !matches!(site, "same-origin" | "none")) {
+            return Err(Error::Forbidden("Changes can only be made from this site's own pages.".into()));
+        }
         if !self.ctx.config.auth_enabled() {
             if self.ctx.config.open_writes {
                 return Ok(DEFAULT_USER_ID);
@@ -185,7 +194,7 @@ impl Call<'_> {
                     .into(),
             ));
         }
-        let user_id = self.viewer()?.ok_or_else(|| Error::Unauthorized("Login required.".into()))?;
+        let user_id = self.ctx.user_id.ok_or_else(|| Error::Unauthorized("Login required.".into()))?;
         let cookie = self.cookie(CSRF_COOKIE).unwrap_or_default();
         let header = self.header(CSRF_HEADER).unwrap_or_default();
         if cookie.is_empty() || !auth::same_secret(cookie, header) {
@@ -197,13 +206,22 @@ impl Call<'_> {
         }
         Ok(user_id)
     }
+
+    /// The gate in front of what all users share.
+    pub fn require_admin(&self) -> Result<i64> {
+        let user_id = self.require_user()?;
+        if !is_admin(&self.ctx)? {
+            return Err(Error::Forbidden("Only this site's admin can change the eras.".into()));
+        }
+        Ok(user_id)
+    }
 }
 
 // ── Which account may be read ────────────────────────────────────────────────
 
 impl Call<'_> {
     fn require_visible(&self, account_id: Option<i64>) -> Result<()> {
-        if privacy::is_hidden(&self.ctx, account_id, self.viewer()?)? {
+        if privacy::is_hidden(&self.ctx, account_id, self.ctx.user_id)? {
             return Err(Error::NotFound(privacy::NOT_AVAILABLE.into()));
         }
         Ok(())
@@ -232,8 +250,7 @@ impl Call<'_> {
     }
 
     /// The scope of a read about an account, refused when that account is private. Without
-    /// an account_id the read serves the default user's own account, so that is the one
-    /// checked.
+    /// an account_id the read serves the viewer's own account, so that is the one checked.
     pub fn visible_scope(&self) -> Result<Scope> {
         let scope = Scope {
             min_games: self.int_or("min_games", DEFAULT_MIN_GAMES)?,
@@ -242,7 +259,7 @@ impl Call<'_> {
         };
         let served = match scope.account_id {
             Some(account_id) => Some(account_id),
-            None => queries::resolve_self_account_id(self.ctx.conn, DEFAULT_USER_ID)?,
+            None => own_account_id(&self.ctx)?,
         };
         self.require_visible(served)?;
         Ok(scope)
@@ -253,7 +270,7 @@ impl Call<'_> {
     /// nothing about it. A missing one stays missing.
     pub fn population_scope(&self) -> Result<Scope> {
         let mut scope = self.scope_params()?;
-        if privacy::is_hidden(&self.ctx, scope.account_id, self.viewer()?)? {
+        if privacy::is_hidden(&self.ctx, scope.account_id, self.ctx.user_id)? {
             scope.account_id = None;
         }
         Ok(scope)

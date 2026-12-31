@@ -38,7 +38,7 @@ fn adding_enqueues_and_returns_202_without_ingesting() {
     assert_eq!(reply.status, 202);
     assert_eq!(reply.json(), json!({ "account_id": ACCOUNT_ID, "display_name": "smurf", "is_self": false }));
     // These two rows are the enqueue: the worker's discovery loop reads them.
-    assert_eq!(tracked(&server), Some((Some("smurf".into()), false)));
+    assert_eq!(tracked(&server), Some((None, false)));
     assert_eq!(server.world.db.count("SELECT COUNT(*) FROM sync_state WHERE account_id = 891231519"), 1);
     assert_eq!(server.world.db.count("SELECT COUNT(*) FROM fetch_queue"), queued);
 }

@@ -8,7 +8,7 @@ use chrono::TimeDelta;
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
-use crate::http::{BASE, Server};
+use crate::http::{BASE, Server, callback_path};
 use crate::world::World;
 
 const STEAM_ACCOUNT_ID: i64 = 555;
@@ -33,6 +33,12 @@ fn answer_with(field: &str, value: Option<&str>) -> BTreeMap<String, String> {
 
 fn answer() -> BTreeMap<String, String> {
     answer_with("openid.sig", Some("abc"))
+}
+
+fn login_world() -> World {
+    let mut world = World::seeded();
+    world.config.base_url = Some(BASE.to_string());
+    world
 }
 
 fn user_id(world: &World) -> Option<i64> {
@@ -139,17 +145,70 @@ fn secrets_match_only_when_equal() {
 
 #[test]
 fn login_redirects_to_steam() {
-    let reply = Server::with_login().client().get("/api/auth/login");
+    let server = Server::with_login();
+    let mut client = server.client();
+    let reply = client.get("/api/auth/login");
     assert_eq!(reply.status, 307);
+    let state = &client.cookies["login_state"];
+    assert_eq!(state.len(), 43);
+    assert_eq!(
+        reply.header("set-cookie").unwrap(),
+        format!("login_state={state}; HttpOnly; Max-Age=600; Path=/api/auth; SameSite=lax")
+    );
     assert_eq!(
         reply.header("location").unwrap(),
-        "https://steamcommunity.com/openid/login?openid.ns=http%3A%2F%2Fspecs.openid.net%2Fauth%2F2.0\
-         &openid.mode=checkid_setup\
-         &openid.return_to=http%3A%2F%2Fstats.example.com%2Fapi%2Fauth%2Fcallback\
-         &openid.realm=http%3A%2F%2Fstats.example.com%2F\
-         &openid.identity=http%3A%2F%2Fspecs.openid.net%2Fauth%2F2.0%2Fidentifier_select\
-         &openid.claimed_id=http%3A%2F%2Fspecs.openid.net%2Fauth%2F2.0%2Fidentifier_select"
+        format!(
+            "https://steamcommunity.com/openid/login?openid.ns=http%3A%2F%2Fspecs.openid.net%2Fauth%2F2.0\
+             &openid.mode=checkid_setup\
+             &openid.return_to=http%3A%2F%2Fstats.example.com%2Fapi%2Fauth%2Fcallback%3Fstate%3D{state}\
+             &openid.realm=http%3A%2F%2Fstats.example.com%2F\
+             &openid.identity=http%3A%2F%2Fspecs.openid.net%2Fauth%2F2.0%2Fidentifier_select\
+             &openid.claimed_id=http%3A%2F%2Fspecs.openid.net%2Fauth%2F2.0%2Fidentifier_select"
+        )
     );
+}
+
+/// Otherwise an attacker could send a victim their own unused callback link, and the
+/// victim would go on in the attacker's account.
+#[test]
+fn a_login_started_in_another_browser_is_400() {
+    let server = Server::with_state(login_world(), |state| {
+        state.post_to_steam = Box::new(|_| panic!("asked Steam about a login this browser didn't start"));
+    });
+    let mut attacker = server.client();
+    attacker.get("/api/auth/login");
+    let link = callback_path(BASE, &attacker.cookies["login_state"], STEAM_ACCOUNT_ID);
+    // One victim has never started a login, the other is in the middle of their own.
+    let mut busy = server.client();
+    busy.get("/api/auth/login");
+    let mut blank = server.client();
+    blank.cookies.insert("login_state".into(), String::new());
+    for mut victim in [server.client(), busy, blank] {
+        let reply = victim.get(&link);
+        assert_eq!(reply.status, 400, "{}", reply.body);
+        assert!(!victim.cookies.contains_key("session"));
+    }
+    assert_eq!(server.world.db.count("SELECT COUNT(*) FROM sessions"), 0);
+}
+
+#[test]
+fn a_callback_works_once() {
+    let server = Server::with_login();
+    let mut client = server.client();
+    client.get("/api/auth/login");
+    let link = callback_path(BASE, &client.cookies["login_state"], STEAM_ACCOUNT_ID);
+    assert_eq!(client.get(&link).status, 303);
+    assert!(!client.cookies.contains_key("login_state"));
+    assert_eq!(client.get(&link).status, 400);
+}
+
+/// A cookie of another program on the same host must not hide ours.
+#[test]
+fn an_odd_cookie_does_not_log_anyone_out() {
+    let server = Server::with_login();
+    let mut client = server.signed_in(STEAM_ACCOUNT_ID);
+    client.cookies.insert("odd".into(), "café".into());
+    assert_eq!(client.get("/api/auth/me").ok()["authenticated"], true);
 }
 
 #[test]
@@ -190,10 +249,8 @@ fn cookie_attributes() {
         world.config.base_url = Some(base.to_string());
         let server = Server::new(world);
         let mut client = server.client();
-        let reply = client.get(&format!(
-            "/api/auth/callback?openid.signed=claimed_id,return_to&openid.return_to={base}/api/auth/callback\
-             &openid.claimed_id=https://steamcommunity.com/openid/id/76561198851497247"
-        ));
+        client.get("/api/auth/login");
+        let reply = client.get(&callback_path(base, &client.cookies["login_state"].clone(), STEAM_ACCOUNT_ID));
         let cookies: Vec<&str> =
             reply.headers.get_all("set-cookie").iter().map(|cookie| cookie.to_str().unwrap()).collect();
         let (session, csrf) = (&client.cookies["session"], &client.cookies["csrf"]);
@@ -202,6 +259,7 @@ fn cookie_attributes() {
             [
                 format!("session={session}; HttpOnly; Max-Age=2592000; Path=/; SameSite=lax{secure}"),
                 format!("csrf={csrf}; Max-Age=2592000; Path=/; SameSite=lax{secure}"),
+                "login_state=\"\"; Max-Age=0; Path=/api/auth; SameSite=lax".to_string(),
             ]
         );
     }
@@ -209,10 +267,9 @@ fn cookie_attributes() {
 
 #[test]
 fn a_login_steam_does_not_confirm_is_400() {
-    let mut world = World::seeded();
-    world.config.base_url = Some(BASE.to_string());
-    let server =
-        Server::with_state(world, |state| state.post_to_steam = Box::new(|_| Ok("is_valid:false\n".to_string())));
+    let server = Server::with_state(login_world(), |state| {
+        state.post_to_steam = Box::new(|_| Ok("is_valid:false\n".to_string()));
+    });
     assert_eq!(server.client().log_in(STEAM_ACCOUNT_ID).status, 400);
 }
 
@@ -225,14 +282,15 @@ fn logging_in_again_reuses_the_user() {
 }
 
 #[test]
-fn an_expired_session_is_logged_out_and_removed() {
+fn an_expired_session_is_logged_out() {
     let world = World::seeded();
     let user = auth::find_or_create_user(&world.db, STEAM_ACCOUNT_ID, world.now).unwrap();
     let token = auth::create_session(&world.db, user, world.now).unwrap();
     let last_moment = world.now + auth::SESSION_TTL - TimeDelta::seconds(1);
     assert_eq!(auth::user_for_session(&world.db, &token, last_moment).unwrap(), Some(user));
     assert_eq!(auth::user_for_session(&world.db, &token, world.now + auth::SESSION_TTL).unwrap(), None);
-    assert_eq!(world.db.count("SELECT COUNT(*) FROM sessions"), 0);
+    // Reading never writes: maintenance deletes it.
+    assert_eq!(world.db.count("SELECT COUNT(*) FROM sessions"), 1);
 }
 
 // ── /api/auth/me ─────────────────────────────────────────────────────────────
@@ -242,7 +300,7 @@ fn me_is_anonymous_when_logged_out() {
     assert_eq!(
         Server::with_login().client().get("/api/auth/me").ok(),
         json!({ "auth_enabled": true, "authenticated": false, "user_id": null, "account_id": null,
-                "display_name": null, "profile_private": null, "demo_account_id": null })
+                "display_name": null, "profile_private": null, "demo_account_id": null, "is_admin": false })
     );
 }
 
@@ -254,7 +312,7 @@ fn me_after_login() {
         client.get("/api/auth/me").ok(),
         json!({ "auth_enabled": true, "authenticated": true, "user_id": user_id(&server.world),
                 "account_id": STEAM_ACCOUNT_ID, "display_name": "555", "profile_private": false,
-                "demo_account_id": null })
+                "demo_account_id": null, "is_admin": false })
     );
 }
 

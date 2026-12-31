@@ -67,7 +67,8 @@ impl World {
     }
 
     pub fn ctx(&self) -> Ctx<'_> {
-        Ctx { conn: &self.db.conn, now: self.now, caches: &self.caches, config: &self.config }
+        let user_id = Some(ingest::accounts::DEFAULT_USER_ID);
+        Ctx { conn: &self.db.conn, now: self.now, caches: &self.caches, config: &self.config, user_id }
     }
 
     pub fn exec(&self, sql: &str, params: impl rusqlite::Params) {

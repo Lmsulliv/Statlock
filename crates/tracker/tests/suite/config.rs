@@ -19,6 +19,15 @@ fn no_usable_demo_account_is_none() {
     assert_eq!(demo("not-a-number"), None);
 }
 
+/// A mistake leaves nobody the admin, never everybody.
+#[test]
+fn the_admin_account_is_parsed() {
+    for (value, admin) in [(" 424242 ", Some(424242)), ("", None), ("me", None)] {
+        assert_eq!(config_with(&[("ADMIN_ACCOUNT_ID", value)]).admin_account_id, admin);
+    }
+    assert_eq!(config_with(&[]).admin_account_id, None);
+}
+
 #[test]
 fn a_public_address_turns_login_on() {
     let config = config_with(&[("DEADLOCK_BASE_URL", "https://stats.example/")]);

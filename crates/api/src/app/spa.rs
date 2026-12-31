@@ -1,6 +1,6 @@
 //! Serving the built web app from the same address as the API.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use axum::Router;
@@ -63,15 +63,20 @@ async fn serve_page(
         };
     }
     let input = Input::headers_only(request.headers().clone());
-    with_call(state, input, move |call| {
-        Ok(Html(meta::render_index(&call.ctx, &spa.index_html, &path, call.viewer()?)).into_response())
+    let slots = state.slots.clone();
+    with_call(state, slots, input, move |call| {
+        Ok(Html(meta::render_index(&call.ctx, &spa.index_html, &path, call.ctx.user_id)).into_response())
     })
     .await
 }
 
 /// The file a path names, only if it really is inside the build folder. Resolving links
-/// and `..` first is what stops a path from reaching anything else.
+/// first is what stops a path from reaching anything else. Only plain names are looked up:
+/// on Windows a path like `\\host\share` would already contact that host.
 fn file_in(dist: &Path, path: &str) -> Option<PathBuf> {
+    if !Path::new(path).components().all(|part| matches!(part, Component::Normal(_))) {
+        return None;
+    }
     let file = dist.join(path).canonicalize().ok()?;
     (file.starts_with(dist) && file.is_file()).then_some(file)
 }

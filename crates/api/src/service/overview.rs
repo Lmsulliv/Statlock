@@ -203,28 +203,33 @@ pub struct Dismissed {
     pub ok: bool,
 }
 
-fn candidate(ctx: &Ctx<'_>, candidate_id: i64) -> Result<EraCandidate> {
-    rows::get_candidate(ctx.conn, candidate_id)?.ok_or_else(|| Error::NotFound("candidate not found".into()))
+/// Set a pending candidate's status and return it. A decided one stays as it is.
+fn decide(ctx: &Ctx<'_>, candidate_id: i64, status: &str) -> Result<EraCandidate> {
+    let decided = rows::decide_candidate(ctx.conn, candidate_id, status)?;
+    let candidate =
+        rows::get_candidate(ctx.conn, candidate_id)?.ok_or_else(|| Error::NotFound("candidate not found".into()))?;
+    if !decided {
+        return Err(Error::Conflict(format!("This candidate was already {}.", candidate.status)));
+    }
+    Ok(candidate)
 }
 
 /// Start a new era at the candidate's patch, which ends the one before it, and re-bin the
 /// matches in the same transaction so no reader sees the new era without its games.
 pub fn confirm_candidate(ctx: &Ctx<'_>, candidate_id: i64) -> Result<Confirmed> {
-    let candidate = candidate(ctx, candidate_id)?;
+    let tx = ctx.conn.unchecked_transaction()?;
+    let candidate = decide(&Ctx { conn: &tx, ..*ctx }, candidate_id, "confirmed")?;
     let label = candidate
         .post_title
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| format!("Era from candidate {candidate_id}"));
-    let tx = ctx.conn.unchecked_transaction()?;
     let era_id = rows::add_era(&tx, &label, &candidate.posted_at)?;
-    rows::set_candidate_status(&tx, candidate_id, "confirmed")?;
     let rebinned = rows::rebin_matches(&tx)?;
     tx.commit()?;
     Ok(Confirmed { ok: true, era_id, rebinned })
 }
 
 pub fn dismiss_candidate(ctx: &Ctx<'_>, candidate_id: i64) -> Result<Dismissed> {
-    candidate(ctx, candidate_id)?;
-    rows::set_candidate_status(ctx.conn, candidate_id, "dismissed")?;
+    decide(ctx, candidate_id, "dismissed")?;
     Ok(Dismissed { ok: true })
 }

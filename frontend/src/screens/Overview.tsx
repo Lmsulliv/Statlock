@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { useMe, useOverview } from '../api/queries'
-import { useCanManage } from '../api/useCanManage'
+import { useOverview } from '../api/queries'
+import { useCanEditEras } from '../api/useCanManage'
 import type {
   MmrPoint,
   Overview as OverviewData,
@@ -61,7 +61,7 @@ function OverviewBody({ data }: { data: OverviewData }) {
   const { search } = useLocation()
   const href = useHref()
   const pin = usePlayerPin()
-  const canManage = useCanManage()
+  const canEditEras = useCanEditEras()
   // Focus areas and hero cards rest on Normal-population analytics (and link
   // into Normal-only screens), so they sit out under Street Brawl; the rest of
   // the Overview stays Brawl-friendly.
@@ -71,7 +71,7 @@ function OverviewBody({ data }: { data: OverviewData }) {
       {/* The banner links to the Era manager, which only managers can reach —
           so it only shows for them. The pending count still reaches everyone
           through the API; hiding the dead-end link is presentation. */}
-      {canManage && data.sync.pending_era_candidates > 0 && (
+      {canEditEras && data.sync.pending_era_candidates > 0 && (
         <EraCandidateBanner count={data.sync.pending_era_candidates} />
       )}
 
@@ -528,13 +528,9 @@ function SyncBadge({ sync }: { sync: SyncStatus }) {
 }
 
 // Empty DB: the server resolves no account, so it hands back a message instead of
-// data. Render that as a helpful empty state, never an error (scenario 6). This is
-// also the cold-visitor landing, so lead with the demo profile and, in auth mode,
-// point a logged-out visitor at Steam login rather than server-side CLI commands
-// they can't run.
+// data. Render that as a helpful empty state, never an error (scenario 6). A visitor
+// who isn't logged in gets SignedOutLanding instead.
 function OverviewEmpty({ data }: { data: OverviewData }) {
-  const me = useMe()
-  const loggedOut = me.data?.auth_enabled && !me.data.authenticated
   return (
     <EmptyState title="No tracked account yet.">
       <p>
@@ -542,19 +538,10 @@ function OverviewEmpty({ data }: { data: OverviewData }) {
         recent matches will appear once an account is tracked.
       </p>
       <DemoProfileLink variant="button" />
-      {loggedOut ? (
-        <p>
-          <a className="demo-link" href="/api/auth/login">
-            Log in with Steam
-          </a>{' '}
-          to track your own matches.
-        </p>
-      ) : (
-        <p>
-          Add one with <code>statlock ingest add-account &lt;id&gt; --self</code>,
-          then run <code>statlock ingest run-daemon</code>.
-        </p>
-      )}
+      <p>
+        Add one with <code>statlock ingest add-account &lt;id&gt; --self</code>,
+        then run <code>statlock ingest run-daemon</code>.
+      </p>
       <SyncBadge sync={data.sync} />
     </EmptyState>
   )

@@ -15,4 +15,7 @@ pub struct Ctx<'a> {
     pub now: DateTime<Utc>,
     pub caches: &'a Caches,
     pub config: &'a Config,
+    /// Who is asking, or None for a visitor who isn't logged in. A scope without an account
+    /// means this user's own.
+    pub user_id: Option<i64>,
 }

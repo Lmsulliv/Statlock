@@ -7,6 +7,9 @@
 //! A session is a random token stored in the database. Writes also need a CSRF token: a
 //! second cookie that the page copies into a header. Another site can make the browser
 //! send our cookies, but can't read them to fill in the header.
+//!
+//! The login itself is tied to the browser that started it: a random `state` is kept in a
+//! cookie and in the address Steam sends the user back to, and the two must match.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
@@ -26,6 +29,8 @@ const IDENTIFIER_SELECT: &str = "http://specs.openid.net/auth/2.0/identifier_sel
 const STEAM_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub const SESSION_TTL: TimeDelta = TimeDelta::days(30);
+/// How long a user may take to sign in at Steam.
+pub const LOGIN_TTL: TimeDelta = TimeDelta::minutes(10);
 
 static CLAIMED_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"steamcommunity\.com/openid/id/([0-9]+)").expect("valid regex"));
@@ -88,22 +93,22 @@ pub fn post_to_steam(form: &[(String, String)]) -> Result<String> {
 }
 
 /// The account id Steam vouches for, or None if the callback can't be trusted.
-/// `return_to` is our own callback address.
+/// `return_to` is the callback address this browser's login was started with.
 ///
 /// Two checks come before asking Steam, because Steam only confirms its signature:
 ///
 /// - `openid.signed` lists the fields the signature covers, and must include the two we
 ///   rely on. Otherwise a forger could leave `claimed_id` out of a validly signed answer,
 ///   put any SteamID there, and log in as anyone.
-/// - `openid.return_to` must be our callback, so an answer that was signed for another
-///   site can't be replayed here.
+/// - `openid.return_to` must be exactly ours, so an answer that was signed for another site
+///   or another browser's login can't be used here.
 pub fn verify_callback(params: &BTreeMap<String, String>, return_to: &str, post: &SteamPost) -> Result<Option<i64>> {
     let param = |name: &str| params.get(name).map_or("", String::as_str);
     let signed: HashSet<&str> = param("openid.signed").split(',').collect();
     if !signed.contains("claimed_id") || !signed.contains("return_to") {
         return Ok(None);
     }
-    if !param("openid.return_to").starts_with(return_to) {
+    if param("openid.return_to") != return_to {
         return Ok(None);
     }
     // Steam checks exactly what it sent, so every field goes back with only the mode changed.
@@ -149,19 +154,14 @@ pub fn create_session(conn: &Connection, user_id: i64, now: DateTime<Utc>) -> Re
     Ok(token)
 }
 
-/// The user a token belongs to, or None if it is unknown or expired. An expired session
-/// is deleted.
+/// The user a token belongs to, or None if it is unknown or expired. Maintenance deletes
+/// the expired ones, so that a read never has to wait for the write lock.
 pub fn user_for_session(conn: &Connection, token: &str, now: DateTime<Utc>) -> Result<Option<i64>> {
-    let session: Option<(i64, String)> = conn
-        .prepare_cached("SELECT user_id, expires_at FROM sessions WHERE token = ?")?
-        .query_row([token], |row| Ok((row.get(0)?, row.get(1)?)))
+    let user_id = conn
+        .prepare_cached("SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?")?
+        .query_row([token, &to_iso(now)], |row| row.get(0))
         .optional()?;
-    let Some((user_id, expires_at)) = session else { return Ok(None) };
-    if expires_at <= to_iso(now) {
-        delete_session(conn, token)?;
-        return Ok(None);
-    }
-    Ok(Some(user_id))
+    Ok(user_id)
 }
 
 pub fn delete_session(conn: &Connection, token: &str) -> Result<()> {

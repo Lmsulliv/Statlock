@@ -55,6 +55,10 @@ services:
       # Private single-user escape hatch (writes open, no login). Leave unset in a
       # public deploy; see the warning in .env.example.
       DEADLOCK_OPEN_WRITES: ${DEADLOCK_OPEN_WRITES:-}
+      # The demo profile offered to signed-out visitors, and the one Steam account that
+      # may change the eras (see .env.example).
+      DEMO_ACCOUNT_ID: ${DEMO_ACCOUNT_ID:-}
+      ADMIN_ACCOUNT_ID: ${ADMIN_ACCOUNT_ID:-}
       # deadlock-api politeness config -- only the worker uses these, but they're
       # harmless on api. Leave both unset for the default unauthenticated 1 req/5 s.
       DEADLOCK_API_KEY: ${DEADLOCK_API_KEY:-}

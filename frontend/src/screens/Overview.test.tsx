@@ -102,7 +102,7 @@ describe('Overview', () => {
     expect(screen.queryByText('View a live demo profile →')).not.toBeInTheDocument()
   })
 
-  it('shows the era-candidate banner only to viewers who can manage', async () => {
+  it('shows the era-candidate banner only to the admin (scenario 114)', async () => {
     const routes = {
       '/api/overview': overviewData({ sync: { ...sync, pending_era_candidates: 2 } }),
       '/api/ranks': [],
@@ -118,7 +118,7 @@ describe('Overview', () => {
       ...routes,
       '/api/auth/me': {
         auth_enabled: true, authenticated: true,
-        user_id: 1, account_id: 1, display_name: 'me',
+        user_id: 1, account_id: 1, display_name: 'me', is_admin: true,
       },
     })
     const managed = renderWithProviders(<Overview />, { route: '/' })
@@ -129,14 +129,12 @@ describe('Overview', () => {
     mockFetch({
       ...routes,
       '/api/auth/me': {
-        auth_enabled: true, authenticated: false,
-        user_id: null, account_id: null, display_name: null,
+        auth_enabled: true, authenticated: true,
+        user_id: 2, account_id: 2, display_name: 'other', is_admin: false,
       },
     })
     renderWithProviders(<Overview />, { route: '/' })
     expect(await screen.findByText('Rank over time')).toBeInTheDocument()
-    // The banner may flash via the local VITE_OWNER fallback until /api/auth/me
-    // resolves to "logged out"; then it must go.
     await waitFor(() =>
       expect(screen.queryByText(/possible new eras detected/)).not.toBeInTheDocument(),
     )

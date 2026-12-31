@@ -219,9 +219,14 @@ pub fn get_candidate(conn: &Connection, candidate_id: i64) -> Rows<Option<EraCan
     .optional()
 }
 
-pub fn set_candidate_status(conn: &Connection, candidate_id: i64, status: &str) -> Rows<()> {
-    conn.execute("UPDATE era_candidates SET status = ? WHERE candidate_id = ?", params![status, candidate_id])?;
-    Ok(())
+/// Confirm or dismiss a candidate. False, with nothing written, when it doesn't exist or
+/// has been decided already.
+pub fn decide_candidate(conn: &Connection, candidate_id: i64, status: &str) -> Rows<bool> {
+    let changed = conn.execute(
+        "UPDATE era_candidates SET status = ? WHERE candidate_id = ? AND status = 'pending'",
+        params![status, candidate_id],
+    )?;
+    Ok(changed > 0)
 }
 
 /// Add an era starting at `started_at`, unless one already does, and return its id.

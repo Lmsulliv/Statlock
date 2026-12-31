@@ -21,6 +21,9 @@ pub const GAME_MODE_NORMAL: &str = "1";
 
 pub const DEFAULT_MIN_GAMES: i64 = 3;
 
+/// Far more eras than there will be, and few enough for one SQL statement.
+const MAX_ERA_IDS: usize = 500;
+
 /// The date-window presets (presentation-spec "Date window"). A request carries only
 /// the name; `service` turns it into dates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -107,7 +110,7 @@ pub struct ResolvedWindow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scope {
-    /// None resolves to the default user's own account.
+    /// None resolves to the viewer's own account.
     pub account_id: Option<i64>,
     /// None is all-time.
     pub era_ids: Option<Vec<i64>>,
@@ -207,18 +210,24 @@ pub fn is_full_range(badge_min: i64, badge_max: i64) -> bool {
 }
 
 /// Parse the era_ids parameter: absent, blank or "all" is all-time, otherwise a
-/// comma-separated list of ids.
+/// comma-separated list of ids. A repeated id counts once.
 pub fn parse_era_ids(raw: Option<&str>) -> Result<Option<Vec<i64>>> {
     let raw = raw.unwrap_or_default().trim();
     if raw.is_empty() || raw.eq_ignore_ascii_case("all") {
         return Ok(None);
     }
-    raw.split(',')
+    let mut ids = raw
+        .split(',')
         .map(str::trim)
         .filter(|part| !part.is_empty())
         .map(|part| part.parse().map_err(|_| Error::Invalid(format!("era_ids: {part:?} is not an era id"))))
-        .collect::<Result<Vec<i64>>>()
-        .map(Some)
+        .collect::<Result<Vec<i64>>>()?;
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.len() > MAX_ERA_IDS {
+        return Err(Error::Invalid(format!("era_ids: more than {MAX_ERA_IDS} eras")));
+    }
+    Ok(Some(ids))
 }
 
 /// The eras that a window from `date_from` to now overlaps, limited to `selected` when

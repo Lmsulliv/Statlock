@@ -28,6 +28,9 @@ pub struct Config {
     pub steam_api_key: Option<String>,
     /// DEMO_ACCOUNT_ID: the account the logged-out landing page links to.
     pub demo_account_id: Option<i64>,
+    /// ADMIN_ACCOUNT_ID: with login on, the only Steam account that may change the eras,
+    /// which all users share. Without one, nobody may.
+    pub admin_account_id: Option<i64>,
     /// DEADLOCK_API_KEY. Without it, deadlock-api is called unauthenticated.
     pub deadlock_api_key: Option<String>,
     /// DEADLOCK_REQUESTS_PER_SECOND as written; see `requests_per_second`.
@@ -64,6 +67,7 @@ impl Config {
             open_writes: var("DEADLOCK_OPEN_WRITES").as_deref() == Some("1"),
             steam_api_key: var("STEAM_API_KEY"),
             demo_account_id: var("DEMO_ACCOUNT_ID").and_then(|id| id.parse().ok()),
+            admin_account_id: var("ADMIN_ACCOUNT_ID").and_then(|id| id.parse().ok()),
             deadlock_api_key: var("DEADLOCK_API_KEY"),
             raw_requests_per_second: var("DEADLOCK_REQUESTS_PER_SECOND"),
             state_dir: var("DEADLOCK_STATE_DIR").unwrap_or_else(|| "data".into()).into(),

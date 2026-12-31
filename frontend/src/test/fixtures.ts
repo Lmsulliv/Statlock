@@ -19,6 +19,7 @@ export const anonMe = {
   display_name: null,
   profile_private: null,
   demo_account_id: null,
+  is_admin: false,
 }
 
 // A minimal public profile response for the /player/:id route tests.

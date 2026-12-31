@@ -28,6 +28,7 @@ const ownerMe = {
   display_name: 'me',
   profile_private: false,
   demo_account_id: null,
+  is_admin: false,
 }
 
 // An account with unavailable matches (scenario 11).

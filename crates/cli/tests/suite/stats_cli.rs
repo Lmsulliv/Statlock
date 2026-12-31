@@ -227,7 +227,8 @@ impl World {
     /// Ask `service` what the command should have asked it.
     fn service<T>(&self, read: impl Fn(&Ctx<'_>) -> api::Result<T>) -> T {
         let (caches, config) = (Caches::default(), Config::default());
-        read(&Ctx { conn: &self.db.conn, now: SystemClock.now(), caches: &caches, config: &config }).unwrap()
+        let user_id = Some(ingest::accounts::DEFAULT_USER_ID);
+        read(&Ctx { conn: &self.db.conn, now: SystemClock.now(), caches: &caches, config: &config, user_id }).unwrap()
     }
 }
 

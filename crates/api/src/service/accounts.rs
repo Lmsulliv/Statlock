@@ -15,6 +15,12 @@ use crate::{Ctx, Error, Result, queries};
 /// calls out of one shared request budget.
 pub const MAX_ACCOUNTS_PER_USER: i64 = 10;
 
+/// Steam's own names have at most 32 characters.
+pub const MAX_NAME_CHARS: usize = 64;
+
+/// How many accounts a user may name.
+pub const MAX_NAMES_PER_USER: i64 = 1000;
+
 /// How long after a press of Refresh, or after a completed sync, another press is refused.
 /// Each press costs the worker one API call, so this caps it at 6 an hour per account. It
 /// is longer than the worker takes to serve a request, and shorter than a match.
@@ -56,6 +62,17 @@ pub fn me(ctx: &Ctx<'_>, user_id: i64) -> Result<Me> {
         display_name: account_id.map(|id| resolve_name(ctx, id, Some(user_id))).transpose()?,
         profile_private: rows::profile_private_for_user(ctx.conn, user_id)?,
     })
+}
+
+/// Whether the viewer may change what all users share. With login on that is the one Steam
+/// account named in the settings, and nobody without that setting. With login off it is
+/// whoever may write at all.
+pub fn is_admin(ctx: &Ctx<'_>) -> Result<bool> {
+    if !ctx.config.auth_enabled() {
+        return Ok(ctx.config.open_writes);
+    }
+    let (Some(admin), Some(user_id)) = (ctx.config.admin_account_id, ctx.user_id) else { return Ok(false) };
+    Ok(rows::steam_account_id(ctx.conn, user_id)? == Some(admin))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -112,14 +129,26 @@ pub fn add_account(ctx: &Ctx<'_>, identifier: &str, display_name: Option<&str>, 
         return Err(Error::Conflict(format!("Account limit reached ({MAX_ACCOUNTS_PER_USER} accounts per user).")));
     }
     let tx = ctx.conn.unchecked_transaction()?;
-    ingest::accounts::add_account(&tx, account_id, NewAccount { display_name, is_self: false, user_id }, ctx.now)?;
-    // Names are shown from the user's labels, so the given one has to become a label.
+    // The name becomes this user's label and stays out of the tracking list, which is shared.
+    ingest::accounts::add_account(&tx, account_id, NewAccount { user_id, ..Default::default() }, ctx.now)?;
     if let Some(name) = display_name.map(str::trim).filter(|name| !name.is_empty()) {
-        rows::set_label(&tx, user_id, account_id, name, &to_iso(ctx.now))?;
+        save_label(&Ctx { conn: &tx, ..*ctx }, account_id, name, user_id)?;
     }
     tx.commit()?;
-    rows::get_tracked_account(ctx.conn, account_id, user_id)?
-        .ok_or_else(|| Error::Internal(format!("account {account_id} is missing after it was added")))
+    let mut added = rows::get_tracked_account(ctx.conn, account_id, user_id)?
+        .ok_or_else(|| Error::Internal(format!("account {account_id} is missing after it was added")))?;
+    added.display_name = Some(resolve_name(ctx, account_id, Some(user_id))?);
+    Ok(added)
+}
+
+fn save_label(ctx: &Ctx<'_>, account_id: i64, name: &str, user_id: i64) -> Result<()> {
+    if name.chars().count() > MAX_NAME_CHARS {
+        return Err(Error::BadRequest(format!("A name can have at most {MAX_NAME_CHARS} characters.")));
+    }
+    if rows::other_label_count(ctx.conn, user_id, account_id)? >= MAX_NAMES_PER_USER {
+        return Err(Error::Conflict(format!("Name limit reached ({MAX_NAMES_PER_USER} named accounts per user).")));
+    }
+    Ok(rows::set_label(ctx.conn, user_id, account_id, name, &to_iso(ctx.now))?)
 }
 
 /// An account and the name the user now sees for it.
@@ -132,7 +161,7 @@ pub struct AccountName {
 /// Set the user's private label for any account, tracked or not: naming opponents and
 /// teammates is the point.
 pub fn set_account_name(ctx: &Ctx<'_>, account_id: i64, display_name: &str, user_id: i64) -> Result<AccountName> {
-    rows::set_label(ctx.conn, user_id, account_id, display_name, &to_iso(ctx.now))?;
+    save_label(ctx, account_id, display_name, user_id)?;
     Ok(AccountName { account_id, display_name: resolve_name(ctx, account_id, Some(user_id))? })
 }
 

@@ -1,9 +1,10 @@
 import { NavLink, Route, Routes, matchPath, useLocation } from 'react-router-dom'
-import { useCanManage } from './api/useCanManage'
+import { useCanEditEras, useCanManage } from './api/useCanManage'
 import { AuthControls } from './components/AuthControls'
 import { Glossary } from './components/Glossary'
 import { HeaderMenu } from './components/HeaderMenu'
 import { RedirectWithScope } from './components/RedirectWithScope'
+import { NeedsAccount } from './components/SignedOutLanding'
 import { SyncIndicator } from './components/SyncIndicator'
 import { PlayerProvider, useBasePath, withBasePath, type PlayerPin } from './player/PlayerContext'
 import { PlayerGate } from './player/PlayerGate'
@@ -149,20 +150,25 @@ function AppChrome({ pinned }: { pinned: boolean }) {
 // under either mount.
 function ScreenRoutes() {
   const canManage = useCanManage()
+  const canEditEras = useCanEditEras()
   return (
     <Routes>
-      <Route path="" element={<Overview />} />
       <Route path="matches/:matchId" element={<MatchDetail />} />
       <Route path="items" element={<Items />} />
       <Route path="items/:itemId" element={<ItemPage />} />
-      <Route path="heroes" element={<Heroes />} />
-      <Route path="heroes/all" element={<Heroes allHeroes />} />
-      <Route path="performance" element={<Performance segment="overall" />} />
-      <Route path="performance/laning" element={<Performance segment="laning" />} />
-      <Route path="performance/trends" element={<Performance segment="trends" />} />
-      <Route path="insights" element={<Insights />} />
-      <Route path="insights/:section" element={<Insights />} />
-      <Route path="improvement" element={<Improvement />} />
+
+      {/* The screens about one account. */}
+      <Route element={<NeedsAccount />}>
+        <Route path="" element={<Overview />} />
+        <Route path="heroes" element={<Heroes />} />
+        <Route path="heroes/all" element={<Heroes allHeroes />} />
+        <Route path="performance" element={<Performance segment="overall" />} />
+        <Route path="performance/laning" element={<Performance segment="laning" />} />
+        <Route path="performance/trends" element={<Performance segment="trends" />} />
+        <Route path="insights" element={<Insights />} />
+        <Route path="insights/:section" element={<Insights />} />
+        <Route path="improvement" element={<Improvement />} />
+      </Route>
 
       {/* Legacy routes from the ten-tab layout redirect into the new structure,
           carrying the scope query string (and, under a pin, the base path) so old
@@ -175,11 +181,11 @@ function ScreenRoutes() {
       <Route path="recurring-players" element={<RedirectWithScope to="/insights/players" />} />
 
       {/* Management screens: the routes aren't registered unless the viewer can
-          manage (never under a pin), so the Accounts importer and Era manager
-          aren't reachable by URL either. The API still enforces the gate on every
-          write. */}
+          manage, or for the eras is the admin (never under a pin), so the Accounts
+          importer and Era manager aren't reachable by URL either. The API still
+          enforces the gate on every write. */}
       {canManage && <Route path="accounts" element={<Accounts />} />}
-      {canManage && <Route path="eras" element={<Eras />} />}
+      {canEditEras && <Route path="eras" element={<Eras />} />}
     </Routes>
   )
 }

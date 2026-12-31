@@ -520,12 +520,14 @@ list exactly their accounts, with one flagged self — that is naturally a
 user↔account link table, and it is what the Phase 3 per-user switcher reads with no
 further migration.
 
-**The default-user seam:** until real auth exists (Phase 2), there is no session to
-identify the requester, so every resolver defaults to `DEFAULT_USER_ID = 1` (the
-first user, seeded by the migration). The app therefore behaves exactly as it did
-when "self" was global. Phase 2 introduces a session-backed dependency that supplies
-the real user id per request; the resolver signatures already take `user_id`, so
-that swap doesn't change the read queries.
+**Who is asking:** every request carries a user id in `api::Ctx::user_id`. With login on
+it comes from the session, and is None for a visitor. With login off, and on the command
+line, it is `DEFAULT_USER_ID = 1` (the first user, seeded by the migration). A read
+without an account is about that user's own one.
+
+`tracked_accounts.display_name` is only the operator's note from `ingest add-account`.
+The registry is shared, so the API neither writes nor returns it: the names users type
+are `account_labels`.
 
 ## Authentication (schema v12)
 
@@ -551,6 +553,10 @@ cookie, so logout truly revokes (delete the row) and sessions expire. The httpOn
 `session` cookie carries only the opaque token. Writes are CSRF-protected by a
 **double-submit token**: a readable `csrf` cookie set at login, echoed by the SPA in
 the `X-CSRF-Token` header and compared for equality server-side.
+
+The login is tied to the browser that starts it: `/api/auth/login` puts a random `state`
+in a 10-minute `login_state` cookie and in the address Steam returns to, and the callback
+needs both to match. Expired sessions are ignored on read and deleted by maintenance.
 
 **Auth is opt-in** (`DEADLOCK_BASE_URL`). When unset (local/dev) the app runs as the
 single default user with writes open — the original single-user workflow. When set,

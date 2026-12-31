@@ -138,3 +138,31 @@ fn the_account_switcher_shows_resolved_names() {
     let body = server.client().get("/api/accounts").ok();
     assert_eq!(body, json!([{ "account_id": 1, "display_name": "SteamSelf", "is_self": true }]));
 }
+
+#[test]
+fn a_name_has_at_most_64_characters() {
+    let server = Server::local();
+    let mut client = server.client();
+    for (name, status) in [("é".repeat(64), 200), ("é".repeat(65), 400)] {
+        assert_eq!(client.put("/api/accounts/1/name", json!({ "display_name": name })).status, status);
+    }
+    let added = client.post("/api/accounts", json!({ "account_id": 77, "display_name": "x".repeat(65) }));
+    assert_eq!(added.status, 400);
+    assert_eq!(server.world.db.count("SELECT COUNT(*) FROM tracked_accounts WHERE account_id = 77"), 0);
+}
+
+#[test]
+fn a_user_has_a_limited_number_of_names() {
+    let server = Server::local();
+    server.world.exec(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+         INSERT INTO account_labels(user_id, account_id, display_name) SELECT 1, 5000 + i, 'x' FROM n",
+        [],
+    );
+    let mut client = server.client();
+    let name = json!({ "display_name": "Rival" });
+    assert_eq!(client.put("/api/accounts/4000/name", name.clone()).status, 409);
+    assert_eq!(client.put("/api/accounts/5001/name", name.clone()).status, 200);
+    client.delete("/api/accounts/5002/name").ok();
+    assert_eq!(client.put("/api/accounts/4000/name", name).status, 200);
+}

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use api::Ctx;
 use api::app::{AppState, ROUTES, router};
@@ -21,6 +22,7 @@ use ingest::accounts::to_steamid64;
 use serde::Serialize;
 use serde_json::Value;
 use stats::trends::TRENDS_WINDOW_DEFAULT;
+use tokio::sync::Semaphore;
 use tower::ServiceExt;
 
 use crate::world::{E_ERA, ENEMY, ERA2, HERO_ME, IT_WEAK, ME, World};
@@ -78,6 +80,16 @@ impl Server {
     }
 }
 
+/// Where Steam sends a browser back to, with a signed answer.
+pub fn callback_path(base: &str, state: &str, steam_account_id: i64) -> String {
+    format!(
+        "/api/auth/callback?state={state}&openid.signed=signed,claimed_id,return_to\
+         &openid.claimed_id=https://steamcommunity.com/openid/id/{}\
+         &openid.return_to={base}/api/auth/callback?state%3D{state}",
+        to_steamid64(steam_account_id)
+    )
+}
+
 /// One browser: it keeps the cookies it is given.
 #[derive(Clone)]
 pub struct Client {
@@ -110,14 +122,11 @@ impl Client {
         self.write(Method::DELETE, path, Value::Null)
     }
 
-    /// Come back from Steam with a well-formed, signed answer for this account.
+    /// Go to Steam and come back with a well-formed, signed answer for this account.
     pub fn log_in(&mut self, steam_account_id: i64) -> Reply {
-        self.get(&format!(
-            "/api/auth/callback?openid.signed=signed,claimed_id,return_to\
-             &openid.claimed_id=https://steamcommunity.com/openid/id/{}\
-             &openid.return_to={BASE}/api/auth/callback",
-            to_steamid64(steam_account_id)
-        ))
+        self.get("/api/auth/login");
+        let state = self.cookies.get("login_state").cloned().unwrap_or_default();
+        self.get(&callback_path(BASE, &state, steam_account_id))
     }
 
     pub fn send(&mut self, method: Method, path: &str, headers: &[(&str, &str)], body: &str) -> Reply {
@@ -127,7 +136,7 @@ impl Client {
         }
         if !self.cookies.is_empty() {
             let pairs: Vec<String> = self.cookies.iter().map(|(name, value)| format!("{name}={value}")).collect();
-            request = request.header(header::COOKIE, pairs.join("; "));
+            request = request.header(header::COOKIE, pairs.join("; ").as_bytes());
         }
         let request = request.body(Body::from(body.to_string())).expect("valid request");
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
@@ -254,6 +263,60 @@ fn a_badge_range_off_the_ladder_is_422() {
     for query in ["badge_min=0&badge_max=116", "badge_min=50&badge_max=59", "badge_min=116", "badge_max=0"] {
         let reply = server.client().get(&format!("{item}{query}"));
         assert_eq!(reply.status, 200, "{query}: {}", reply.body);
+    }
+}
+
+/// Rolling windows cost games times width, so the width has a limit. The answer says which
+/// width was used.
+#[test]
+fn a_trend_window_is_at_most_200_games() {
+    let server = Server::local();
+    for (asked, used) in [(200, 200), (201, 200), (i64::MAX, 200), (0, TRENDS_WINDOW_DEFAULT)] {
+        let body = server.client().get(&format!("/api/trends?window_games={asked}")).ok();
+        assert_eq!(body["window_games"], used, "{asked}");
+    }
+}
+
+#[test]
+fn repeated_eras_count_once_and_too_many_are_422() {
+    let server = Server::local();
+    let once = server.client().get("/api/matchups?era_ids=1,2").ok();
+    assert_eq!(server.client().get(&format!("/api/matchups?era_ids=2,1{}", ",2".repeat(9_000))).ok(), once);
+    let many: Vec<String> = (0..501).map(|id| id.to_string()).collect();
+    assert_invalid(&server.client().get(&format!("/api/matchups?era_ids={}", many.join(","))), "era_ids", "many");
+}
+
+/// With no slot free a request waits a little and is then told to come back, and a login
+/// waiting for Steam takes no slot from the pages.
+#[test]
+fn a_full_server_answers_503() {
+    let no_slots = |state: &mut AppState| {
+        state.slots = Arc::new(Semaphore::new(0));
+        state.max_wait = Duration::from_millis(20);
+    };
+    let mut world = World::seeded();
+    world.config.base_url = Some(BASE.to_string());
+    let server = Server::with_state(world, no_slots);
+    let reply = server.client().get("/api/eras");
+    assert_eq!((reply.status, reply.detail()), (503, "The server is busy. Try again in a moment.".to_string()));
+    assert_eq!(reply.header("retry-after"), Some("5"));
+    // It got as far as finding no login cookie.
+    assert_eq!(server.client().get("/api/auth/callback").status, 400);
+
+    let server = Server::with_state(World::seeded(), |state| state.slots = Arc::new(Semaphore::new(1)));
+    for _ in 0..3 {
+        assert_eq!(server.client().get("/api/eras").status, 200, "a slot is given back");
+    }
+}
+
+/// Only another site's page sends these; a program sends nothing.
+#[test]
+fn a_write_from_another_site_is_403() {
+    let server = Server::local();
+    let path = "/api/accounts/1/name";
+    for (site, status) in [("cross-site", 403), ("same-site", 403), ("same-origin", 200), ("none", 200)] {
+        let reply = server.client().send(Method::DELETE, path, &[("sec-fetch-site", site)], "");
+        assert_eq!(reply.status, status, "{site}");
     }
 }
 

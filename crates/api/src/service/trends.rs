@@ -2,7 +2,9 @@
 
 use serde::Serialize;
 use stats::num::round_to;
-use stats::trends::{Granularity, TRENDS_WINDOW_DEFAULT, TrendBucket, bucket_by_calendar, rolling_windows};
+use stats::trends::{
+    Granularity, TRENDS_WINDOW_DEFAULT, TRENDS_WINDOW_MAX, TrendBucket, bucket_by_calendar, rolling_windows,
+};
 use stats::{Confidence, VERDICT_FLOOR, Z_CLEAR};
 use tracker::modes::reports;
 
@@ -87,8 +89,8 @@ fn metric_point(bucket: &TrendBucket<'_, SeriesRow>, metric: usize) -> TrendPoin
 /// Win rate and every performance metric as series, oldest first. Win rate is drawn
 /// against the account's own overall rate, the metrics against the live population.
 ///
-/// An unknown mode or granularity, or a window below one game, means the default. The
-/// response says which was used.
+/// An unknown mode or granularity, or a window below one game, means the default, and a
+/// window above the maximum means the maximum. The response says which was used.
 pub fn trends(
     ctx: &Ctx<'_>,
     scope: &Scope,
@@ -99,7 +101,7 @@ pub fn trends(
 ) -> Result<Trends> {
     let mode = if mode == "calendar" { TrendMode::Calendar } else { TrendMode::Rolling };
     let granularity = Granularity::parse(granularity).unwrap_or(Granularity::Week);
-    let window_games = if window_games < 1 { TRENDS_WINDOW_DEFAULT } else { window_games };
+    let window_games = if window_games < 1 { TRENDS_WINDOW_DEFAULT } else { window_games.min(TRENDS_WINDOW_MAX) };
     let mut out =
         Trends { mode, granularity: granularity.as_str(), window_games, provisional: false, metrics: Vec::new() };
 
