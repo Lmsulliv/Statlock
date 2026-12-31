@@ -88,7 +88,8 @@ boot before starting its process. Migration is idempotent, so:
 - the **worker** also migrates on startup (a harmless no-op re-run).
 
 On first boot you'll see `Migrated to schema version N ...` in the logs; on later
-boots, `Already at schema version N, nothing to do.` The DB lives on the
+boots, `Already at schema version N, nothing to do.` `statlock serve` itself never
+migrates: it refuses to start on a database of another version. The DB lives on the
 `deadlock-data` volume, so it survives `docker compose down` / `up`.
 
 ### Reclaiming disk after archive housekeeping (one-time)

@@ -93,6 +93,7 @@ fn run(command: Command) -> CliResult {
 }
 
 fn serve(config: Config, addr: SocketAddr) -> CliResult {
+    db_cmd::require_current_schema(&config.db_path)?;
     tokio::runtime::Runtime::new()?.block_on(api::app::serve(config, addr))?;
     Ok(())
 }

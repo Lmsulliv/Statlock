@@ -121,35 +121,30 @@ impl PopulationDeaths {
 /// Everyone else's deaths, per hero they played.
 pub fn population_death_timeline(conn: &Connection, scope: &Scope) -> Rows<HashMap<i64, PopulationDeaths>> {
     // The games and their deaths take the same filters, so deaths per game is honest.
-    let grouped = |select: &str, deaths: &str, group_by: &str| {
-        let mut sql = Sql::new(
-            format!(
-                "SELECT v.hero_id, {select} FROM match_players v JOIN matches m ON m.match_id = v.match_id {deaths} \
-                 WHERE v.account_id != ? AND m.game_mode = ? AND m.duration_s > 0"
-            ),
-            [scope.account_id.into(), scope.game_mode.clone().into()],
-        );
-        sql.push(baseline_time_clause(scope, "m"))
-            .push(baseline_badge_clause(scope, "v.team", "m"))
-            .push_text(&format!(" GROUP BY {group_by}"));
-        sql
-    };
-    let games = grouped("COUNT(*)", "", "v.hero_id");
-    let mut by_hero: HashMap<i64, PopulationDeaths> = query_all(conn, &games.text, &games.params, |row| {
+    let mut population = Sql::new(
+        " WHERE v.account_id != ? AND m.game_mode = ? AND m.duration_s > 0",
+        [scope.account_id.into(), scope.game_mode.clone().into()],
+    );
+    population.push(baseline_time_clause(scope, "m")).push(baseline_badge_clause(scope, "v.team", "m"));
+    let players = "FROM match_players v JOIN matches m ON m.match_id = v.match_id";
+
+    let games = format!("SELECT v.hero_id, COUNT(*) {players}{} GROUP BY v.hero_id", population.text);
+    let mut by_hero: HashMap<i64, PopulationDeaths> = query_all(conn, &games, &population.params, |row| {
         Ok((row.get(0)?, PopulationDeaths { games: row.get(1)?, by_minute: HashMap::new() }))
     })?
     .into_iter()
     .collect();
-    let deaths = grouped(
-        "ke.game_time_s / 60 AS minute, COUNT(*)",
-        "JOIN kill_events ke ON ke.match_id = v.match_id AND ke.victim_slot = v.player_slot \
+
+    // Counted here and not by a GROUP BY, for which SQLite picks a plan twice as slow.
+    let deaths = format!(
+        "SELECT v.hero_id, ke.game_time_s / 60 {players} \
+         JOIN kill_events ke ON ke.match_id = v.match_id AND ke.victim_slot = v.player_slot{} \
          AND ke.game_time_s IS NOT NULL",
-        "v.hero_id, minute",
+        population.text
     );
-    let deaths: Vec<(i64, i64, i64)> =
-        query_all(conn, &deaths.text, &deaths.params, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
-    for (hero_id, minute, deaths) in deaths {
-        by_hero.entry(hero_id).or_default().by_minute.insert(minute, deaths);
+    let deaths: Vec<(i64, i64)> = query_all(conn, &deaths, &population.params, |row| Ok((row.get(0)?, row.get(1)?)))?;
+    for (hero_id, minute) in deaths {
+        *by_hero.entry(hero_id).or_default().by_minute.entry(minute).or_default() += 1;
     }
     Ok(by_hero)
 }

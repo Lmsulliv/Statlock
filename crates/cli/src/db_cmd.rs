@@ -56,6 +56,26 @@ fn open_existing(path: &Path) -> Result<Connection, Box<dyn std::error::Error>> 
     Ok(connect(path)?)
 }
 
+/// Refuse a database this binary was not built for. Otherwise the server starts, looks
+/// healthy, and fails on whichever page first needs a table that isn't there.
+pub fn require_current_schema(path: &Path) -> CliResult {
+    let found = schema_version(&open_existing(path)?)?;
+    let (path, expected) = (path.display(), STEPS.len());
+    if found < expected {
+        return Err(format!(
+            "{path} is at schema version {found}, but this program needs {expected}; run `statlock migrate {path}` first"
+        )
+        .into());
+    }
+    if found > expected {
+        return Err(format!(
+            "{path} is at schema version {found}, newer than the {expected} this program knows; update the program"
+        )
+        .into());
+    }
+    Ok(())
+}
+
 pub fn vacuum(out: &mut dyn Write, path: &Path) -> CliResult {
     let conn = open_existing(path)?;
     let size = || std::fs::metadata(path).map(|file| file.len() / 1_000_000);

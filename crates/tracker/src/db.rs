@@ -14,8 +14,9 @@ pub const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The most memory one connection keeps database pages in, in KiB. A population scan
 /// revisits the same pages, and with SQLite's default of 2 MB it reads them again and
-/// again. Pages are allocated as they are used, so a small query still costs little.
-const PAGE_CACHE_KIB: i64 = 32 * 1024;
+/// again. More than 16 MB measured no faster. Pages are allocated as they are used, so a
+/// small query still costs little.
+const PAGE_CACHE_KIB: i64 = 16 * 1024;
 
 /// Open a SQLite connection with sane defaults.
 ///
