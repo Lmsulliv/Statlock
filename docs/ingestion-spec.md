@@ -266,8 +266,7 @@ Per-span rules (unchanged in substance):
   every bracket at once, so its failure and its retry do too. It is recorded with
   `badge_min` 0.
 - Due-ness is staggered by mutability and tracked per era in
-  `baseline_refresh_state` (which is also what makes the chunked refresh
-  resumable by construction): the open era refreshes **nightly** (not on every
+  `baseline_refresh_state`: the open era refreshes **nightly** (not on every
   idle pass — it would otherwise re-fetch continuously whenever the queue is
   empty), recently closed eras weekly, old eras and the all-time span monthly.
 - All spans evolve a single snapshot in place, replacing only the due eras'
@@ -285,6 +284,15 @@ Per-span rules (unchanged in substance):
   the server gives (`worker_meta.baselines_paused_until`, so it survives restarts).
   The era stays due. Baselines share an hourly quota with match-history
   (api-findings, "Rate-limit quotas"), so pushing on would block discovery.
+- **An interrupted span carries on with its next call**, not from its first
+  (`worker_meta.baseline_pass_<era_id>`: calls done and when it began). Starting over
+  spent the quota on the same first calls each time, and on 2026-12-31 the all-time span
+  stopped getting anywhere. A span finished this way is dated from when it began.
+- A refresh skips a call that is already waiting for its own retry, so one that always
+  times out isn't paid for twice.
+- **A 429 on match-history holds baselines back too.** The account is asked about again
+  after 5 minutes (or the server's wait, at most 30), and baselines wait twice that long,
+  so discovery gets the first room that comes free.
 - A network error (no HTTP response) is that call's failure too. Three in a row stop
   the refresh and leave the span due: with no network, a span of timeouts would only hold
   up the other loops.
@@ -369,3 +377,4 @@ Worth writing down now, because these become your test suite and the acceptance 
 30. The worker's heartbeat is renewed before every request.
 31. A match that is not stored spends no attempt. Steam is asked first for matches it has not refused yet, new games before old ones.
 32. A recent game that is not stored is looked up every hour while the Steam quota is used up.
+33. A baseline span cut short by a 429 carries on with the refused call, makes none twice, and finishes as long as each run gets one call through. A refused match-history call is tried again before baselines go on.

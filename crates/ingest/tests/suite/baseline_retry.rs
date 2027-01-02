@@ -13,7 +13,7 @@ use tracker::migrate::{migrate, migrate_to};
 use tracker::testing::{FakeClient, ManualClock, TestDb, network_error, ok, status};
 use tracker::time::{Clock, parse_instant, to_iso};
 
-use crate::maintenance::test_config;
+use crate::maintenance::{CALLS_PER_SPAN, test_config};
 
 type Response = Result<HttpResponse, NetworkError>;
 
@@ -239,6 +239,73 @@ fn a_429_stops_the_refresh_until_the_server_says_so() {
     clock.advance(1.0);
     assert_eq!(refresh_baselines(&db, &healthy, &clock, None).unwrap(), 1); // the era stayed due
     assert_eq!(item_wins(&db, era), [9]);
+}
+
+/// Starting over after every 429 kept the all-time span from ever finishing (2026-12-31).
+#[test]
+fn a_refresh_cut_short_by_a_429_carries_on_with_its_next_call() {
+    let db = TestDb::new();
+    one_era(&db);
+    let clock = clock();
+    let begun = to_iso(clock.now());
+    let limited = client_with(status(429, QUOTA_BODY));
+    assert_eq!(refresh_baselines(&db, &limited, &clock, Some(1)).unwrap(), 0);
+    clock.advance(1539.0);
+
+    let healthy = client_with(item_rows(9));
+    assert_eq!(refresh_baselines(&db, &healthy, &clock, Some(1)).unwrap(), 1);
+
+    let (before, after) = (limited.calls(), healthy.calls());
+    assert_eq!(after[0], before[before.len() - 1].replace("1781179200", "1781180739"), "the refused call is first");
+    assert_eq!(before.len() - 1 + after.len(), CALLS_PER_SPAN, "and none is made twice");
+    assert_eq!(db.count("SELECT COUNT(*) FROM baseline_snapshots"), 1, "both halves are in one snapshot");
+    let (refreshed, stamp): (String, String) = db
+        .query_row(
+            "SELECT last_refreshed_at, (SELECT value FROM worker_meta WHERE key = 'last_baseline_retry_at')
+               FROM baseline_refresh_state",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(refreshed, begun, "as old as its oldest rows");
+    assert_eq!(stamp, to_iso(clock.now()), "the API's cache still notices");
+    assert_eq!(db.count("SELECT COUNT(*) FROM worker_meta WHERE key GLOB 'baseline_pass_*'"), 0);
+}
+
+/// However often a 429 comes, each run gets further as long as one call succeeds.
+#[test]
+fn a_refresh_finishes_even_if_every_other_call_is_refused() {
+    let db = TestDb::new();
+    one_era(&db);
+    let clock = clock();
+    let client = FakeClient::new();
+    client.add(
+        "/analytics/",
+        (0..2 * CALLS_PER_SPAN).map(|i| if i % 2 == 0 { ok("[]") } else { status(429, QUOTA_BODY) }),
+    );
+
+    let mut runs = 1;
+    while refresh_baselines(&db, &client, &clock, Some(1)).unwrap() == 0 {
+        clock.advance(1539.0);
+        runs += 1;
+        assert!(runs <= CALLS_PER_SPAN, "never finishes");
+    }
+    assert!(failures(&db).iter().all(|f| f.endpoint == "hero-stats"), "{:?}", failures(&db));
+}
+
+/// A call that keeps timing out costs quota each time, so only its own retry makes it.
+#[test]
+fn a_refresh_leaves_calls_waiting_for_a_retry_alone() {
+    let db = TestDb::new();
+    one_era(&db);
+    let clock = clock();
+    refresh_baselines(&db, &client_with(gateway_timeout()), &clock, None).unwrap();
+    clock.advance(DAY_S as f64);
+
+    let client = client_with(item_rows(5));
+    refresh_baselines(&db, &client, &clock, None).unwrap(); // only the open era is due
+    assert_eq!(client.calls().len(), CALLS_PER_SPAN - 1);
+    assert_eq!(failures(&db).len(), 2);
 }
 
 #[test]

@@ -259,6 +259,28 @@ fn a_failed_first_import_waits_five_minutes() {
     assert_eq!(client.calls().len(), 2);
 }
 
+/// Match-history shares a quota with baselines, which used to take every bit that came
+/// free: on 2026-12-31 accounts went unchecked for hours.
+#[test]
+fn a_refused_history_call_is_tried_again_before_baselines_go_on() {
+    let db = TestDb::new();
+    let clock = ManualClock::default();
+    skip_maintenance(&db, &clock);
+    seed_epoch_era(&db);
+    track_me(&db, clock.now());
+    db.execute("UPDATE sync_state SET last_synced_at = ?", ["2026-01-01T00:00:00+00:00"]).unwrap();
+    let client = FakeClient::new();
+    client.add("match-history", [status(429, ""), ok("[]")]);
+    add_baseline_routes(&client);
+
+    run_daemon(&db, &client, &test_config(&db), &clock, Some(12)).unwrap(); // idle passes last a minute
+
+    let calls = client.calls();
+    assert!(calls[..2].iter().all(|url| url.contains("match-history")), "{calls:?}");
+    assert_eq!(client.calls_matching("match-history").len(), 2);
+    assert!(calls[2].contains("/analytics/"));
+}
+
 // Baselines stay out of the way of matches somebody waits for
 
 #[test]

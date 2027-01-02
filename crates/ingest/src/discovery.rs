@@ -9,11 +9,12 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
-use tracker::http::{BASE_URL, HttpGet, archive_response};
+use tracker::http::{BASE_URL, HttpGet, archive_response, rate_limit_wait_s};
 use tracker::modes::reports;
 use tracker::time::{Clock, to_iso};
 
 use crate::Result;
+use crate::maintenance::baselines::yield_to_discovery;
 use crate::parse::{int, mode_text, start_time_iso};
 use crate::ranks::upsert_ranks_from_history;
 
@@ -28,6 +29,10 @@ pub const INTERVAL_DORMANT_S: i64 = 24 * 3600;
 
 /// The next try after a failed first import, whose owner is looking at an empty page.
 pub const FIRST_IMPORT_RETRY_S: i64 = 5 * 60;
+
+/// The least wait after a 429. Much shorter than the usual interval: the quota is a sliding
+/// window, so room comes back bit by bit, and a refused call costs next to nothing.
+pub const RATE_LIMITED_RETRY_S: i64 = 5 * 60;
 
 /// How many matches of a first import are urgent. About an hour of draining, and what a
 /// new user looks at first; the older rest waits as 'backfill' behind everyone's new games.
@@ -52,6 +57,12 @@ pub fn discover_account(conn: &Connection, client: &dyn HttpGet, account_id: i64
     archive_response(conn, &url, response.status, &response.body, &fetched_at)?;
     if response.status != 200 {
         tracing::warn!("discovery: account {account_id} history HTTP {}", response.status);
+        if response.status == 429 {
+            let wait_s = rate_limit_wait_s(&response, 0.0).clamp(RATE_LIMITED_RETRY_S as f64, INTERVAL_ACTIVE_S as f64);
+            // Twice the wait, so that this account is asked about before baselines go on.
+            yield_to_discovery(conn, 2.0 * wait_s, now)?;
+            return retry_in(conn, account_id, wait_s as i64, now);
+        }
         return failed_visit(conn, account_id, &state, now);
     }
 
@@ -87,6 +98,10 @@ pub fn discover_account(conn: &Connection, client: &dyn HttpGet, account_id: i64
 /// pass of the loop.
 fn failed_visit(conn: &Connection, account_id: i64, state: &SyncState, now: DateTime<Utc>) -> Result<i64> {
     let wait_s = if state.first_import { FIRST_IMPORT_RETRY_S } else { INTERVAL_ACTIVE_S };
+    retry_in(conn, account_id, wait_s, now)
+}
+
+fn retry_in(conn: &Connection, account_id: i64, wait_s: i64, now: DateTime<Utc>) -> Result<i64> {
     conn.execute("UPDATE sync_state SET next_discovery_at = ? WHERE account_id = ?", (after(now, wait_s), account_id))?;
     Ok(0)
 }

@@ -24,8 +24,13 @@ From 429 bodies archived in `raw_api_responses`. Shape:
 | `/v1/matches/{id}/metadata`, type `IP` | 3 per 3600 s; 2 on 2026-12-30. Steam fallback only |
 | `/v1/matches/{id}/metadata`, type `Global` | 1500 per 3600 s in July, 300 on 2026-12-30. Shared by everyone |
 
-- On the 65,000 quota, `next_request_in` counts down to a fixed window reset; rejected
-  calls don't move it.
+- On the 65,000 quota, `next_request_in` counts down, and rejected calls don't move it.
+  **It is a sliding window**, not the fixed one first noted here: on 2026-12-31 the counter
+  fell step by step (73,629 to 65,088 in 15 minutes) and the wait named was often only
+  2 to 6 s, room for a handful of calls.
+- **All-time analytics calls are the expensive ones.** That day 435 calls for single eras
+  passed in 45 minutes, then only about 20 all-time calls an hour. All-time `item-stats`
+  for badge 10 and up ended in a 504 every time (92 of 92).
 - **On the metadata IP quota, rejected calls count, and the window slides** (3,216
   archived 429s, 2026-06-28 to 12-05). Retrying about every 5 minutes held it at
   `"requests":11` with `"next_request_in"` near 284 for over ten hours at a time. Only a

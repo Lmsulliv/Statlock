@@ -515,7 +515,7 @@ CREATE TABLE kill_events (
 
 The keys in `worker_meta` are `last_maintenance_at`, `last_gave_up_revive_at`,
 `metadata_paused_until`, `steam_quota_paused_until`, `baselines_paused_until`,
-`last_baseline_retry_at` and `last_reprocess_at` (see the ingestion spec and
+`baseline_pass_<era_id>`, `last_baseline_retry_at` and `last_reprocess_at` (see the ingestion spec and
 "Caching the live baselines").
 
 The other per-match tables have their own sections below: `laning_stats`,
